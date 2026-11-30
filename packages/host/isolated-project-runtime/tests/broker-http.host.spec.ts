@@ -263,6 +263,10 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
       await release.promise
       return header
     })
+    const revoked = Promise.withResolvers<undefined>()
+    const unlisten = harness.ctx.on('web-identity/invalidated', (userId, reason) => {
+      if (userId === fresh.principal.userId && reason === 'logout') revoked.resolve(undefined)
+    })
     try {
       const pending = harness.ctx.isolatedProjectRuntime.broker(new Request('http://fixture' + WORKER_BROKER_PATH, {
         method: 'POST', headers: { 'content-type': 'application/json', [WORKER_CAPABILITY_HEADER]: privateCapability },
@@ -270,9 +274,10 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
       }))
       await entered.promise
       const logout = harness.ctx.webIdentity.logout(fresh)
-      await vi.waitFor(async () => {
-        await expect(harness.ctx.webIdentity.revalidate(fresh)).rejects.toMatchObject({ code: 'AUTH_INVALID' })
-      })
+      // logout emits web-identity/invalidated only after the revocation is projected; a logout that rejects first
+      // surfaces its error.
+      await Promise.race([revoked.promise, logout])
+      await expect(harness.ctx.webIdentity.revalidate(fresh)).rejects.toMatchObject({ code: 'AUTH_INVALID' })
       release.resolve(undefined)
       const refused = await pending
       expect(refused.ok).toBe(false)
@@ -286,6 +291,6 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
       expect(await harness.ctx.projectStorage.executionRevision(inspector, lazy.id)).toBeUndefined()
       expect(await harness.ctx.projectStorage.executionRawPage(inspector, lazy.id, { offset: 0, maxBytes: 400 })).toBeUndefined()
       expect(supervisor.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-    } finally { release.resolve(undefined); retained.mockRestore(); controller.abort(); await stream.return?.() }
+    } finally { unlisten(); release.resolve(undefined); retained.mockRestore(); controller.abort(); await stream.return?.() }
   })
 })
