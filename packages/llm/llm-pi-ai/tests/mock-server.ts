@@ -6,8 +6,16 @@ export interface MockServer {
   paths: string[]
   requests: unknown[]
   headers: IncomingMessage['headers'][]
+  /** Responses the handler created, counted when the request's headers arrive. */
+  readonly startedResponses: number
+  /** Responses that emitted `finish`: the server wrote the whole scripted reply. */
+  readonly finishedResponses: number
+  /** Responses that emitted `close`, after finishing or when their connection closed. */
   readonly closedResponses: number
-  responseClosed: Promise<void>
+  /** Connections the server accepted that are still open. */
+  readonly openConnections: number
+  /** Resolves when the first accepted connection closes, whether or not a request on it reached the handler. */
+  connectionClosed: Promise<void>
 }
 
 const servers: Server[] = []
@@ -36,13 +44,15 @@ export async function mockServer(script: {
   const paths: string[] = []
   const requests: unknown[] = []
   const headers: IncomingMessage['headers'][] = []
+  let startedResponses = 0
+  let finishedResponses = 0
   let closedResponses = 0
-  const responseClosed = Promise.withResolvers<undefined>()
+  let openConnections = 0
+  const connectionClosed = Promise.withResolvers<undefined>()
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    response.on('close', () => {
-      closedResponses += 1
-      responseClosed.resolve(undefined)
-    })
+    startedResponses += 1
+    response.on('finish', () => { finishedResponses += 1 })
+    response.on('close', () => { closedResponses += 1 })
     let body = ''
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
     request.on('end', () => {
@@ -67,6 +77,13 @@ export async function mockServer(script: {
       writeNext()
     })
   })
+  server.on('connection', (socket) => {
+    openConnections += 1
+    socket.on('close', () => {
+      openConnections -= 1
+      connectionClosed.resolve(undefined)
+    })
+  })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
@@ -76,7 +93,10 @@ export async function mockServer(script: {
     paths,
     requests,
     headers,
-    responseClosed: responseClosed.promise,
+    connectionClosed: connectionClosed.promise,
+    get startedResponses() { return startedResponses },
+    get finishedResponses() { return finishedResponses },
     get closedResponses() { return closedResponses },
+    get openConnections() { return openConnections },
   }
 }

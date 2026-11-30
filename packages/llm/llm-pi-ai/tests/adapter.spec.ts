@@ -25,15 +25,15 @@ afterEach(async () => {
 })
 
 /**
- * Deadline for observing the server-side close after the adapter's watchdog
- * fires. The observation crosses a socket and a mock HTTP server, which under
+ * Deadline for observing the server-side connection close after the adapter's
+ * watchdog fires. The observation crosses a socket and a mock HTTP server, which under
  * coverage instrumentation on a contended runner outran a one-second literal,
  * and a helper deadline is not something `--testTimeout` can reach. Half the
  * lane's case budget, so a rejection still reports its own message rather than
  * being cut short by the case timing out around it.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const RESPONSE_CLOSE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 2_000
+const CONNECTION_CLOSE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 2_000
   ? Math.floor(LANE_TIMEOUT_MS / 2)
   : 1_000
 
@@ -407,20 +407,31 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it('stops the SDK request when the adapter idle watchdog expires', async () => {
+    // pi-ai imports its provider on first use. A request through a separate server loads it, so the timed request's
+    // watchdog cannot fire before the SDK opens a connection.
+    const warm = await mockServer([{ events: textEvents }])
+    expect((await assemble(await harness(warm.url), { model: 'deepseek-v4-pro', messages: [] })).finish)
+      .toMatchObject({ kind: 'stop' })
     const server = await mockServer([{ events: textEvents, delayMs: 200 }])
     const ctx = await harness(server.url, { streamIdleTimeoutMs: 20 })
 
     const result = await assemble(ctx, { model: 'deepseek-v4-pro', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'TIMEOUT' } })
+    // The watchdog counts the wait for the first byte, so it can fire before the request reaches the handler; the
+    // server then observes only the SDK closing its connection. Either way the connection must close before the
+    // scripted reply finishes.
     await Promise.race([
-      server.responseClosed,
+      server.connectionClosed,
       new Promise<never>((_resolve, reject) => {
-        setTimeout(() => { reject(new Error('SDK request did not close after idle timeout')) }, RESPONSE_CLOSE_TIMEOUT_MS)
+        setTimeout(() => { reject(new Error('SDK request did not close after idle timeout')) }, CONNECTION_CLOSE_TIMEOUT_MS)
       }),
     ])
 
-    expect(server.paths).toEqual(['/chat/completions'])
-    expect(server.closedResponses).toBe(1)
+    expect(server.startedResponses).toBeLessThanOrEqual(1)
+    for (const path of server.paths) expect(path).toBe('/chat/completions')
+    await expect.poll(() => server.closedResponses).toBe(server.startedResponses)
+    expect(server.finishedResponses).toBe(0)
+    expect(server.openConnections).toBe(0)
   })
 })
 
