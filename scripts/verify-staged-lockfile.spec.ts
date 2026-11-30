@@ -88,6 +88,26 @@ describe('lockedClosure', () => {
     expect(closure.thirdParty.get('shared@1.0.0')).toBeUndefined()
   })
 
+  it('resolves aliased dependencies by their real package and snapshot links from the lockfile root', () => {
+    const closure = lockedClosure({
+      importers: {
+        'packages/app': { dependencies: {
+          'cjs-alias': { version: 'real@1.0.0' },
+          'scoped-alias': { version: '@scope/real@2.0.0(peer@3.0.0)' },
+        } },
+        'vendor/override': {},
+      },
+      packages: { 'real@1.0.0': {}, '@scope/real@2.0.0': {}, 'peer@3.0.0': {} },
+      snapshots: {
+        'real@1.0.0': { dependencies: { '@scope/override': 'link:vendor/override' } },
+        '@scope/real@2.0.0(peer@3.0.0)': { dependencies: { peer: '3.0.0' } },
+        'peer@3.0.0': {},
+      },
+    }, 'packages/app')
+    expect([...closure.required].sort()).toEqual(['@scope/real@2.0.0', 'peer@3.0.0', 'real@1.0.0'])
+    expect([...closure.workspaceImporters].sort()).toEqual(['packages/app', 'vendor/override'])
+  })
+
   it('rejects a missing importer or package entry', () => {
     expect(() => lockedClosure(lockfile, 'python/missing')).toThrow('importer python/missing is absent')
     expect(() => lockedClosure({ importers: { root: { dependencies: { gone: { version: '1.0.0' } } } } }, 'root'))
@@ -177,6 +197,16 @@ describe('stagedPackages and verifyStagedLockfile', () => {
       `${join('node_modules', '@scope', 'plugin', 'node_modules', 'right')}: right@4.2.0 is not in the lockfile closure (locked: right@4.0.0)`,
       'right@4.0.0 is required by the lockfile closure but is not installed',
     ])
+  })
+
+  it('rejects a workspace manifest without a version', async () => {
+    const root = fixture({
+      'pnpm-lock.yaml': 'lockfileVersion: \'9.0\'\nimporters:\n  python/runtime: {}\n',
+      'python/runtime/package.json': { name: 'runtime' },
+      'deploy/node_modules/.keep': '',
+    })
+    await expect(verifyStagedLockfile({ root, importerId: 'python/runtime', deployDir: join(root, 'deploy') }))
+      .rejects.toThrow('workspace package runtime at python/runtime has no version')
   })
 
   it('rejects an installed manifest without a name or version', async () => {

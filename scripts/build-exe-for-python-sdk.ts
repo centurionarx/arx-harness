@@ -8,18 +8,20 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
-import { chmod, copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveLinuxNodePtyAddon } from './build-exe-for-python-sdk-native-pty.ts'
-import { verifyStagedLockfile } from './verify-staged-lockfile.ts'
+import { stagedPackages, verifyStagedLockfile } from './verify-staged-lockfile.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
 /** The closure manifest whose dependencies define the executable. */
 const DEPLOY_ROOT_PACKAGE = 'arx-jsonrpc-agent-pkg'
-/** The closure manifest's importer id in `pnpm-lock.yaml`. */
+/** The closure manifest's importer id in `pnpm-lock.yaml`; also its path from the repository root. */
 const DEPLOY_ROOT_IMPORTER = 'python/sdk-runtime'
+/** The npm scope of every workspace package that the deploy injects into the closure. */
+const WORKSPACE_SCOPE = '@arx-ai/'
 /** The closed-runtime app entry inside the deployed closure. */
 const ENTRY_BIN = 'node_modules/@arx-ai/arx-sdk-jsonrpc-demo/lib/packaged-bin.js'
 const OUTPUT_BASENAME = 'arx-jsonrpc-agent-pkg'
@@ -37,7 +39,14 @@ const PYTHON_NODE_SUBDIR = 'node'
  * and the lockfile and workspace settings that shared-lockfile deploy writes
  * for its own install (the settings hold host-absolute patch paths).
  */
-const DEPLOY_ONLY_FILES = ['README.md', 'README.pt-BR.md', 'README.i18n.yaml', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
+const DEPLOY_ONLY_FILES = [
+  'README.md',
+  'README.pt-BR.md',
+  'README.i18n.yaml',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'node_modules/.pnpm-workspace-state-v1.json',
+]
 /**
  * A reviewed workspace postinstall that the deploy denies: shared-lockfile
  * deploy identifies the injected package by a host-absolute `file:` URL that no
@@ -275,11 +284,35 @@ class SingleExeBuild {
     ])
     await this.run('deploy postinstall', process.execPath, [join(this.staging, DEPLOY_POSTINSTALL)])
     await this.materializeStagedLinks()
+    await this.detachWorkspacePackages()
     await this.verifyLockedVersions()
     if (this.cli.dryRun) {
       for (const name of DEPLOY_ONLY_FILES) console.log(`build-exe-for-python-sdk: [dry-run] rm -f ${join(this.staging, name)}`)
     } else {
       await Promise.all(DEPLOY_ONLY_FILES.map(name => rm(join(this.staging, name), { force: true })))
+    }
+  }
+
+  /**
+   * Copy each staged workspace package to new files. The injected deploy
+   * hard-links them to the workspace sources, so a later rebuild or version
+   * bump that rewrites a source file in place would otherwise change the
+   * staged closure.
+   */
+  private async detachWorkspacePackages(): Promise<void> {
+    if (this.cli.dryRun) {
+      console.log('build-exe-for-python-sdk: [dry-run] copy staged workspace packages away from their sources')
+      return
+    }
+    const workspacePaths = (await stagedPackages(this.staging))
+      .filter(pkg => pkg.name.startsWith(WORKSPACE_SCOPE))
+      .map(pkg => join(this.staging, pkg.path))
+    for (const path of workspacePaths) {
+      if (workspacePaths.some(other => path.startsWith(other + sep))) continue
+      const detached = `${path}.detached`
+      await cp(path, detached, { recursive: true })
+      await rm(path, { recursive: true, force: true })
+      await rename(detached, path)
     }
   }
 
@@ -339,7 +372,7 @@ class SingleExeBuild {
     return undefined
   }
 
-  /** Add the executable entry and pkg assets to the staged manifest. */
+  /** Add the executable entry and pkg assets to the staged manifest and restore its source dependency specifiers. */
   async injectPkgConfig(): Promise<void> {
     const patch = { bin: ENTRY_BIN, pkg: { assets: ASSET_GLOBS } }
     const manifestPath = join(this.staging, 'package.json')
@@ -354,7 +387,10 @@ class SingleExeBuild {
       throw new Error(`build-exe-for-python-sdk: ${join(this.staging, ENTRY_BIN)} missing — run without --skip-build so lib/ artifacts exist.`)
     }
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>
-    await writeFile(manifestPath, `${JSON.stringify({ ...manifest, ...patch }, null, 2)}\n`)
+    const source = JSON.parse(await readFile(join(root, DEPLOY_ROOT_IMPORTER, 'package.json'), 'utf8')) as Record<string, unknown>
+    // The deploy rewrites workspace specifiers to host-absolute `file:` URLs; the packaged manifest keeps the source specifiers.
+    const dependencies = { dependencies: source.dependencies }
+    await writeFile(manifestPath, `${JSON.stringify({ ...manifest, ...dependencies, ...patch }, null, 2)}\n`)
     console.log(`build-exe-for-python-sdk: injected pkg config into ${manifestPath}`)
   }
 

@@ -94,7 +94,8 @@ export function lockedClosure(lockfile: PnpmLockfile, importerId: string): Locke
       visitImporter(posix.normalize(posix.join(next.from, next.version.slice('link:'.length))), next.required)
       continue
     }
-    const snapshotKey = next.version.startsWith(`${next.name}@`) ? next.version : `${next.name}@${next.version}`
+    // An aliased dependency (`alias: real-name@1.2.3`) names its real package in the version.
+    const snapshotKey = /^@?[^@(]+@/.test(next.version) ? next.version : `${next.name}@${next.version}`
     if (!shouldVisit(`snapshot:${snapshotKey}`, next.required)) continue
     const packageKey = withoutPeers(snapshotKey)
     const resolution = lockfile.packages?.[packageKey]
@@ -102,8 +103,9 @@ export function lockedClosure(lockfile: PnpmLockfile, importerId: string): Locke
     closure.thirdParty.set(packageKey, resolution.resolution?.integrity)
     if (next.required) closure.required.add(packageKey)
     const snapshot = lockfile.snapshots?.[snapshotKey]
-    enqueue(next.from, snapshot?.dependencies, next.required)
-    enqueue(next.from, snapshot?.optionalDependencies, false)
+    // A `link:` inside a snapshot, such as an `overrides` target, is relative to the lockfile root.
+    enqueue('.', snapshot?.dependencies, next.required)
+    enqueue('.', snapshot?.optionalDependencies, false)
   }
   return closure
 }
@@ -205,7 +207,9 @@ export async function verifyStagedLockfile(options: { root: string; importerId: 
   const workspaceVersions = new Map<string, string>()
   for (const id of closure.workspaceImporters) {
     const manifest = JSON.parse(await readFile(join(options.root, id, 'package.json'), 'utf8')) as { name?: string; version?: string }
-    if (manifest.name !== undefined) workspaceVersions.set(manifest.name, manifest.version ?? '0.0.0')
+    if (manifest.name === undefined) continue
+    if (manifest.version === undefined) throw new Error(`verify-staged-lockfile: workspace package ${manifest.name} at ${id} has no version.`)
+    workspaceVersions.set(manifest.name, manifest.version)
   }
   const stagedLockfilePath = join(options.deployDir, 'node_modules', '.pnpm', 'lock.yaml')
   const stagedLockfile = existsSync(stagedLockfilePath)
