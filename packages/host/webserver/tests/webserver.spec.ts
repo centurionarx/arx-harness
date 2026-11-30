@@ -28,13 +28,13 @@ afterEach(async () => {
 })
 
 /** Write a cordis.yml with one webserver row, then boot it through the real Loader. */
-async function loadComposition(port = 0): Promise<Context> {
+async function loadComposition(port = 0, host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'arx-webserver-loader-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
     "- name: '@arx-ai/arx-host-webserver'",
     '  config:',
-    "    host: '127.0.0.1'",
+    `    host: '${host}'`,
     `    port: ${String(port)}`,
     '',
   ].join('\n'))
@@ -270,5 +270,23 @@ describe('real Loader composition', () => {
       if (root !== undefined) await rm(root, { recursive: true, force: true })
       root = firstRoot
     }
+  })
+
+  it('fails the load before binding every interface in local access mode', { timeout: 60_000 }, async () => {
+    await expect(loadComposition(0, '0.0.0.0'))
+      .rejects.toThrow(/failed to apply loader entry.*host 0\.0\.0\.0 requires accessMode: authenticated/s)
+    expect(context?.get('webServer')).toBeUndefined()
+  })
+})
+
+describe('network bind policy', () => {
+  it('accepts every interface only in authenticated access mode', () => {
+    // Construction applies the policy; activation, which binds, is not reached.
+    expect(() => new HttpServer(new Context(), { host: '0.0.0.0', port: 0, accessMode: 'authenticated' })).not.toThrow()
+    expect(() => new HttpServer(new Context(), { host: '0.0.0.0', port: 0 }))
+      .toThrow('webserver: host 0.0.0.0 requires accessMode: authenticated; local access mode authenticates no request, '
+        + 'so binding every interface would expose remote code execution to the network. Bind 127.0.0.1 and reach it '
+        + 'from another machine through an SSH tunnel, or serve the authenticated composition with a web identity '
+        + 'provider (see the access and security guide, docs/user/guide/security.md)')
   })
 })

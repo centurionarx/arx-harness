@@ -99,6 +99,8 @@ async function loadComposition(
     '  config:',
     `    host: '${bindHost}'`,
     '    port: 0',
+    // Only an authenticated server may bind every interface.
+    ...bindHost === '0.0.0.0' ? ["    accessMode: 'authenticated'"] : [],
     `- name: '${AUTO}'`,
     '',
   ].join('\n'))

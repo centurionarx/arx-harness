@@ -54,13 +54,17 @@ export interface ConnectionConfig {
   /**
    * Authorities this deployment serves beyond loopback: exact `host:port`, or
    * port-less `host` matching any port. The /api trust fence refuses any
-   * request whose Host is neither loopback nor listed here, so a
-   * non-loopback (`0.0.0.0`) deployment must declare the names it is reached
-   * by (the arx CLI derives the machine's LAN IP literals itself). An entry
-   * that is not a bare, canonical authority fails the plugin load.
+   * request whose Host is neither loopback nor listed here, so a deployment
+   * reached through another name, such as a same-host access layer, must
+   * declare it. An entry that is not a bare, canonical authority fails the
+   * plugin load.
    */
   trustedHosts?: string[]
-  /** Native auth routes never dispatch to the shared operator host. */
+  /**
+   * Native auth routes never dispatch to the shared operator host. Local
+   * mode authenticates no request and therefore requires a `127.0.0.1` web
+   * server bind; the plugin load fails on any other bind.
+   */
   accessMode?: 'local' | 'authenticated'
   /** Maximum buffered JSON body for every `/api` request. Default: 300 MiB. */
   maxRequestBodyBytes?: number
@@ -155,7 +159,15 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   // silently authorizing its hostname prefix at request time.
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   if (ctx.get('apiProxy') !== undefined) assertImageBodyCapacity(ctx, maxRequestBodyBytes)
-  const authenticated = config?.accessMode === 'authenticated' ? new AuthenticatedGateway(ctx) : undefined
+  const accessMode = config?.accessMode ?? 'local'
+  if (accessMode === 'local' && ctx.webServer.host !== '127.0.0.1') {
+    throw new Error(
+      'client-connection: accessMode local serves /api without authentication and requires a 127.0.0.1 web server bind, '
+      + `but the web server binds ${ctx.webServer.host}; bind 127.0.0.1 or set accessMode: authenticated `
+      + '(see the access and security guide, docs/user/guide/security.md)',
+    )
+  }
+  const authenticated = accessMode === 'authenticated' ? new AuthenticatedGateway(ctx) : undefined
   const connection = new HostConnectionService(ctx, trustedHosts, authenticated)
   if (authenticated !== undefined) {
     ctx.effect(() => () => authenticated.close(), 'client-connection: authenticated gateway')

@@ -415,13 +415,17 @@ export interface ConnectionConfig {
   /**
    * Authorities this deployment serves beyond loopback: exact `host:port`, or
    * port-less `host` matching any port. The /api trust fence refuses any
-   * request whose Host is neither loopback nor listed here, so a
-   * non-loopback (`0.0.0.0`) deployment must declare the names it is reached
-   * by (the arx CLI derives the machine's LAN IP literals itself). An entry
-   * that is not a bare, canonical authority fails the plugin load.
+   * request whose Host is neither loopback nor listed here, so a deployment
+   * reached through another name, such as a same-host access layer, must
+   * declare it. An entry that is not a bare, canonical authority fails the
+   * plugin load.
    */
   trustedHosts?: string[]
-  /** Native auth routes never dispatch to the shared operator host. */
+  /**
+   * Native auth routes never dispatch to the shared operator host. Local
+   * mode authenticates no request and therefore requires a `127.0.0.1` web
+   * server bind; the plugin load fails on any other bind.
+   */
   accessMode?: 'local' | 'authenticated'
   /** Maximum buffered JSON body for every `/api` request. Default: 300 MiB. */
   maxRequestBodyBytes?: number
@@ -1050,7 +1054,11 @@ Source: [`packages/host/web-identity-api/src/index.ts:18`](../packages/host/web-
 ```ts config-catalog
 /** Gateway config: the listen address. */
 export interface Config {
-  /** Listen host; the two supported values are loopback and all-interfaces. */
+  /**
+   * Listen host: loopback, or every interface. Every interface requires
+   * `accessMode: 'authenticated'`; a local-mode server that binds it fails at
+   * construction.
+   */
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
@@ -3560,7 +3568,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:42`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:41`](../packages/bundle/web-app/src/index.ts)
 
 <a id="arx-aiarx-web-fetch-http"></a>
 

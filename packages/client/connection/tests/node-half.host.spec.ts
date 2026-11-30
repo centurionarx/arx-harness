@@ -17,8 +17,10 @@ import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
 function fakeHttpServer(
   routes: WebRoute[],
   upgrades: WebUpgradeRoute[],
-): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port'> {
+  host: WebServer['host'] = '127.0.0.1',
+): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port' | 'host'> {
   return {
+    host,
     register(route) {
       if (routes.some(candidate => candidate.kind === route.kind && candidate.path === route.path)) {
         throw new Error(`duplicate route ${route.path}`)
@@ -121,6 +123,33 @@ describe('connection node half', () => {
     expect(upgrades).toHaveLength(0)
   })
 
+  it('fails the load when local access would serve /api on every interface', async () => {
+    const routes: WebRoute[] = []
+    const upgrades: WebUpgradeRoute[] = []
+    const ctx = new Context()
+    ctx.provide('webServer', fakeHttpServer(routes, upgrades, '0.0.0.0') as WebServer)
+    ctx.provide('apiProxy', {} as unknown as ApiProxy)
+    const fiber = ctx.plugin({ inject: [...inject], apply }, { accessMode: 'local' })
+    await expect(fiber).rejects.toThrow(
+      'accessMode local serves /api without authentication and requires a 127.0.0.1 web server bind, '
+      + 'but the web server binds 0.0.0.0',
+    )
+    expect(routes).toHaveLength(0)
+    expect(upgrades).toHaveLength(0)
+  })
+
+  it('loads authenticated access on every interface', async () => {
+    const routes: WebRoute[] = []
+    const upgrades: WebUpgradeRoute[] = []
+    const ctx = new Context()
+    ctx.provide('webServer', fakeHttpServer(routes, upgrades, '0.0.0.0') as WebServer)
+    ctx.provide('apiProxy', {} as unknown as ApiProxy)
+    const fiber = ctx.plugin({ inject: [...inject], apply }, { accessMode: 'authenticated' })
+    await fiber.await()
+    expect(routes.map(route => route.path)).toContain(API_PATH)
+    await fiber.dispose()
+  })
+
   it('registers one HTTP route plus one upgrade route per downlink and removes all three with the fiber', async () => {
     const { routes, upgrades, dispose } = await mounted()
     expect(routes).toHaveLength(1)
@@ -205,8 +234,7 @@ describe('connection node half', () => {
     const loopback = fakeResponse()
     await routes[0]!.handler(fakeRequest({ host: '127.0.0.1:3080' }), loopback.response)
     expect(loopback.state.status).toBe(404)
-    // An all-interfaces composition derives port-less LAN IP literals, which
-    // pass markerless curl on any port.
+    // A port-less declared authority passes markerless curl on any port.
     const lan = fakeResponse()
     await routes[0]!.handler(fakeRequest({ host: '192.168.1.5:3080' }), lan.response)
     expect(lan.state.status).toBe(404)
