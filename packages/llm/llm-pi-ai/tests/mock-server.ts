@@ -6,6 +6,11 @@ export interface MockServer {
   paths: string[]
   requests: unknown[]
   headers: IncomingMessage['headers'][]
+  /** Responses the handler created, counted when the request's headers arrive. */
+  readonly startedResponses: number
+  /** Responses that emitted `finish`: the server wrote the whole scripted reply. */
+  readonly finishedResponses: number
+  /** Responses that emitted `close`, after finishing or when their connection closed. */
   readonly closedResponses: number
   /** Connections the server accepted that are still open. */
   readonly openConnections: number
@@ -39,10 +44,14 @@ export async function mockServer(script: {
   const paths: string[] = []
   const requests: unknown[] = []
   const headers: IncomingMessage['headers'][] = []
+  let startedResponses = 0
+  let finishedResponses = 0
   let closedResponses = 0
   let openConnections = 0
   const connectionClosed = Promise.withResolvers<undefined>()
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    startedResponses += 1
+    response.on('finish', () => { finishedResponses += 1 })
     response.on('close', () => { closedResponses += 1 })
     let body = ''
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
@@ -85,6 +94,8 @@ export async function mockServer(script: {
     requests,
     headers,
     connectionClosed: connectionClosed.promise,
+    get startedResponses() { return startedResponses },
+    get finishedResponses() { return finishedResponses },
     get closedResponses() { return closedResponses },
     get openConnections() { return openConnections },
   }
