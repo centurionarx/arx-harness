@@ -342,6 +342,28 @@ describe.skipIf(!existsSync(arxBin))('arx BUILT bin (node lib/bin.js, no tsx)', 
     }
   }, 30_000)
 
+  it('refuses a configuration overlay that serves unauthenticated /api on every interface', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'arx-app-bind-'))
+    try {
+      const env = { ARX_HOME: home, ARX_TELEMETRY_DISABLED: '1' }
+      const localOverlay = join(home, 'local-all-interfaces.cordis.yml')
+      writeFileSync(localOverlay, "- id: webserver\n  config:\n    host: '0.0.0.0'\n    port: 0\n")
+      const local = await runBuiltBin(['web', '--patch', localOverlay, '--no-open'], env)
+      expect(local.code).toBe(1)
+      expect(local.stderr).toContain('webserver: host 0.0.0.0 requires accessMode: authenticated')
+      expect(local.stdout).not.toContain('arx web: http://')
+
+      const serverOnlyOverlay = join(home, 'server-only-authenticated.cordis.yml')
+      writeFileSync(serverOnlyOverlay, "- id: webserver\n  config:\n    host: '0.0.0.0'\n    port: 0\n    accessMode: authenticated\n")
+      const serverOnly = await runBuiltBin(['web', '--patch', serverOnlyOverlay, '--no-open'], env)
+      expect(serverOnly.code).toBe(1)
+      expect(serverOnly.stderr).toContain('client-connection: accessMode local serves /api without authentication and requires a 127.0.0.1 web server bind')
+      expect(serverOnly.stdout).not.toContain('arx web: http://')
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it('routes help and usage errors without activating startup-dependent rows', async () => {
     const home = mkdtempSync(join(tmpdir(), 'arx-app-help-'))
     try {
@@ -363,17 +385,6 @@ describe.skipIf(!existsSync(arxBin))('arx BUILT bin (node lib/bin.js, no tsx)', 
       expect(wildcardHost.stdout).toBe('')
       expect(wildcardHost.stderr).toContain('--host 0.0.0.0 is not supported: the web profile authenticates no request, so binding every interface would expose remote code execution to the network; use 127.0.0.1, with an SSH tunnel for remote access (see the access and security guide, docs/user/guide/security.md)')
       expect(wildcardHost.stderr).not.toContain('arx web: http://')
-
-      // A configuration overlay cannot bypass the refusal the flag enforces.
-      const overlay = join(home, 'all-interfaces.cordis.yml')
-      writeFileSync(overlay, "- id: webserver\n  config:\n    host: '0.0.0.0'\n    port: 0\n")
-      const configuredWildcard = await runBuiltBin(['web', '--patch', overlay, '--no-open'], {
-        ARX_HOME: home,
-        ARX_TELEMETRY_DISABLED: '1',
-      })
-      expect(configuredWildcard.code).toBe(1)
-      expect(configuredWildcard.stderr).toContain('webserver: host 0.0.0.0 requires accessMode: authenticated')
-      expect(configuredWildcard.stdout).not.toContain('arx web: http://')
 
       const headlessHelp = await runBuiltBin(['--profile', 'headless', '--help'], {
         ARX_HOME: home,

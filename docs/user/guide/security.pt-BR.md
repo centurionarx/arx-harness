@@ -6,9 +6,9 @@ A Web UI controla um agent (agente) que pode ler arquivos, executar ferramentas 
 
 ## Acesso local
 
-O perfil Web escuta em `127.0.0.1:3080` por padrão. Mantenha esse endereço de loopback para uso pessoal; não encaminhe sua porta em um roteador nem a publique de um container para uma rede não confiável. Outros processos e usuários com acesso ao mesmo host ainda podem alcançar o loopback, então execute o harness com uma conta de sistema operacional em que você confie.
+O perfil Web escuta em `127.0.0.1:3080` por padrão. Mantenha esse endereço de loopback para uso pessoal e não encaminhe sua porta em um roteador para uma rede não confiável. Outros processos e usuários com acesso ao mesmo host ainda podem alcançar o loopback, então execute o harness com uma conta de sistema operacional em que você confie.
 
-O [servidor HTTP](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) não autentica nenhuma requisição e não oferece TLS nem política de origem, por isso o perfil Web escuta só no loopback. Um endereço de escuta `0.0.0.0` falha na inicialização, venha de `--host` ou de um arquivo de configuração, a menos que o servidor rode a composição autenticada com um provedor de identidade web. Uma seleção de workspace ou um diálogo de aprovação não autentica um cliente de navegador.
+O [servidor HTTP](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) não autentica nenhuma requisição e não oferece TLS nem política de origem, por isso o perfil Web escuta só no loopback. `--host 0.0.0.0` é recusado, e um arquivo de configuração que escuta em `0.0.0.0` falha na inicialização, a menos que o servidor rode a composição autenticada com um provedor de identidade web. Uma seleção de workspace ou um diálogo de aprovação não autentica um cliente de navegador.
 
 <a id="remote-access-through-ssh"></a>
 
@@ -39,7 +39,7 @@ Um deploy que não possa usar um túnel precisa de uma camada de acesso operada 
 - Exija acesso autenticado e autorizado a toda rota HTTP e conexão com upgrade, não apenas à página HTML.
 - Termine TLS e aplique a política de origem de navegador desejada nessa camada de acesso.
 - Rode a camada de acesso no mesmo host e encaminhe para `127.0.0.1`. O backend escuta só no loopback, e proteger uma URL pública não protege uma segunda rota direta ao backend.
-- Encaminhe o `Host` original do cliente, ou um nome declarado com `--trusted-host`, nunca o endereço de loopback. Os métodos de configurações, de credenciais e de controle do host aceitam só requisições cujo `Host` seja loopback. Um proxy que o reescreve, como o nginx faz por padrão em `proxy_pass http://127.0.0.1:3080` ao enviar `Host: 127.0.0.1:3080`, libera esses métodos para todo cliente que a camada de acesso admitir.
+- Encaminhe um `Host` declarado com `--trusted-host`, normalmente o `Host` original do cliente, nunca o endereço de loopback. Os métodos de configuração e de controle do host (configurações, credenciais, autorização e contas nativas, presets de agente, descoberta de modelos, e os diálogos e o encerramento do host) aceitam só requisições cujo `Host` seja loopback. Um proxy que o reescreve, como o nginx faz por padrão em `proxy_pass http://127.0.0.1:3080` ao enviar `Host: 127.0.0.1:3080`, libera esses métodos para todo cliente que a camada de acesso admitir.
 - Verifique que requisições sem autenticação e origens não permitidas sejam rejeitadas, incluindo upgrades WebSocket, downloads e requisições de API.
 - Use uma identidade de sistema operacional dedicada e estado e credenciais separados para usuários que não devam compartilhar autoridade. O processo Web compartilhado não é uma fronteira de isolamento entre tenants.
 

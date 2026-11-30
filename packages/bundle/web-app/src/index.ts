@@ -105,7 +105,6 @@ try {
 }
 `
 
-
 /** Model-visible orientation and acceptance boundary for sessions created through `arx web`. */
 function webSurfacePrompt(webUrl: string): string {
   const updateContract = 'The client-plugin HMR receiver is active, but client-plugin changes reload without a refresh only while '

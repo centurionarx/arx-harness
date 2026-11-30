@@ -7,8 +7,8 @@
  * nor Fetch-Metadata to reads (images and navigations — those
  * headers go only to trustworthy destinations), so an unmarked request may
  * still be a rebound browser read and Host is the one header rebinding cannot
- * forge. Non-browser and remote clients pass the same fence via loopback,
- * deployment-derived LAN IP literals, or a declared `trustedHosts` authority.
+ * forge. Non-browser and remote clients pass the same fence via loopback or
+ * a declared `trustedHosts` authority.
  * Network reachability and authentication stay out of scope: binding policy
  * belongs to the webserver config, and this fence is not an auth layer.
  */
@@ -73,8 +73,8 @@ function canonicalAuthority(entry: string, entryUrl: URL): string {
 /**
  * Whether the request authority matches a `trustedHosts` entry. An entry with
  * an explicit port matches that exact authority; a port-less entry matches the
- * hostname on any port (the shape the CLI derives for IP-literal LAN serving,
- * where the bound port may be OS-assigned). Both sides compare through WHATWG
+ * hostname on any port, for an authority whose port the deployment cannot
+ * fix in advance. Both sides compare through WHATWG
  * normalization, so case and a redundant `:80` never decide trust.
  */
 function isTrustedAuthority(hostUrl: URL, trustedHosts: readonly string[]): boolean {
