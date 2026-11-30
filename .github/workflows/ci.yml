@@ -489,7 +489,9 @@ jobs:
           if ($env:ARX_WINDOWS_POOL -eq 'self-hosted') {
             $partitions = 8; $workers = 6; $gates = 4; $publint = 8
           } else {
-            $partitions = [math]::Max(2, $cores)
+            # Experiment (#164, not for merge): two coverage partitions on the
+            # hosted runner to measure duration and timeout failures.
+            $partitions = 2
             $workers = $cores
             $gates = [math]::Max(1, [math]::Floor($cores / 4))
             $publint = $cores
