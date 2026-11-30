@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -55,9 +55,10 @@ function shellArgv(command: string): string[] {
   }
 }
 
-const { failNextClose, failNextUnlink } = vi.hoisted(() => ({
+const { failNextClose, failNextUnlink, failNextWrite } = vi.hoisted(() => ({
   failNextClose: { value: false },
   failNextUnlink: { value: false },
+  failNextWrite: { value: false },
 }))
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
@@ -76,6 +77,13 @@ vi.mock('node:fs', async (importOriginal) => {
         throw Object.assign(new Error('simulated EIO on unlink'), { code: 'EIO' })
       }
       actual.unlinkSync(path)
+    },
+    writeSync(...args: Parameters<typeof actual.writeSync>): number {
+      if (failNextWrite.value) {
+        failNextWrite.value = false
+        throw Object.assign(new Error('simulated ENOSPC on write'), { code: 'ENOSPC' })
+      }
+      return actual.writeSync(...args)
     },
   }
 })
@@ -467,6 +475,29 @@ describe('output truncation and spill', () => {
     expect(result.stdout.spillPath).toBeUndefined()
   })
 
+  it('settles with the tail and no spill path when the spill directory is missing', async () => {
+    const result = await finish(spawnSubprocess(
+      spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 }),
+      { spillDir: join(spillDir, 'removed') },
+    ))
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.truncated).toBe(true)
+    expect(result.stdout.text).toContain('line-0200')
+    expect(result.stdout.spillPath).toBeUndefined()
+  })
+
+  it('recreates the default spill directory after it is removed', async () => {
+    const overflow = () => spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 })
+    const first = await finish(spawnSubprocess(overflow()))
+    const removedDir = dirname(first.stdout.spillPath!)
+    rmSync(removedDir, { recursive: true, force: true })
+
+    const second = await finish(spawnSubprocess(overflow()))
+    expect(second.exitCode).toBe(0)
+    expect(dirname(second.stdout.spillPath!)).not.toBe(removedDir)
+    expect(readFileSync(second.stdout.spillPath!, 'utf8')).toContain('line-0001')
+  })
+
   it('settles with the tail and no spill path when final spill close fails', async () => {
     failNextClose.value = true
     const result = await finish(spawnSubprocess(
@@ -564,6 +595,36 @@ describe('OutputCollector', () => {
     expect(out.text).toBe('efgh')
     expect(out.truncated).toBe(true)
     expect(out.spillPath).toBeUndefined()
+  })
+
+  it('discards a spill whose write fails and keeps the in-memory tail', () => {
+    const dir = mkdtempSync(join(spillDir, 'write-fail-'))
+    const collector = new OutputCollector(4, 100, 'write-fail', dir)
+    collector.push(Buffer.from('aaaa'))
+    collector.push(Buffer.from('bbbb'))
+    expect(collector.readFrom(0).spillPath).toBeDefined()
+
+    failNextWrite.value = true
+    expect(() => { collector.push(Buffer.from('cccc')) }).not.toThrow()
+    expect(failNextWrite.value).toBe(false)
+    collector.push(Buffer.from('dddd'))
+    const out = collector.finalize()
+    expect(out.text).toBe('dddd')
+    expect(out.truncated).toBe(true)
+    expect(out.spillPath).toBeUndefined()
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('keeps the in-memory tail when the spill file cannot be created', () => {
+    const missing = join(spillDir, 'never-created')
+    const collector = new OutputCollector(4, 100, 'open-fail', missing)
+    expect(() => { collector.push(Buffer.from('aaaabbbb')) }).not.toThrow()
+    collector.push(Buffer.from('cccc'))
+    const out = collector.finalize()
+    expect(out.text).toBe('cccc')
+    expect(out.truncated).toBe(true)
+    expect(out.spillPath).toBeUndefined()
+    expect(existsSync(missing)).toBe(false)
   })
 
   it('contains cleanup failures while disabling an oversize spill', () => {

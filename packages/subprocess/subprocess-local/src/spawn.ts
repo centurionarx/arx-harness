@@ -10,7 +10,7 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { randomBytes } from 'node:crypto'
-import { closeSync, mkdtempSync, openSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, unlinkSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleepMs } from 'node:timers/promises'
@@ -83,11 +83,14 @@ let defaultSpillDir: string | undefined
 
 /**
  * The default spill location: a private (0700) per-process directory under
- * the OS tmpdir, created lazily. Predictable world-readable paths would let
- * other local users read command output or pre-create symlinks.
+ * the OS tmpdir, created lazily and created again when a temp cleaner has
+ * removed it. Predictable world-readable paths would let other local users
+ * read command output or pre-create symlinks.
  */
 function privateSpillDir(): string {
-  defaultSpillDir ??= mkdtempSync(join(tmpdir(), 'arx-subprocess-'))
+  if (defaultSpillDir === undefined || !existsSync(defaultSpillDir)) {
+    defaultSpillDir = mkdtempSync(join(tmpdir(), 'arx-subprocess-'))
+  }
   return defaultSpillDir
 }
 
@@ -152,21 +155,37 @@ export class OutputCollector {
     }
   }
 
-  /** Open the spill file lazily and append `chunk` (and any prior chunks once). */
+  /**
+   * Append `chunk` to the spill file, or discard the spill once it outgrows
+   * its cap. A spill that cannot be created or written (its directory
+   * removed, the disk full) is discarded the same way: this runs inside the
+   * stream's `'data'` listener, where a throw would crash the host process,
+   * and the in-memory tail stays complete either way.
+   */
   private spillAll(chunk: Buffer): void {
     if (this.maxSpillBytes !== undefined && this.total > this.maxSpillBytes) {
       this.discardSpill()
       return
     }
+    try {
+      this.writeSpill(chunk)
+    } catch {
+      this.discardSpill()
+    }
+  }
+
+  /** Open the spill file lazily and append `chunk` (and any prior chunks once). */
+  private writeSpill(chunk: Buffer): void {
     if (this.spillFd === undefined) {
       // Random suffix + O_EXCL + no-follow-equivalent ('wx' fails on any
       // existing path, symlink or not) + owner-only mode: defeats spill-path
       // prediction and symlink planting in shared tmp dirs.
-      this.spillFile = join(
+      const file = join(
         this.spillDir,
         `arx-subprocess-${process.pid}-${++spillCounter}-${randomBytes(6).toString('hex')}-${this.label}.log`,
       )
-      this.spillFd = openSync(this.spillFile, 'wx', 0o600)
+      this.spillFd = openSync(file, 'wx', 0o600)
+      this.spillFile = file
       for (const prior of this.chunks) writeSync(this.spillFd, prior)
     }
     writeSync(this.spillFd, chunk)

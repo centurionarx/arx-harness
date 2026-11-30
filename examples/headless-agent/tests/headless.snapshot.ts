@@ -1,6 +1,7 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -36,6 +37,8 @@ const retryScenarioDir = join(snapshotsDir, 'provider-retry')
 const retryConfigPath = fileURLToPath(new URL('../retry.cordis.snapshot.yml', import.meta.url))
 const failedStepScenarioDir = join(snapshotsDir, 'failed-step-recovery')
 const failedStepConfigPath = fileURLToPath(new URL('../failed-step.cordis.snapshot.yml', import.meta.url))
+const lostSpillScenarioDir = join(snapshotsDir, 'lost-spill-directory')
+const lostSpillConfigPath = fileURLToPath(new URL('../lost-spill.cordis.snapshot.yml', import.meta.url))
 const compactionScenarioDir = join(snapshotsDir, 'compaction-recovery')
 const compactionSessionFixture = join(compactionScenarioDir, 'session.jsonl')
 const compactionStreamExpected = join(compactionScenarioDir, 'stream-json.expected.jsonl')
@@ -393,6 +396,40 @@ describe('headless stream-json snapshots', () => {
     if (refreshing) await writeFile(streamExpected, normalized)
     expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
     expect(JSON.parse(result.stdout.trimEnd().split('\n').at(-1) ?? '{}')).toMatchObject({ type: 'result', output: 'RECOVERY_OK' })
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('keeps the bash tail when the command removes the spill directory', async () => {
+    const prompt = await scenarioPrompt(lostSpillScenarioDir, 'lost-spill-directory')
+    const streamExpected = join(lostSpillScenarioDir, 'stream-json.expected.jsonl')
+    // The scenario command deletes every arx spill directory under TMPDIR, so it gets a private one.
+    const privateTmp = await mkdtemp(join(tmpdir(), 'headless-snapshot-lost-spill-tmp-'))
+    let runCwd = ''
+    try {
+      const result = await runLoaderSmoke({
+        label: 'lost spill directory headless stream-json snapshot',
+        tempDirPrefix: 'headless-snapshot-lost-spill-',
+        binScript,
+        libBinScript: binScript,
+        configPath: lostSpillConfigPath,
+        binArgs: [lostSpillConfigPath, prompt],
+        tsconfigPath,
+        env: {
+          ARX_SNAPSHOT: 'replay',
+          TMPDIR: privateTmp,
+          NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+        },
+        prepare: (cwd) => { runCwd = cwd },
+      })
+
+      expect(result.stderr).toBe('')
+      const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+      if (refreshing) await writeFile(streamExpected, normalized)
+      expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+      expect(normalized).toContain('3000\\n\\n[output truncated; full output: (unavailable)]')
+      expect(JSON.parse(result.stdout.trimEnd().split('\n').at(-1) ?? '{}')).toMatchObject({ type: 'result', output: 'SPILL_CONTAINED' })
+    } finally {
+      await rm(privateTmp, { recursive: true, force: true })
+    }
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('recovers from context overflow through an assembled compaction', async () => {
