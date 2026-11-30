@@ -412,15 +412,19 @@ describe('PiAiAdapter provider routing', () => {
 
     const result = await assemble(ctx, { model: 'deepseek-v4-pro', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'TIMEOUT' } })
+    // The watchdog counts the wait for the first byte, so it can fire before the request reaches the handler; the
+    // server then observes only the SDK closing its connection. Either way the connection must close.
     await Promise.race([
-      server.responseClosed,
+      server.connectionClosed,
       new Promise<never>((_resolve, reject) => {
         setTimeout(() => { reject(new Error('SDK request did not close after idle timeout')) }, RESPONSE_CLOSE_TIMEOUT_MS)
       }),
     ])
 
-    expect(server.paths).toEqual(['/chat/completions'])
-    expect(server.closedResponses).toBe(1)
+    expect(server.paths.length).toBeLessThanOrEqual(1)
+    for (const path of server.paths) expect(path).toBe('/chat/completions')
+    await expect.poll(() => server.closedResponses).toBe(server.paths.length)
+    expect(server.openConnections).toBe(0)
   })
 })
 
