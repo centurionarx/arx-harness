@@ -10,7 +10,7 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import type { Readable } from 'node:stream'
 import { randomBytes } from 'node:crypto'
-import { closeSync, existsSync, mkdtempSync, openSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, lstatSync, mkdtempSync, openSync, unlinkSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleepMs } from 'node:timers/promises'
@@ -48,7 +48,7 @@ export function childEnv(extra?: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv
 
 /** Injectable knobs so tests can exercise spill and platform behavior deterministically. */
 export interface SpawnInternals {
-  /** Directory for spill files (defaults to the OS temp dir). */
+  /** Directory for spill files, used as given and never created (defaults to a private per-process directory under the OS temp dir). */
   spillDir?: string
   /** Windows tree-termination runner (defaults to `taskkill /PID <pid> /T /F`). */
   taskkill?: (pid: number) => void
@@ -82,16 +82,43 @@ let spillCounter = 0
 let defaultSpillDir: string | undefined
 
 /**
+ * Whether `path` is still a directory only this process's user can enter. A
+ * symlink, a directory another user recreated under the same name, or one
+ * whose mode was widened no longer qualifies.
+ */
+function isPrivateDirectory(path: string): boolean {
+  try {
+    const entry = lstatSync(path)
+    const uid = process.getuid?.()
+    // Windows reports no POSIX owner or mode; its temp directory is per user.
+    return entry.isDirectory() && (uid === undefined || (entry.uid === uid && (entry.mode & 0o077) === 0))
+  } catch {
+    // A removed directory, or one this process can no longer inspect, is replaced.
+    return false
+  }
+}
+
+/**
  * The default spill location: a private (0700) per-process directory under
- * the OS tmpdir, created lazily and created again when a temp cleaner has
- * removed it. Predictable world-readable paths would let other local users
- * read command output or pre-create symlinks.
+ * the OS tmpdir, created when a stream first spills and created again when a
+ * temp cleaner removed it or it is no longer private. Predictable
+ * world-readable paths would let other local users read command output or
+ * pre-create symlinks.
+ * @returns the directory for the next spill file.
  */
 function privateSpillDir(): string {
-  if (defaultSpillDir === undefined || !existsSync(defaultSpillDir)) {
+  if (defaultSpillDir === undefined || !isPrivateDirectory(defaultSpillDir)) {
     defaultSpillDir = mkdtempSync(join(tmpdir(), 'arx-subprocess-'))
   }
   return defaultSpillDir
+}
+
+/** Write all of `chunk`; a short write, which a full disk or file-size limit returns before failing, throws. */
+function writeFully(fd: number, chunk: Buffer): void {
+  const written = writeSync(fd, chunk)
+  if (written !== chunk.length) {
+    throw new Error(`spill write stored ${written} of ${chunk.length} bytes`)
+  }
 }
 
 /**
@@ -118,7 +145,7 @@ export class OutputCollector {
     private readonly maxBytes: number,
     private readonly maxSpillBytes: number | undefined,
     private readonly label: string,
-    private readonly spillDir: string,
+    private readonly spillDir: () => string,
   ) {
     this.spillDisabled = maxSpillBytes === undefined
   }
@@ -157,10 +184,10 @@ export class OutputCollector {
 
   /**
    * Append `chunk` to the spill file, or discard the spill once it outgrows
-   * its cap. A spill that cannot be created or written (its directory
-   * removed, the disk full) is discarded the same way: this runs inside the
-   * stream's `'data'` listener, where a throw would crash the host process,
-   * and the in-memory tail stays complete either way.
+   * its cap. A spill that cannot be created or completely written (its
+   * directory removed, the disk full) is discarded the same way: this runs
+   * inside the stream's `'data'` listener, where a throw would crash the host
+   * process, and the in-memory tail is unaffected either way.
    */
   private spillAll(chunk: Buffer): void {
     if (this.maxSpillBytes !== undefined && this.total > this.maxSpillBytes) {
@@ -181,14 +208,14 @@ export class OutputCollector {
       // existing path, symlink or not) + owner-only mode: defeats spill-path
       // prediction and symlink planting in shared tmp dirs.
       const file = join(
-        this.spillDir,
+        this.spillDir(),
         `arx-subprocess-${process.pid}-${++spillCounter}-${randomBytes(6).toString('hex')}-${this.label}.log`,
       )
       this.spillFd = openSync(file, 'wx', 0o600)
       this.spillFile = file
-      for (const prior of this.chunks) writeSync(this.spillFd, prior)
+      for (const prior of this.chunks) writeFully(this.spillFd, prior)
     }
-    writeSync(this.spillFd, chunk)
+    writeFully(this.spillFd, chunk)
   }
 
   /** Stop spilling and remove the file once it can no longer hold the complete stream. */
@@ -202,8 +229,7 @@ export class OutputCollector {
       try {
         closeSync(fd)
       } catch {
-        // Retain the descriptor so finalize can retry the failed close.
-        this.spillFd = fd
+        // POSIX releases the descriptor even when close fails, so a retry could close a reused number.
       }
     }
     if (file !== undefined) {
@@ -346,7 +372,8 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
   if (!Number.isFinite(spec.graceMs) || spec.graceMs <= 0 || spec.graceMs > MAX_TIMER_DELAY_MS) {
     throw new Error(`subprocess graceMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`)
   }
-  const spillDir = internals.spillDir ?? privateSpillDir()
+  const injectedSpillDir = internals.spillDir
+  const spillDir = injectedSpillDir === undefined ? privateSpillDir : (): string => injectedSpillDir
   const platform = internals.platform ?? process.platform
   const taskkill = internals.taskkill ?? taskkillProcessTree
   const linuxGroupHasLiveMembers = internals.linuxProcessGroupHasLiveMembers ?? linuxProcessGroupHasLiveMembers

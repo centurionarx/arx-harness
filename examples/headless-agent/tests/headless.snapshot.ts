@@ -398,10 +398,10 @@ describe('headless stream-json snapshots', () => {
     expect(JSON.parse(result.stdout.trimEnd().split('\n').at(-1) ?? '{}')).toMatchObject({ type: 'result', output: 'RECOVERY_OK' })
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
-  it('keeps the bash tail when the command removes the spill directory', async () => {
+  it('keeps the bash tail when the command removes the temp directory holding its spill', async () => {
     const prompt = await scenarioPrompt(lostSpillScenarioDir, 'lost-spill-directory')
     const streamExpected = join(lostSpillScenarioDir, 'stream-json.expected.jsonl')
-    // The scenario command deletes every arx spill directory under TMPDIR, so it gets a private one.
+    // The scenario command deletes its TMPDIR, so it gets a private one; the command refuses any other.
     const privateTmp = await mkdtemp(join(tmpdir(), 'headless-snapshot-lost-spill-tmp-'))
     let runCwd = ''
     try {

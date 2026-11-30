@@ -1,6 +1,7 @@
 # Keyless composition for the lost-spill-directory headless snapshot. The
 # fixture backend replaces the model route; the small bash output cap makes
-# the command overflow into a spill file after it removed the spill directory.
+# the command overflow into a spill file after it removed the temp directory
+# that holds the spill directory.
 - id: base
   name: '@arx-ai/cordis-plugin-include'
   config:

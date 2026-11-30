@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -55,10 +55,11 @@ function shellArgv(command: string): string[] {
   }
 }
 
-const { failNextClose, failNextUnlink, failNextWrite } = vi.hoisted(() => ({
+const { failNextClose, failNextUnlink, failNextWrite, shortNextWrite } = vi.hoisted(() => ({
   failNextClose: { value: false },
   failNextUnlink: { value: false },
   failNextWrite: { value: false },
+  shortNextWrite: { value: false },
 }))
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
@@ -82,6 +83,10 @@ vi.mock('node:fs', async (importOriginal) => {
       if (failNextWrite.value) {
         failNextWrite.value = false
         throw Object.assign(new Error('simulated ENOSPC on write'), { code: 'ENOSPC' })
+      }
+      if (shortNextWrite.value) {
+        shortNextWrite.value = false
+        return 1
       }
       return actual.writeSync(...args)
     },
@@ -486,6 +491,67 @@ describe('output truncation and spill', () => {
     expect(result.stdout.spillPath).toBeUndefined()
   })
 
+  // Windows resolves the temp directory from TEMP and TMP, not TMPDIR.
+  it.skipIf(process.platform === 'win32')('spawns and keeps the tail when the default spill directory cannot be created again', async () => {
+    const overflow = () => spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 })
+    const first = await finish(spawnSubprocess(overflow()))
+    rmSync(dirname(first.stdout.spillPath!), { recursive: true, force: true })
+    const tmp = process.env.TMPDIR
+    process.env.TMPDIR = join(spillDir, 'no-such-tmpdir')
+    try {
+      const piped = spawnSubprocess({ ...spec('echo hello'), stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' } })
+      piped.stdout!.resume()
+      piped.stderr!.resume()
+      await expect(piped.done).resolves.toMatchObject({ exitCode: 0 })
+
+      const result = await finish(spawnSubprocess(overflow()))
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.text).toContain('line-0200')
+      expect(result.stdout.spillPath).toBeUndefined()
+    } finally {
+      if (tmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = tmp
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('replaces a default spill directory that is no longer private', async () => {
+    const overflow = () => spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 })
+    const spilledDir = async () => dirname((await finish(spawnSubprocess(overflow()))).stdout.spillPath!)
+
+    const widened = await spilledDir()
+    chmodSync(widened, 0o755)
+    const afterWidening = await spilledDir()
+    expect(afterWidening).not.toBe(widened)
+
+    rmSync(afterWidening, { recursive: true, force: true })
+    symlinkSync(mkdtempSync(join(spillDir, 'link-target-')), afterWidening)
+    try {
+      expect(await spilledDir()).not.toBe(afterWidening)
+    } finally {
+      unlinkSync(afterWidening)
+    }
+
+    const owned = await spilledDir()
+    const getuid = vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
+    try {
+      expect(await spilledDir()).not.toBe(owned)
+    } finally {
+      getuid.mockRestore()
+    }
+  })
+
+  it('keeps a default spill directory where the platform reports no POSIX owner', async () => {
+    const overflow = () => spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 })
+    const first = dirname((await finish(spawnSubprocess(overflow()))).stdout.spillPath!)
+    const getuid = Object.getOwnPropertyDescriptor(process, 'getuid')
+    Object.defineProperty(process, 'getuid', { value: undefined, configurable: true })
+    try {
+      expect(dirname((await finish(spawnSubprocess(overflow()))).stdout.spillPath!)).toBe(first)
+    } finally {
+      if (getuid !== undefined) Object.defineProperty(process, 'getuid', getuid)
+    }
+  })
+
   it('recreates the default spill directory after it is removed', async () => {
     const overflow = () => spec('for i in $(seq 1 200); do printf "line-%04d\\n" $i; done', { stdoutMaxBytes: 500, stderrMaxBytes: 500 })
     const first = await finish(spawnSubprocess(overflow()))
@@ -514,7 +580,7 @@ describe('output truncation and spill', () => {
 
 describe('OutputCollector', () => {
   it('keeps the tail of a single oversized chunk', () => {
-    const collector = new OutputCollector(10, 100, 'test', spillDir)
+    const collector = new OutputCollector(10, 100, 'test', () => spillDir)
     collector.push(Buffer.from('0123456789abcdef'))
     const out = collector.finalize()
     expect(out.text).toBe('6789abcdef')
@@ -525,7 +591,7 @@ describe('OutputCollector', () => {
   it('retains a byte-exact tail across uneven chunk boundaries', () => {
     // A diagnostic tail must be exactly the LAST maxBytes regardless of
     // chunking; dropping only whole chunks would under-retain.
-    const collector = new OutputCollector(10, undefined, 'exact-tail', spillDir)
+    const collector = new OutputCollector(10, undefined, 'exact-tail', () => spillDir)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbbbb'))
     collector.push(Buffer.from('cc'))
@@ -536,7 +602,7 @@ describe('OutputCollector', () => {
   })
 
   it('readFrom returns increments and flags lossy reads', () => {
-    const collector = new OutputCollector(10, 100, 'test', spillDir)
+    const collector = new OutputCollector(10, 100, 'test', () => spillDir)
     collector.push(Buffer.from('aaaaa'))
     const first = collector.readFrom(0)
     expect(first.text).toBe('aaaaa')
@@ -557,7 +623,7 @@ describe('OutputCollector', () => {
   })
 
   it('contains close failures and drops the spill path', () => {
-    const collector = new OutputCollector(4, 100, 'closefail', spillDir)
+    const collector = new OutputCollector(4, 100, 'closefail', () => spillDir)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
     expect(collector.readFrom(0).spillPath).toBeDefined()
@@ -573,7 +639,7 @@ describe('OutputCollector', () => {
   })
 
   it('discards a spill that exceeds its configured cap', () => {
-    const collector = new OutputCollector(4, 8, 'bounded', spillDir)
+    const collector = new OutputCollector(4, 8, 'bounded', () => spillDir)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
     const spillPath = collector.readFrom(0).spillPath!
@@ -589,7 +655,7 @@ describe('OutputCollector', () => {
   })
 
   it('does not create a spill when the first overflowing chunk exceeds the cap', () => {
-    const collector = new OutputCollector(4, 4, 'no-spill', spillDir)
+    const collector = new OutputCollector(4, 4, 'no-spill', () => spillDir)
     collector.push(Buffer.from('abcdefgh'))
     const out = collector.finalize()
     expect(out.text).toBe('efgh')
@@ -599,7 +665,7 @@ describe('OutputCollector', () => {
 
   it('discards a spill whose write fails and keeps the in-memory tail', () => {
     const dir = mkdtempSync(join(spillDir, 'write-fail-'))
-    const collector = new OutputCollector(4, 100, 'write-fail', dir)
+    const collector = new OutputCollector(4, 100, 'write-fail', () => dir)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
     expect(collector.readFrom(0).spillPath).toBeDefined()
@@ -615,9 +681,21 @@ describe('OutputCollector', () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
+  it('discards a spill whose write stores only part of a chunk', () => {
+    const dir = mkdtempSync(join(spillDir, 'short-write-'))
+    const collector = new OutputCollector(4, 100, 'short-write', () => dir)
+    shortNextWrite.value = true
+    expect(() => { collector.push(Buffer.from('aaaabbbb')) }).not.toThrow()
+    expect(shortNextWrite.value).toBe(false)
+    const out = collector.finalize()
+    expect(out.text).toBe('bbbb')
+    expect(out.spillPath).toBeUndefined()
+    expect(readdirSync(dir)).toEqual([])
+  })
+
   it('keeps the in-memory tail when the spill file cannot be created', () => {
     const missing = join(spillDir, 'never-created')
-    const collector = new OutputCollector(4, 100, 'open-fail', missing)
+    const collector = new OutputCollector(4, 100, 'open-fail', () => missing)
     expect(() => { collector.push(Buffer.from('aaaabbbb')) }).not.toThrow()
     collector.push(Buffer.from('cccc'))
     const out = collector.finalize()
@@ -628,7 +706,7 @@ describe('OutputCollector', () => {
   })
 
   it('contains cleanup failures while disabling an oversize spill', () => {
-    const collector = new OutputCollector(4, 8, 'cleanup-fail', spillDir)
+    const collector = new OutputCollector(4, 8, 'cleanup-fail', () => spillDir)
     collector.push(Buffer.from('aaaa'))
     collector.push(Buffer.from('bbbb'))
     const spillPath = collector.readFrom(0).spillPath!

@@ -1,15 +1,18 @@
 /**
  * Deterministic provider adapter for the headless lost-spill-directory
  * snapshot. The first model response requests one `bash` call that removes
- * the host's private spill directory under `TMPDIR` and then prints more than
- * the output cap, so the subprocess service cannot create the spill file. The
- * second response ends the turn.
+ * the test's private `TMPDIR`, which holds the host's spill directory, and
+ * then prints more than the output cap, so the subprocess service can neither
+ * open the spill file nor create its directory again. The second response
+ * ends the turn.
  */
 
 import { LlmAdapter } from '@arx-ai/arx-llm'
 
-// `${TMPDIR:?}` makes bash refuse the command when the test did not supply a private TMPDIR.
-const COMMAND = 'rm -rf "${TMPDIR:?}"/arx-subprocess-* && seq 1 3000'
+// The case refuses every TMPDIR but the private one the snapshot test creates, so
+// running this composition elsewhere cannot remove another host's spill directory.
+const COMMAND = 'case "$TMPDIR" in */headless-snapshot-lost-spill-tmp-*) ;; *) exit 97 ;; esac'
+  + ' && rm -rf "$TMPDIR" && seq 1 3000'
 
 class LostSpillSnapshotAdapter extends LlmAdapter {
   requests = 0
