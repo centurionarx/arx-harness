@@ -64,6 +64,13 @@ const windowsOnlyCoverageExclusions = process.platform !== 'win32'
     ]
   : []
 
+// The /proc reads of the writer-lock owner protocol run only on Linux; the
+// other hosts' lanes skip the tests that reach them. Their decisions over the
+// text they read live in linux-proc.ts, which every lane pins with fixed input.
+const linuxOnlyCoverageExclusions = process.platform !== 'linux'
+  ? ['packages/util/atomic-write/src/linux-identity.ts']
+  : []
+
 // The confinement runner entry executes exclusively as a spawned child
 // process (the sandbox seam's argv-prefix wrapper): its module-level main()
 // would run the confinement in-process if imported, and vitest's v8 coverage
@@ -282,6 +289,7 @@ export default defineConfig({
         'packages/session/session-projection/src/index.ts',
         ...windowsUnsupportedCoveragePackages.map(path => `${path}/src/**/*.ts`),
         ...windowsOnlyCoverageExclusions,
+        ...linuxOnlyCoverageExclusions,
         ...windowsRunnerCoverageExclusions,
         ...pwshCoverageExclusions,
       ],

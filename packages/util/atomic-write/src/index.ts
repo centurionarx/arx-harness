@@ -6,10 +6,13 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, open, readFile, readlink, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, rm, rmdir, stat } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { hostname, uptime } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { linuxIdentity, linuxOwnerIsGone } from './linux-identity.ts'
+import { NO_LINUX_IDENTITY, sharesLinuxProcessSpace } from './linux-proc.ts'
+import type { LinuxIdentity } from './linux-proc.ts'
 import { createDirectoryWin32, openPrivateFileWin32, publishWin32 } from './win32.ts'
 import type { PrivateFileWin32 } from './win32.ts'
 
@@ -199,21 +202,13 @@ async function isLockContention(error: unknown, lockPath: string): Promise<boole
  * Linux field is null outside Linux, and also when the process has no /proc of
  * its own PID namespace or cannot read its boot id, PID namespace, or stat.
  */
-interface LockOwner {
+interface LockOwner extends LinuxIdentity {
   pid: number
   host: string
   /** `process.platform`; Windows and a WSL distribution can share a host name and a directory. */
   platform: string
   /** Seconds since the epoch at which the host booted, derived from its uptime. */
   bootTime: number
-  /** Linux boot id, which tells two kernels apart. */
-  bootId: string | null
-  /** Linux PID namespace, which gives `pid` its meaning. */
-  pidNamespace: string | null
-  /** Linux time namespace, which shifts the start times /proc reports; null on kernels without one. */
-  timeNamespace: string | null
-  /** Linux start time of the process in clock ticks, which tells a reused pid apart. */
-  start: string | null
   /** Makes every record unique, so a removed record never reappears. */
   nonce: string
 }
@@ -229,92 +224,10 @@ type LockIdentity = Omit<LockOwner, 'nonce'>
  */
 const BOOT_TIME_TOLERANCE_S = 60
 
-/** The Linux fields of an identity that has none. */
-const NO_LINUX_IDENTITY = { bootId: null, pidNamespace: null, timeNamespace: null, start: null }
-
-/* v8 ignore start -- Windows and macOS have no /proc, so their coverage lanes cannot reach these
-   Linux-only peers; the Linux-only behavior tests in atomic-write.spec.ts enforce them. */
-
-/** The state letter and start ticks (field 22) of one `/proc/<pid>/stat` line; undefined when malformed. */
-function parseStat(stat: string): { state: string; start: string } | undefined {
-  // The command name before the state may contain spaces and parentheses.
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  const [state] = fields
-  const start = fields[19]
-  return state === undefined || start === undefined ? undefined : { state, start }
-}
-
-/** The stat fields of `pid` from this process's /proc; undefined once the process is gone. */
-async function readProcessStat(pid: number | 'self'): Promise<{ state: string; start: string } | undefined> {
-  let stat: string
-  try {
-    stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-  } catch {
-    // A process that exited after the liveness probe has no entry, and hidepid hides another user's.
-    return undefined
-  }
-  return parseStat(stat)
-}
-
-/** The link target of a /proc entry; null when this kernel or mount does not provide it. */
-async function procLink(path: string): Promise<string | null> {
-  try {
-    return await readlink(path)
-  } catch {
-    // Older kernels lack some namespace links, and a container may mount no /proc.
-    return null
-  }
-}
-
-/** The Linux fields of this process's identity; all null unless /proc belongs to its PID namespace. */
-async function linuxIdentity(): Promise<Pick<LockOwner, 'bootId' | 'pidNamespace' | 'timeNamespace' | 'start'>> {
-  const unknown = NO_LINUX_IDENTITY
-  // A /proc mounted from another PID namespace names other processes under the
-  // same pids; in this process's own one, NSpid lists exactly its own pid.
-  let status: string
-  try {
-    status = await readFile('/proc/self/status', 'utf8')
-  } catch {
-    // Without /proc no record can be judged.
-    return unknown
-  }
-  const nsPids = /^NSpid:\s*(.+)$/m.exec(status)?.[1]?.trim().split(/\s+/)
-  if (nsPids?.length !== 1 || nsPids[0] !== String(process.pid)) return unknown
-  const pidNamespace = await procLink('/proc/self/ns/pid')
-  const stat = await readProcessStat('self')
-  let bootId: string
-  try {
-    bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
-  } catch {
-    // Without a boot id no record can be proven to come from this kernel.
-    return unknown
-  }
-  if (pidNamespace === null || stat === undefined) return unknown
-  return { bootId, pidNamespace, timeNamespace: await procLink('/proc/self/ns/time'), start: stat.start }
-}
-
-/** The Linux part of {@link sharesProcessSpace}: the same kernel boot and PID and time namespaces, all known. */
-function sharesLinuxProcessSpace(owner: LockOwner, local: LockIdentity): boolean {
-  return local.bootId !== null
-    && owner.bootId === local.bootId
-    && owner.pidNamespace === local.pidNamespace
-    && owner.timeNamespace === local.timeNamespace
-}
-
-/** The Linux part of {@link ownerIsGone} once the pid exists: whether it is a zombie or a later process. */
-async function linuxOwnerIsGone(owner: LockOwner): Promise<boolean> {
-  if (owner.start === null) return false
-  const current = await readProcessStat(owner.pid)
-  if (current === undefined) return false
-  return current.state === 'Z' || current.state === 'X' || current.start !== owner.start
-}
-
-/* v8 ignore stop */
-
 /** This process's identity, read fresh so that a test or a platform change cannot leave it stale. */
 async function localIdentity(): Promise<LockIdentity> {
   const machine = { pid: process.pid, host: hostname(), platform: process.platform, bootTime: Math.round(Date.now() / 1000 - uptime()) }
-  /* v8 ignore next -- Windows and macOS coverage cannot take this Linux peer; the Linux-only behavior tests enforce it. */
+  /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
   if (process.platform === 'linux') return { ...machine, ...await linuxIdentity() }
   return { ...machine, ...NO_LINUX_IDENTITY }
 }
@@ -346,7 +259,7 @@ function parseOwner(record: string): LockOwner | undefined {
  */
 function sharesProcessSpace(owner: LockOwner, local: LockIdentity): boolean {
   if (owner.host !== local.host || owner.platform !== local.platform) return false
-  /* v8 ignore next -- Windows and macOS coverage cannot take this Linux peer; the Linux-only behavior tests enforce it. */
+  /* v8 ignore next -- platform branch; sharesLinuxProcessSpace is pinned with fixed input on every lane. */
   if (process.platform === 'linux') return sharesLinuxProcessSpace(owner, local)
   return Math.abs(owner.bootTime - local.bootTime) <= BOOT_TIME_TOLERANCE_S
 }
@@ -365,8 +278,8 @@ async function ownerIsGone(record: string): Promise<boolean> {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ESRCH'
   }
-  /* v8 ignore next -- Windows and macOS coverage cannot take this Linux peer; the Linux-only behavior tests enforce it. */
-  if (process.platform === 'linux') return linuxOwnerIsGone(owner)
+  /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
+  if (process.platform === 'linux') return linuxOwnerIsGone(owner.pid, owner.start)
   return false
 }
 

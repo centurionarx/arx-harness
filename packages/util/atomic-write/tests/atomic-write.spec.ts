@@ -378,6 +378,16 @@ describe('withFileLock', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
   })
 
+  it.skipIf(process.platform !== 'linux')('keeps a live Linux owner whose record has no start time', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: process.pid, start: null })
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
   it.skipIf(process.platform !== 'linux')('takes over a lock whose pid a later process reuses', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
