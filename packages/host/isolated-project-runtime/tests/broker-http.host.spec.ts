@@ -269,10 +269,15 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
         body: JSON.stringify({ operation: 'creation-header', workerId, workspaceId, sessionId: lazy.id }),
       }))
       await entered.promise
-      const logout = harness.ctx.webIdentity.logout(fresh)
-      await vi.waitFor(async () => {
-        await expect(harness.ctx.webIdentity.revalidate(fresh)).rejects.toMatchObject({ code: 'AUTH_INVALID' })
+      const revoked = Promise.withResolvers<undefined>()
+      const unlisten = harness.ctx.on('web-identity/invalidated', (userId, reason) => {
+        if (userId === fresh.principal.userId && reason === 'logout') revoked.resolve(undefined)
       })
+      const logout = harness.ctx.webIdentity.logout(fresh)
+      // The revocation commits before the invalidation fans out; a logout that rejects first surfaces its error.
+      await Promise.race([revoked.promise, logout])
+      unlisten()
+      await expect(harness.ctx.webIdentity.revalidate(fresh)).rejects.toMatchObject({ code: 'AUTH_INVALID' })
       release.resolve(undefined)
       const refused = await pending
       expect(refused.ok).toBe(false)
