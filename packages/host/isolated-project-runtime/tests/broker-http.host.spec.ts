@@ -18,8 +18,10 @@ import { nativeSupervisorFixture } from './native-supervisor.ts'
 /**
  * Floor for the shared setup, which composes MASTER bootstrap and two ready users (password hashing), a native
  * supervisor, and a worker session. It takes about 4 s on an idle Linux host and 12 s under threefold CPU
- * oversubscription; on the Windows coverage lane the whole file takes about 8 s, and setup outran the lane's
- * 30-second hook budget while its partition was saturated. The lane can raise this budget but not lower it.
+ * oversubscription; on the Windows coverage lane the whole file takes about 8 s, and setup exceeded the lane's
+ * 30-second hook budget while its partition was saturated. 90 s covers the identity bootstrap's measured bound on a
+ * loaded Windows runner (under 40 s, per `identity-seed.global.ts`) plus the 30-second `requestTimeoutMs` that bounds
+ * the worker session create. The lane can raise this budget but not lower it.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
 const SETUP_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 90_000)
