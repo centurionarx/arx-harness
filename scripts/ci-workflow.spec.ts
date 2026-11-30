@@ -117,8 +117,10 @@ describe('CI workflow', () => {
     // Aggregate: Wine `windows` and native `windows-native` both required.
     expect(aggregate.needs).toContain('windows')
     expect(aggregate.needs).toContain('windows-native')
-    // The verdict fails on a skipped dependency, so each one runs on exactly the
-    // events the verdict runs on.
+    // The verdict always runs and fails on a skipped dependency, so each one runs
+    // on exactly the events the verdict runs on.
+    expect(aggregate.if).toBe("always() && github.event_name == 'pull_request'")
+    expect(JSON.stringify(aggregate.steps)).toContain("contains(needs.*.result, 'skipped')")
     for (const need of aggregate.needs) {
       expect(workflowJob(workflow, String(need)).if, need).toBe("github.event_name == 'pull_request'")
     }
