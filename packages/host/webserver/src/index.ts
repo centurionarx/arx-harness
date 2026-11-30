@@ -57,12 +57,32 @@ export interface WebUpgradeRoute {
 
 /** Gateway config: the listen address. */
 export interface Config {
-  /** Listen host; the two supported values are loopback and all-interfaces. */
+  /**
+   * Listen host: loopback, or every interface. Every interface requires
+   * `accessMode: 'authenticated'`; a local-mode server that binds it fails at
+   * construction.
+   */
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
   /** Native identity uses only a principal-bound request renderer. */
   accessMode?: 'local' | 'authenticated'
+}
+
+/**
+ * Refuse a bind other than loopback in local access mode. Local mode
+ * authenticates no request, so every client that reaches the socket would
+ * control the agent; the arx CLI refuses `--host 0.0.0.0` for the same reason.
+ * @param config - the validated server config.
+ */
+function assertNetworkBindAuthenticated(config: Config): void {
+  if (config.host === '127.0.0.1' || config.accessMode === 'authenticated') return
+  throw new Error(
+    `webserver: host ${config.host} requires accessMode: authenticated; local access mode authenticates no request, `
+    + 'so binding every interface would expose remote code execution to the network. Bind 127.0.0.1 and reach it '
+    + 'from another machine through an SSH tunnel, or serve the authenticated composition with a web identity '
+    + 'provider (see the access and security guide, docs/user/guide/security.md)',
+  )
 }
 
 /** One principal-bound index renderer supplied by the native control composition. */
@@ -100,6 +120,7 @@ export class WebServer extends Service {
 
   constructor(ctx: Context, private config: Config) {
     super(ctx, 'webServer')
+    assertNetworkBindAuthenticated(config)
   }
 
   /** The listening port (the OS-assigned value when config.port is 0). */

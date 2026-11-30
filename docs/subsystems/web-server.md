@@ -29,7 +29,11 @@ Match order is fixed: exact table first, then longest matching prefix, then the 
 ```ts type-equiv
 /** Gateway config: the listen address. */
 interface Config {
-  /** Listen host; the two supported values are loopback and all-interfaces. */
+  /**
+   * Listen host: loopback, or every interface. Every interface requires
+   * `accessMode: 'authenticated'`; a local-mode server that binds it fails at
+   * construction.
+   */
   host: '127.0.0.1' | '0.0.0.0'
   /** Listen port; zero requests an OS-assigned port. */
   port: number
@@ -38,7 +42,7 @@ interface Config {
 }
 ```
 
-`host` accepts only `127.0.0.1` (default posture) and `0.0.0.0` (deliberate network exposure); there is no TLS, auth, or origin policy, so a non-loopback bind exposes the server to that network. The dist location is an assembly fact of the frontend plugin that claims the seat.
+`host` accepts `127.0.0.1` and `0.0.0.0`. There is no TLS, auth, or origin policy, so `0.0.0.0` requires `accessMode: 'authenticated'`, and a local-mode server that binds it fails at construction. The dist location is an assembly fact of the frontend plugin that claims the seat.
 
 ## The service
 
