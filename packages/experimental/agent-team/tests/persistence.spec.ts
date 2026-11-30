@@ -22,11 +22,11 @@ const SIGNAL = new AbortController().signal
 /**
  * The lane's per-test budget when it raised one; an explicit `it` timeout
  * overrides `--testTimeout` rather than deferring to it. The floor follows the
- * SQLite cases' durable-write count: the busiest one issues about 130 fsyncs
- * under `synchronous=FULL` with a deleted rollback journal, a Windows runner
- * took 12.7 s for a case with about 80, and that rate projects about 21 s for
- * the busiest. The floor is twice that projection. An idle host settles every
- * case in under half a second.
+ * SQLite cases' durable-write count: counted on Linux under `synchronous=FULL`
+ * and `journalMode: 'delete'`, the busiest case issues about 130 fsyncs and
+ * the others about 80. A Windows runner took 12.7 s for one of the 80-sync
+ * cases, and that rate projects about 21 s for the busiest. The floor is about
+ * twice that projection. An idle host settles every case in under half a second.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
 const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 40_000)
