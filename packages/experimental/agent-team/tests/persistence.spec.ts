@@ -19,7 +19,17 @@ import TeamService, { foldTeam, TeamId, TeamMessageId } from '../src/index.ts'
 import type { TeamMemberSnapshot, TeamMessageSnapshot, TeamTaskSnapshot } from '../src/index.ts'
 
 const SIGNAL = new AbortController().signal
-const PERSISTENCE_TEST_TIMEOUT_MS = 15_000
+/**
+ * The lane's per-test budget when it raised one; an explicit `it` timeout
+ * overrides `--testTimeout` rather than deferring to it. The floor follows the
+ * SQLite cases' durable-write count: the busiest one issues about 130 fsyncs
+ * under `synchronous=FULL` with a deleted rollback journal, a Windows runner
+ * took 12.7 s for a case with about 80, and that rate projects about 21 s for
+ * the busiest. The floor is twice that projection. An idle host settles every
+ * case in under half a second.
+ */
+const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
+const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 40_000)
 const roots: string[] = []
 const contexts = new Set<Context>()
 
