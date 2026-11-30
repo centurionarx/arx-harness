@@ -14,6 +14,17 @@ import * as BrokerHttp from '../src/broker-http.ts'
 import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 
+/**
+ * Each case builds its own storage harness (MASTER bootstrap and a ready user, with real password hashing), a native
+ * supervisor, and an authenticated HTTP client, and that setup is more than nine tenths of the case. A case takes about
+ * 2.7 s on an idle Linux host and 24 to 29 s under tenfold CPU oversubscription; under twelvefold every case exceeds
+ * the lane's 30-second budget, and the Windows coverage lane timed one out at 30 s. The floor matches
+ * `broker-http.host.spec.ts` and `idle-authenticated-sdk.host.spec.ts`, whose cases compose the same fixtures. The
+ * lane can raise this budget but not lower it.
+ */
+const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
+const CASE_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 90_000)
+
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
 let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>> | undefined
 afterEach(async () => {
@@ -74,7 +85,7 @@ it('does not renew idle for an unresolved command even when the canonical Remote
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(own.head)
   expect((await own.h.ctx.sessionPersistence.readFrom(own.meta.id, 0)).events).toEqual(events.events)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, CASE_TIMEOUT_MS)
 
 it('keeps a canonical command image-admission error passive without entering its registered handler', async () => {
   const own = await ownFixture()
@@ -90,7 +101,7 @@ it('keeps a canonical command image-admission error passive without entering its
   const stored = await own.h.ctx.sessionPersistence.readFrom(own.meta.id, 0)
   expect(stored.events.filter(event => event.type === 'command/done')).toHaveLength(1)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, CASE_TIMEOUT_MS)
 
 it('does not renew idle for a real feedback business failure carried by an outer successful RPC', async () => {
   const own = await ownFixture()
@@ -102,7 +113,7 @@ it('does not renew idle for a real feedback business failure carried by an outer
   expect(await own.call('messageFeedback/list', { args: { request: { sessionId: own.meta.id } } }))
     .toMatchObject({ result: { ok: true, value: { ok: true, value: { items: [] } } } })
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, CASE_TIMEOUT_MS)
 
 
 function rpcValue(receipt: unknown): unknown {
@@ -133,7 +144,7 @@ it('renews once after a real successful command and preserves the durable comman
   expect(stored.events.filter(event => event.type === 'command/run')).toHaveLength(1)
   expect(stored.events.filter(event => event.type === 'command/done')).toEqual([expect.objectContaining({ data: expect.objectContaining({ kind: 'success' }) as unknown })])
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, CASE_TIMEOUT_MS)
 
 it('renews successful feedback put and delete but keeps compare-and-set refusals passive', async () => {
   const own = await ownFixture(), target = 'one-turn-assistant'
@@ -167,7 +178,7 @@ it('renews successful feedback put and delete but keeps compare-and-set refusals
   expect(await own.call('messageFeedback/list', { args: { request: { sessionId: own.meta.id } } }))
     .toMatchObject({ result: { ok: true, value: { ok: true, value: { items: [] } } } })
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, CASE_TIMEOUT_MS)
 
 it('renews an exact goal mutation after its canonical durable owner receipt', async () => {
   const own = await ownFixture()
@@ -180,4 +191,4 @@ it('renews an exact goal mutation after its canonical durable owner receipt', as
   const stored = await own.h.ctx.sessionPersistence.readFrom(own.meta.id, 0)
   expect(stored.events.filter(event => event.type === 'goal/change')).toHaveLength(1)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, CASE_TIMEOUT_MS)
