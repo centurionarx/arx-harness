@@ -10,7 +10,7 @@ The HTTP carrier also hides the bind address inside `startWebServer()`, so alter
 
 ## Decision
 
-`arx web` binds `127.0.0.1` by default. The CLI accepts `--host 0.0.0.0` as the explicit all-interface mode and rejects other values so its network modes remain a small, deliberate contract. All-interface mode keeps printing the loopback URL and, when available, the first external IPv4 URL.
+`arx web` binds `127.0.0.1` by default. The all-interface mode is superseded by [loopback-only local access](../architecture/2026-11-30-local-web-access-binds-loopback-only.md): the CLI rejects `--host 0.0.0.0`, the server schema rejects other values, and the server refuses `0.0.0.0` outside its authenticated access mode.
 
 `WebServerOptions.host` is required. The HTTP carrier passes that value to `node:http` without supplying a fallback, leaving each shell responsible for its bind policy. Programmatic carrier consumers may select another hostname or address directly.
 
@@ -24,4 +24,4 @@ The HTTP carrier also hides the bind address inside `startWebServer()`, so alter
 
 ## Consequences
 
-Local `arx web` starts remain reachable at `http://127.0.0.1:3080`; a browser on another machine must opt in with `arx web --host 0.0.0.0`. The CLI does not yet expose custom interface addresses or IPv6 modes, while programmatic carrier consumers retain that flexibility. Server tests pin both loopback and all-interface forwarding into the Node listen boundary, and the web smoke continues to exercise the default CLI path.
+Local `arx web` starts remain reachable at `http://127.0.0.1:3080`; a browser on another machine reaches them through an SSH tunnel. The CLI does not yet expose custom interface addresses or IPv6 modes, while programmatic carrier consumers retain that flexibility. Server tests pin both loopback and all-interface forwarding into the Node listen boundary, and the web smoke continues to exercise the default CLI path.

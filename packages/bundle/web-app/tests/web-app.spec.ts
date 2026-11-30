@@ -23,14 +23,6 @@ vi.mock('node:child_process', async importOriginal => ({
   spawn: vi.fn(),
 }))
 
-vi.mock('node:os', async importOriginal => ({
-  ...await importOriginal<typeof import('node:os')>(),
-  networkInterfaces: () => ({
-    lo0: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
-    en0: [{ family: 'IPv4', internal: false, address: '192.168.1.5' }],
-  }),
-}))
-
 let dist: string | undefined
 
 beforeEach(() => {
@@ -69,10 +61,10 @@ function stageDist(): string {
 }
 
 /** A fake webServer capturing the fallback seat and index taps. */
-function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): { server: WebServer; seat: () => unknown } {
+function fakeHttpServer(): { server: WebServer; seat: () => unknown } {
   let fallback: unknown
   const server = {
-    host,
+    host: '127.0.0.1',
     port: 4567,
     registerFallback: (handler: unknown) => {
       fallback = handler
@@ -95,7 +87,7 @@ interface BashContribution {
 }
 
 describe('web-app runtime glue', () => {
-  it('mounts dist serving, prompt section, bash variables, and publishes the URL with the LAN snapshot', async () => {
+  it('mounts dist serving, prompt section, bash variables, and publishes the URL and trusted authorities', async () => {
     stageDist()
     const ctx = new Context()
     // Editor markers and a project .env SSH value do not establish a remote launch.
@@ -103,7 +95,7 @@ describe('web-app runtime glue', () => {
       { source: 'process', values: { VSCODE_IPC_HOOK_CLI: '/tmp/local-vscode-ipc' } },
       { source: 'project-env', path: '/work/.env', values: { SSH_CONNECTION: 'stale-project-value' } },
     ]))
-    const { server, seat } = fakeHttpServer('0.0.0.0')
+    const { server, seat } = fakeHttpServer()
     ctx.provide('webServer', server)
     const contributions: BashContribution[] = []
     ctx.provide('shellEnv', {
@@ -123,15 +115,12 @@ describe('web-app runtime glue', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect(seat()).toBeDefined() // frontend-static claimed the fallback
-    expect(ctx.get('webRuntime')).toEqual({
-      lanAddresses: ['192.168.1.5'],
-      trustedHosts: ['192.168.1.5', 'lab.internal'],
-    })
-    expect(log).toHaveBeenCalledWith('arx web: http://127.0.0.1:4567 (LAN: http://192.168.1.5:4567)')
+    expect(ctx.get('webRuntime')).toEqual({ trustedHosts: ['lab.internal'] })
+    expect(log).toHaveBeenCalledWith('arx web: http://127.0.0.1:4567')
     expect(log).toHaveBeenCalledWith('arx web: opening the default browser; pass --no-open to disable')
     expect(openBrowser).toHaveBeenCalledWith('http://127.0.0.1:4567')
     expect(lifecycle).toEqual([
-      'arx web: http://127.0.0.1:4567 (LAN: http://192.168.1.5:4567)',
+      'arx web: http://127.0.0.1:4567',
       'arx web: opening the default browser; pass --no-open to disable',
       'open:http://127.0.0.1:4567',
     ])
@@ -186,7 +175,7 @@ describe('web-app runtime glue', () => {
     await ctx.fiber.dispose()
   })
 
-  it('prints the loopback-only URL line when no LAN snapshot exists', async () => {
+  it('prints the URL line without a browser handoff when opening is disabled', async () => {
     stageDist()
     const ctx = new Context()
     ctx.provide('webServer', fakeHttpServer().server)

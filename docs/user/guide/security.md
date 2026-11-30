@@ -8,7 +8,7 @@ The Web UI controls an agent that can read files, run tools, and use the credent
 
 The Web profile binds to `127.0.0.1:3080` by default. Keep that loopback binding for personal use; do not forward its port from a router or publish it from a container to an untrusted network. Other processes and users with access to the same host can still reach loopback, so run the harness under an operating-system account you trust.
 
-The [HTTP server](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) provides no built-in authentication, TLS, or origin policy. Changing its bind address to `0.0.0.0` allows network clients to reach those unauthenticated routes. A workspace selection or an approval dialog does not authenticate a browser client.
+The [HTTP server](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) authenticates no request and provides no TLS or origin policy, so the Web profile listens only on loopback. A `0.0.0.0` bind fails at startup, whether it comes from `--host` or from a configuration file, unless the server runs the authenticated composition with a web identity provider. A workspace selection or an approval dialog does not authenticate a browser client.
 
 ## Remote access through SSH
 
@@ -36,7 +36,8 @@ A deployment that cannot use a tunnel needs a separately operated access layer. 
 
 - Require authenticated, authorized access to every HTTP route and upgraded connection, not just the HTML page.
 - Terminate TLS and enforce the intended browser-origin policy in that access layer.
-- Keep the backend port unreachable except by the trusted access layer; protecting one public URL does not protect a second direct route to the backend.
+- Run the access layer on the same host and forward to `127.0.0.1`. The backend listens only on loopback, and protecting one public URL does not protect a second direct route to the backend.
+- Forward the client's original `Host`, or a name declared with `--trusted-host`, never the loopback address. The settings, credential, and host-control methods accept only requests whose `Host` is loopback. A proxy that rewrites it, as nginx does by default for `proxy_pass http://127.0.0.1:3080` by sending `Host: 127.0.0.1:3080`, opens those methods to every client the access layer admits.
 - Verify unauthenticated requests and disallowed origins are rejected, including WebSocket upgrades, downloads, and API requests.
 - Use a dedicated operating-system identity and separate state and credentials for users who must not share authority. The shared Web process is not a multi-tenant isolation boundary.
 

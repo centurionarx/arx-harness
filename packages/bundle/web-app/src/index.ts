@@ -13,7 +13,6 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { networkInterfaces } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
@@ -32,7 +31,7 @@ export const name = 'web-app'
 /** This arx installation's root, from either this package's source or built entry. */
 const SOURCE_ROOT = fileURLToPath(new URL('../../../..', import.meta.url))
 
-/** Runtime service that releases Web rows after bind-dependent values resolve. */
+/** Runtime service that hands this invocation's trusted authorities to the /api trust fence row. */
 const WEB_RUNTIME_SERVICE = 'webRuntime'
 
 /** Services required before the web runtime can mount. */
@@ -62,11 +61,9 @@ export const Config: z<Config> = z.object({
   trustedHosts: z.array(String).default([]),
 })
 
-/** Bind-dependent Web values shared by the trust fence and URL display. */
+/** Invocation values shared with the /api trust fence row. */
 export interface WebRuntimeValues {
-  /** LAN IPv4 literals sampled once when the server binds all interfaces. */
-  lanAddresses: string[]
-  /** LAN literals followed by explicit invocation authorities. */
+  /** Explicit `--trusted-host` authorities, in argument order. */
   trustedHosts: string[]
 }
 
@@ -76,8 +73,6 @@ const ARX_WEB_URL = 'ARX_WEB_URL' as const
 // Display-only mirror of the webserver schema's loopback host: the address the
 // local URL always prints. Not a source of truth — the schema is.
 const LOOPBACK_HOST = '127.0.0.1'
-/** The webserver schema's all-interfaces bind literal. */
-const ALL_INTERFACES_HOST = '0.0.0.0'
 
 const BROWSER_OPENER_MODULE = import.meta.resolve('open')
 
@@ -110,24 +105,6 @@ try {
 }
 `
 
-/**
- * Resolve one LAN-trust snapshot from the active server bind.
- *
- * Derived entries are port-less IP literals: DNS rebinding needs an
- * attacker-controlled name, while an IP-literal Host is safe on any port and
- * an OS-assigned port is unknowable before bind.
- * @param bindHost - the active webserver bind host.
- * @param extra - explicit `--trusted-host` values, in argument order.
- * @returns the LAN display addresses and invocation-derived fence authorities.
- */
-export function resolveLanTrust(bindHost: string, extra: readonly string[]): WebRuntimeValues {
-  const lanAddresses = bindHost === ALL_INTERFACES_HOST
-    ? Object.values(networkInterfaces()).flat()
-      .filter((iface): iface is NonNullable<typeof iface> => iface !== undefined && iface.family === 'IPv4' && !iface.internal)
-      .map(iface => iface.address)
-    : []
-  return { lanAddresses, trustedHosts: [...lanAddresses, ...extra] }
-}
 
 /** Model-visible orientation and acceptance boundary for sessions created through `arx web`. */
 function webSurfacePrompt(webUrl: string): string {
@@ -215,11 +192,10 @@ export const internals: {
  * @param config - validated {@link Config}.
  */
 export function apply(ctx: Context, config: Config): void {
-  const runtime = resolveLanTrust(ctx.webServer.host, config.trustedHosts)
+  const runtime: WebRuntimeValues = { trustedHosts: [...config.trustedHosts] }
   // The loopback URL belongs to this host. Under SSH, the operator reaches it
   // through a local forwarding address that this process cannot derive.
   const handoffBrowser = config.openBrowser && !launchedThroughSsh(launchEnvironmentOf(ctx))
-  // Release dependent rows only after bind-dependent trust has been sampled once.
   ctx.provide(WEB_RUNTIME_SERVICE, runtime)
   ctx.plugin(FrontendStatic, { distIndex: internals.resolveDistIndex() })
   if (config.surfaceContext) {
@@ -249,12 +225,7 @@ export function apply(ctx: Context, config: Config): void {
     // hand-built tree without a Loader is already the complete tree.
     const announceReady = (): void => {
       const webUrl = localWebUrl(ctx)
-      // Reuse the exact LAN snapshot provided to the /api trust fence.
-      const lanCandidate = runtime.lanAddresses[0]
-      const port = ctx.webServer.port
-      if (config.printUrl) {
-        console.log(`arx web: ${webUrl}${lanCandidate === undefined ? '' : ` (LAN: http://${lanCandidate}:${String(port)})`}`)
-      }
+      if (config.printUrl) console.log(`arx web: ${webUrl}`)
       if (handoffBrowser) {
         console.log('arx web: opening the default browser; pass --no-open to disable')
         void internals.openBrowser(webUrl).catch((error: unknown) => {

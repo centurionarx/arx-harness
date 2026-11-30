@@ -72,7 +72,7 @@ export function apply(ctx: Context): void {
   program.action(() => {
     const options = program.opts<WebOptions>()
     if (options.host === '0.0.0.0') {
-      program.error('error: --host 0.0.0.0 is intentionally not supported yet for safety: it would expose remote code execution to the network; use 127.0.0.1 instead')
+      program.error('error: --host 0.0.0.0 is not supported: the web profile authenticates no request, so binding every interface would expose remote code execution to the network; use 127.0.0.1, with an SSH tunnel for remote access (see the access and security guide, docs/user/guide/security.md)')
     }
     if (options.port !== undefined && !/^\d+$/.test(options.port)) {
       program.error(`error: --port must be a number, got ${JSON.stringify(options.port)}`)
