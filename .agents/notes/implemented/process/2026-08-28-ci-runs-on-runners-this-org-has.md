@@ -34,4 +34,4 @@ Master-push jobs in `ci-master.yml` still target `self-hosted` pools this organi
 
 ## Related
 
-[CI failover runbook](2026-07-26-ci-failover-runbook.md) owns the failover variables and what to do when a pool is unavailable. [Native Windows pull-request CI](2026-08-08-native-windows-pull-request-ci.md) owns why the Windows native job is non-blocking.
+[CI failover runbook](2026-07-26-ci-failover-runbook.md) owns the failover variables and what to do when a pool is unavailable. [Native Windows pull-request CI](2026-08-08-native-windows-pull-request-ci.md) owns the dual Wine and native Windows topology, and [the native-lane-blocks-the-merge note](2026-11-25-native-windows-lane-blocks-the-merge.md) owns why the native job blocks the merge.
