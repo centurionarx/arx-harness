@@ -121,8 +121,8 @@ describe('CI workflow', () => {
     // on exactly the events the verdict runs on.
     expect(aggregate.if).toBe("always() && github.event_name == 'pull_request'")
     expect(JSON.stringify(aggregate.steps)).toContain("contains(needs.*.result, 'skipped')")
-    for (const need of aggregate.needs) {
-      expect(workflowJob(workflow, String(need)).if, need).toBe("github.event_name == 'pull_request'")
+    for (const need of aggregate.needs.map(String)) {
+      expect(workflowJob(workflow, need).if, need).toBe("github.event_name == 'pull_request'")
     }
     expect(aggregate.needs).not.toContain('serial-windows')
 
