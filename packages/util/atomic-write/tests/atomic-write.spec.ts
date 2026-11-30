@@ -534,7 +534,9 @@ describe('withFileLock', () => {
     state.lockReads = Array.from({ length: 1000 }, () => failure)
 
     const rejection = await withFileLock(target, async () => {}, { waitMs: 100 }).catch((error: unknown) => error)
-    expect(rejection).toMatchObject({ message: expect.stringMatching(/timed out/), cause: failure })
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toMatch(/timed out/)
+    expect((rejection as Error).cause).toBe(failure)
   })
 
   it('backs off when the takeover guard cannot be created and reports the failure at the deadline', async () => {
@@ -546,7 +548,9 @@ describe('withFileLock', () => {
     state.guardCreateFailure = failure
 
     const rejection = await withFileLock(target, async () => {}, { waitMs: 100 }).catch((error: unknown) => error)
-    expect(rejection).toMatchObject({ message: expect.stringMatching(/timed out/), cause: failure })
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toMatch(/timed out/)
+    expect((rejection as Error).cause).toBe(failure)
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
   })
 
