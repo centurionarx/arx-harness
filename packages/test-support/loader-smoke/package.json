@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-loader-smoke",
   "description": "Shared subprocess and direct-agent harness for keyless real-Loader example smoke tests",
-  "version": "1.0.80",
+  "version": "1.0.82",
   "publishConfig": {
     "access": "public"
   },

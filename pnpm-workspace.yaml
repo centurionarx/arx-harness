@@ -50,9 +50,12 @@ allowBuilds:
   node-addon-require-builtin: false
   # JSONL durability calls MoveFileExW with write-through publication on Windows.
   koffi: true
-  # The Python runtime deploy includes the reviewed workspace postinstall that
-  # restores the executable bit on node-pty's macOS spawn helper.
-  '@arx-ai/arx-subprocess-local@file:packages/subprocess/subprocess-local': true
+  # The reviewed postinstall restores the executable bit on node-pty's macOS
+  # spawn helper. The Python runtime deploy names this injected package by a
+  # host-absolute file: path that no portable key matches, so the deploy denies
+  # it by name and scripts/build-exe-for-python-sdk.ts runs the script itself.
+  # The workspace install runs it as a workspace lifecycle script.
+  '@arx-ai/arx-subprocess-local': false
 
 minimumReleaseAgeExclude:
   # Fresh pi-ai releases carry the model catalog updates that are the whole

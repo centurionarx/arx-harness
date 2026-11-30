@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-jobs-local",
   "description": "Process-local implementation of the arx Harness background job registry seam",
-  "version": "1.0.80",
+  "version": "1.0.82",
   "publishConfig": {
     "access": "public"
   },
