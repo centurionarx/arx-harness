@@ -196,11 +196,14 @@ async function isLockContention(error: unknown, lockPath: string): Promise<boole
 /**
  * The record a writer lock or a takeover guard holds: the process that created
  * it, and what a contender needs to prove that the process is gone. Every
- * Linux field is null when this process has no /proc of its own PID namespace.
+ * Linux field is null outside Linux, and also when the process has no /proc of
+ * its own PID namespace or cannot read its boot id, PID namespace, or stat.
  */
 interface LockOwner {
   pid: number
   host: string
+  /** `process.platform`; Windows and a WSL distribution can share a host name and a directory. */
+  platform: string
   /** Seconds since the epoch at which the host booted, derived from its uptime. */
   bootTime: number
   /** Linux boot id, which tells two kernels apart. */
@@ -241,7 +244,7 @@ async function readProcessStat(pid: number | 'self'): Promise<{ state: string; s
   try {
     stat = await readFile(`/proc/${pid}/stat`, 'utf8')
   } catch {
-    // A process that exited between the liveness probe and this read has no entry.
+    // A process that exited after the liveness probe has no entry, and hidepid hides another user's.
     return undefined
   }
   return parseStat(stat)
@@ -260,8 +263,17 @@ async function procLink(path: string): Promise<string | null> {
 /** The Linux fields of this process's identity; all null unless /proc belongs to its PID namespace. */
 async function linuxIdentity(): Promise<Pick<LockOwner, 'bootId' | 'pidNamespace' | 'timeNamespace' | 'start'>> {
   const unknown = { bootId: null, pidNamespace: null, timeNamespace: null, start: null }
-  // Another namespace's /proc names other processes under the same pids.
-  if (await procLink('/proc/self') !== String(process.pid)) return unknown
+  // A /proc mounted from another PID namespace names other processes under the
+  // same pids; in this process's own one, NSpid lists exactly its own pid.
+  let status: string
+  try {
+    status = await readFile('/proc/self/status', 'utf8')
+  } catch {
+    // Without /proc no record can be judged.
+    return unknown
+  }
+  const nsPids = /^NSpid:\s*(.+)$/m.exec(status)?.[1]?.trim().split(/\s+/)
+  if (nsPids?.length !== 1 || nsPids[0] !== String(process.pid)) return unknown
   const pidNamespace = await procLink('/proc/self/ns/pid')
   const stat = await readProcessStat('self')
   let bootId: string
@@ -280,6 +292,7 @@ async function localIdentity(): Promise<LockIdentity> {
   return {
     pid: process.pid,
     host: hostname(),
+    platform: process.platform,
     bootTime: Math.round(Date.now() / 1000 - uptime()),
     ...process.platform === 'linux'
       ? await linuxIdentity()
@@ -300,7 +313,7 @@ function parseOwner(record: string): LockOwner | undefined {
   const owner = value as Partial<Record<keyof LockOwner, unknown>>
   const nullableString = (field: unknown): field is string | null => field === null || typeof field === 'string'
   if (typeof owner.pid !== 'number' || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) return undefined
-  if (typeof owner.host !== 'string' || typeof owner.nonce !== 'string') return undefined
+  if (typeof owner.host !== 'string' || typeof owner.platform !== 'string' || typeof owner.nonce !== 'string') return undefined
   if (typeof owner.bootTime !== 'number' || !Number.isFinite(owner.bootTime)) return undefined
   const linuxFields = [owner.bootId, owner.pidNamespace, owner.timeNamespace, owner.start]
   if (!linuxFields.every(nullableString)) return undefined
@@ -308,12 +321,12 @@ function parseOwner(record: string): LockOwner | undefined {
 }
 
 /**
- * Whether `owner` ran in this process's PID space: the same host, and on
- * Linux the same kernel boot and PID and time namespaces, all known; outside
- * Linux, a boot time within {@link BOOT_TIME_TOLERANCE_S}.
+ * Whether `owner` ran in this process's PID space: the same host and
+ * platform, and on Linux the same kernel boot and PID and time namespaces, all
+ * known; outside Linux, a boot time within {@link BOOT_TIME_TOLERANCE_S}.
  */
 function sharesProcessSpace(owner: LockOwner, local: LockIdentity): boolean {
-  if (owner.host !== local.host) return false
+  if (owner.host !== local.host || owner.platform !== local.platform) return false
   if (process.platform !== 'linux') return Math.abs(owner.bootTime - local.bootTime) <= BOOT_TIME_TOLERANCE_S
   return local.bootId !== null
     && owner.bootId === local.bootId
@@ -349,14 +362,26 @@ async function ownerIsGone(record: string): Promise<boolean> {
 async function createRecord(path: string): Promise<void> {
   const record = `${JSON.stringify({ ...await localIdentity(), nonce: randomBytes(8).toString('hex') })}\n`
   const handle = await open(path, 'wx', 0o600)
-  let written = false
+  let failure: { error: unknown } | undefined
   try {
     await handle.writeFile(record)
-    written = true
-  } finally {
-    await handle.close()
-    if (!written) await rm(path, { force: true })
+  } catch (error) {
+    failure = { error }
   }
+  try {
+    await handle.close()
+  } catch (error) {
+    // Network filesystems report a full disk or quota at close, after the write returned.
+    failure ??= { error }
+  }
+  if (failure === undefined) return
+  try {
+    await rm(path, { force: true })
+  } catch {
+    // The write or close failure stays the reported error; the record left behind needs the operator.
+    warnCleanup()
+  }
+  throw failure.error
 }
 
 /** The record at `path`; undefined when it is gone or, on Windows, pending deletion. */
@@ -440,8 +465,11 @@ export interface FileLockOptions {
  * `EPERM` is contention on Windows, which reports a lock pending deletion that
  * way, and elsewhere only when a fresh `lstat` confirms the lock path exists.
  * A contender removes a lock whose owner is provably gone and retries at
- * once; a lock from another machine, boot, or namespace, an unreadable record,
- * or the pid-only record of an earlier release never counts as gone. Other
+ * once; a lock from another machine, platform, boot, or namespace, an
+ * unparsable record, or the pid-only record of an earlier release never
+ * counts as gone. A takeover that cannot read or remove a record backs off
+ * like contention, and the timed-out error carries its last failure as
+ * `cause`. Other
  * contention backs off exponentially until the deadline; a contender whose
  * last create failed with `EPERM` then rethrows it, so a permission failure
  * surfaces with its code, and any other contender fails with a timed-out
@@ -459,17 +487,24 @@ export async function withFileLock<T>(
   const lockPath = `${filename}.lock`
   const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
   let delay = LOCK_RETRY_INITIAL_MS
+  let lastTakeoverError: { error: unknown } | undefined
   for (;;) {
     try {
       await createRecord(lockPath)
       break
     } catch (error) {
       if (!await isLockContention(error, lockPath)) throw error
-      if (await removeIfOwnerGone(lockPath)) continue
+      try {
+        if (await removeIfOwnerGone(lockPath)) continue
+        lastTakeoverError = undefined
+      } catch (takeoverError) {
+        // A record that cannot be read or removed now (another user's lock, a busy or stale file) may be later.
+        lastTakeoverError = { error: takeoverError }
+      }
       if (Date.now() >= deadline) {
         throw (error as NodeJS.ErrnoException).code === 'EPERM'
           ? error
-          : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
+          : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, lastTakeoverError && { cause: lastTakeoverError.error })
       }
     }
     await new Promise(resolve => setTimeout(resolve, delay))
