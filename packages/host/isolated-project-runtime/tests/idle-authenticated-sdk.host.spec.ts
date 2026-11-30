@@ -2,7 +2,6 @@
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { installLlmReplay } from '@arx-ai/arx-llm-replay'
 import { textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,13 +15,14 @@ import * as Connection from '../../../client/connection/src/index.ts'
 import { frozenBeforeIdle, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
+import { downlinkRegistered } from './downlinks.ts'
 import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 
 /**
  * Each case builds its own storage harness (MASTER bootstrap and a ready user, with real password hashing), a native
  * supervisor, and an authenticated HTTP client, and that setup is about nine tenths of the case. A case takes about
- * 3 s on an idle Linux host, 12 to 13 s under fourfold CPU oversubscription, and about 30 s under tenfold, where the
+ * 3 s on an idle Linux host, 11 to 13 s under fourfold CPU oversubscription, and about 30 s under tenfold, where the
  * lane's 30-second budget fails; the Windows coverage lane timed one out at 30 s. The floor matches
  * `broker-http.host.spec.ts`, whose setup composes the same fixtures, and is three times the tenfold measurement. The
  * lane can raise this budget but not lower it.
@@ -204,9 +204,10 @@ it('renews only the replying SID after a real same-owner question is accepted th
     } finally { database.close() }
   }
   downlink = new AbortController()
+  const registered = downlinkRegistered(own.h.ctx.isolatedProjectRuntime)
   const mux = own.h.ctx.isolatedProjectRuntime.streamMux(own.user.authority, downlink.signal)[Symbol.asyncIterator]()
   const first = mux.next()
-  await sleep(50)
+  await registered
   expect(await own.h.ctx.isolatedProjectRuntime.invoke(own.user.authority, undefined, { type: 'client-request',
     method: 'session.history', payload: { sessionId: id }, rpcId: RpcId(randomUUID()) })).toMatchObject({ ok: true })
   expect((await first).done).toBe(false)
