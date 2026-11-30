@@ -12,11 +12,14 @@ import { chmod, copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rm, wri
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveLinuxNodePtyAddon } from './build-exe-for-python-sdk-native-pty.ts'
+import { verifyStagedLockfile } from './verify-staged-lockfile.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
 /** The closure manifest whose dependencies define the executable. */
 const DEPLOY_ROOT_PACKAGE = 'arx-jsonrpc-agent-pkg'
+/** The closure manifest's importer id in `pnpm-lock.yaml`. */
+const DEPLOY_ROOT_IMPORTER = 'python/sdk-runtime'
 /** The closed-runtime app entry inside the deployed closure. */
 const ENTRY_BIN = 'node_modules/@arx-ai/arx-sdk-jsonrpc-demo/lib/packaged-bin.js'
 const OUTPUT_BASENAME = 'arx-jsonrpc-agent-pkg'
@@ -29,10 +32,18 @@ const OUT_DIR = 'dist-exe'
 const PYTHON_RUNTIME_DIR = 'python/sdk-runtime/src/arx_harness_runtime/runtime'
 /** The deployed closure doubles as the node-mode carrier. */
 const PYTHON_NODE_SUBDIR = 'node'
-/** Legacy deploy may hoist peer-specialized workspace packages back here. */
-const DEPLOY_SOURCE_NODE_MODULES = 'python/sdk-runtime/node_modules'
-/** Documentation excluded from the generated runtime directory. */
-const DEPLOY_ONLY_DOCS = ['README.md', 'README.pt-BR.md', 'README.i18n.yaml']
+/**
+ * Files excluded from the generated runtime directory: manifest documentation
+ * and the lockfile and workspace settings that shared-lockfile deploy writes
+ * for its own install (the settings hold host-absolute patch paths).
+ */
+const DEPLOY_ONLY_FILES = ['README.md', 'README.pt-BR.md', 'README.i18n.yaml', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
+/**
+ * A reviewed workspace postinstall that the deploy denies: shared-lockfile
+ * deploy identifies the injected package by a host-absolute `file:` URL that no
+ * portable `allowBuilds` key can match, so the build runs the script itself.
+ */
+const DEPLOY_POSTINSTALL = 'node_modules/@arx-ai/arx-subprocess-local/scripts/ensure-spawn-helper.mjs'
 
 /**
  * Whole-tree assets cover Cordis's runtime bare-package imports, which pkg's
@@ -257,65 +268,32 @@ class SingleExeBuild {
       '--filter',
       DEPLOY_ROOT_PACKAGE,
       'deploy',
-      '--legacy',
       '--prod',
+      '--config.inject-workspace-packages=true',
       '--config.node-linker=hoisted',
-      '--config.auto-install-peers=false',
-      '--config.link-workspace-packages=true',
       this.staging,
     ])
-    await this.restoreLegacyHoists()
+    await this.run('deploy postinstall', process.execPath, [join(this.staging, DEPLOY_POSTINSTALL)])
     await this.materializeStagedLinks()
+    await this.verifyLockedVersions()
     if (this.cli.dryRun) {
-      for (const name of DEPLOY_ONLY_DOCS) console.log(`build-exe-for-python-sdk: [dry-run] rm -f ${join(this.staging, name)}`)
+      for (const name of DEPLOY_ONLY_FILES) console.log(`build-exe-for-python-sdk: [dry-run] rm -f ${join(this.staging, name)}`)
     } else {
-      await Promise.all(DEPLOY_ONLY_DOCS.map(name => rm(join(this.staging, name), { force: true })))
+      await Promise.all(DEPLOY_ONLY_FILES.map(name => rm(join(this.staging, name), { force: true })))
     }
   }
 
-  /**
-   * Restore direct packages that pnpm's legacy hoister places beside the deploy
-   * source instead of in the target. The runtime manifest supplies every peer,
-   * so package-local node_modules trees are omitted to preserve one flat Cordis
-   * instance and a symlink-free packaged payload.
-   */
-  private async restoreLegacyHoists(): Promise<void> {
+  /** Fail unless every staged package matches the version and integrity in `pnpm-lock.yaml`. */
+  private async verifyLockedVersions(): Promise<void> {
     if (this.cli.dryRun) {
-      console.log('build-exe-for-python-sdk: [dry-run] restore direct dependencies omitted by legacy deploy')
+      console.log('build-exe-for-python-sdk: [dry-run] verify staged packages against pnpm-lock.yaml')
       return
     }
-    const manifestPath = join(this.staging, 'package.json')
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
-      dependencies?: Record<string, string>
+    const problems = await verifyStagedLockfile({ root, importerId: DEPLOY_ROOT_IMPORTER, deployDir: this.staging })
+    if (problems.length > 0) {
+      throw new Error(`build-exe-for-python-sdk: staged closure diverges from pnpm-lock.yaml:\n  - ${problems.join('\n  - ')}`)
     }
-    const sourceNodeModules = resolve(root, DEPLOY_SOURCE_NODE_MODULES)
-    const restored: string[] = []
-    for (const dependency of Object.keys(manifest.dependencies ?? {}).sort()) {
-      const destination = join(this.staging, 'node_modules', dependency)
-      if (existsSync(destination)) continue
-      const source = join(sourceNodeModules, dependency)
-      if (!existsSync(source)) {
-        throw new Error(
-          `build-exe-for-python-sdk: deployed dependency ${dependency} is absent from both ${destination} and ${source}.`,
-        )
-      }
-      await mkdir(dirname(destination), { recursive: true })
-      const nestedNodeModules = join(source, 'node_modules')
-      await cp(source, destination, {
-        recursive: true,
-        dereference: true,
-        filter: path => path !== nestedNodeModules && !path.startsWith(nestedNodeModules + sep),
-      })
-      restored.push(dependency)
-    }
-    const stillMissing = Object.keys(manifest.dependencies ?? {})
-      .filter(dependency => !existsSync(join(this.staging, 'node_modules', dependency)))
-    if (stillMissing.length > 0) {
-      throw new Error(`build-exe-for-python-sdk: staged dependencies remain missing: ${stillMissing.join(', ')}.`)
-    }
-    if (restored.length > 0) {
-      console.log(`build-exe-for-python-sdk: restored legacy deploy hoists: ${restored.join(', ')}`)
-    }
+    console.log('build-exe-for-python-sdk: staged closure matches pnpm-lock.yaml')
   }
 
   /** Replace deploy-time package links with files and reject any remaining link. */
