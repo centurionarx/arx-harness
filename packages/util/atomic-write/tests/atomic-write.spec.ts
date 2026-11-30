@@ -511,17 +511,20 @@ describe('withFileLock', () => {
   it('retries when the lock disappears or is pending deletion before its record is read', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
-    const release = setTimeout(() => { void rm(`${target}.lock`, { force: true }) }, 40)
     await writeFile(`${target}.lock`, 'holder\n')
     state.lockReads = [
       Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' }),
       Object.assign(new Error('EPERM: injected pending deletion'), { code: 'EPERM' }),
     ]
+    // Release only after both injected reads were consumed, however slow each contention round is.
+    const release = setInterval(() => {
+      if (state.lockReads.length === 0) void rm(`${target}.lock`, { force: true })
+    }, 5)
 
     try {
       await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
     } finally {
-      clearTimeout(release)
+      clearInterval(release)
     }
     expect(state.lockReads).toEqual([])
   })
