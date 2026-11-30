@@ -8,7 +8,7 @@ import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -21,7 +21,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-})
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -95,4 +95,4 @@ it('commits a genuine admitted native header but gives no RPC success or idle re
   expect(outcome.acknowledged).toBe(false)
   expect(outcome.error).toBe(reason)
   expect(revalidate.mock.calls.filter(call => call[1]?.activity === true)).toEqual([])
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)

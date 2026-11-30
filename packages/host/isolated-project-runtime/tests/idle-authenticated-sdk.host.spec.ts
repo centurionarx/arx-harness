@@ -16,19 +16,8 @@ import { frozenBeforeIdle, storageHarness } from '../../../identity/project-stor
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import { downlinkRegistered } from './downlinks.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
-
-/**
- * Each case builds its own storage harness (MASTER bootstrap and a ready user, with real password hashing), a native
- * supervisor, and an authenticated HTTP client, and that setup is about nine tenths of the case. A case takes about
- * 3 s on an idle Linux host, 11 to 13 s under fourfold CPU oversubscription, and about 30 s under tenfold, where the
- * lane's 30-second budget fails; the Windows coverage lane timed one out at 30 s. The floor matches
- * `broker-http.host.spec.ts`, whose setup composes the same fixtures, and is three times the tenfold measurement. The
- * lane can raise this budget but not lower it.
- */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const CASE_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 90_000)
 
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
 let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>> | undefined
@@ -103,7 +92,7 @@ it('does not renew idle or journal head for SDK handshake, reconnect and automat
   expect(h.ctx.webIdentity.authorityHead).toEqual(head)
   expect(methods).toEqual(['/api/session.create', '/api/host.describe', '/api/host.describe', '/api/session.list', '/api/subagent.list'])
   expect(peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, CASE_TIMEOUT_MS)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 
 async function sdkActivityFixture() {
@@ -181,7 +170,7 @@ it('renews new session creation, rename and a consumed replay prompt through the
     expect(stored.events.filter(event => event.type === 'turn/end')).toHaveLength(1)
     expect(own.peer.counts).toEqual({ modelCalls: 1, toolCalls: 0 })
   } finally { replay.dispose() }
-}, CASE_TIMEOUT_MS)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 
 it('renews only the replying SID after a real same-owner question is accepted through authenticated HTTP', async () => {
@@ -242,4 +231,4 @@ it('renews only the replying SID after a real same-owner question is accepted th
   expect(deadline()).toEqual(acceptedDeadline)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(acceptedHead)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, CASE_TIMEOUT_MS)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
