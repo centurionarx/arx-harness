@@ -49,18 +49,22 @@ const testToolSignal = new AbortController().signal
  * Deadline for every wait in this file. `ARX_COVERAGE_TEST_TIMEOUT_MS` raises
  * the case, hook, and `expect.poll` budgets, but a `vi.waitFor` deadline is
  * per call and nothing from the lane reaches it; a stalled shared runner
- * outran the 5-second floor. The lane can raise this deadline but not lower it.
+ * outran a fixed 5-second deadline. Half the case budget (the lane's, else
+ * Vitest's 5-second default), so a wait that times out reports its own
+ * assertion rather than being cut short by the case timing out around it.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const WAIT_TIMEOUT_MS = Math.max(5_000, Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0)
+const CASE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 5_000 ? LANE_TIMEOUT_MS : 5_000
+const WAIT_TIMEOUT_MS = Math.floor(CASE_TIMEOUT_MS / 2)
 
 const contexts: Context[] = []
 const roots: string[] = []
 afterEach(async () => {
   // A settled child wakes its parent after the case returns, and that wake
   // writes the parent's session log; disposal cancels it before the root goes.
-  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  const disposals = await Promise.allSettled(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  for (const disposal of disposals) if (disposal.status === 'rejected') throw disposal.reason
 })
 
 async function setupWith(adapter: MockAdapter | GatedAdapter) {
@@ -230,6 +234,7 @@ describe('arx-tool-subagent-control', () => {
 
   it('unregisters with its plugin fiber (HMR safety)', async () => {
     const ctx = new Context()
+    contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(SubagentRuntime)
