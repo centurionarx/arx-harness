@@ -71,7 +71,6 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
       ...(marker === undefined ? {} : { 'x-arx-fixture-observer': marker }) }
   }
 
-  // The worker session create below waits up to its 30-second requestTimeoutMs inside the same setup budget.
   beforeAll(async () => {
     supervisor = await nativeSupervisorFixture()
     harness = await storageHarness({ endpoint: supervisor.endpoint, http: true,
@@ -98,7 +97,7 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
     const registered = downlinkRegistered(harness.ctx.isolatedProjectRuntime)
     mux = harness.ctx.isolatedProjectRuntime.streamMux(authority(), abort.signal)[Symbol.asyncIterator]()
     const first = mux.next()
-    await registered
+    await Promise.race([registered, first])
     expect(await harness.ctx.isolatedProjectRuntime.invoke(authority(), undefined,
       { type: 'client-request', method: 'session.history', payload: { sessionId },
         rpcId: RpcId(randomUUID()) })).toMatchObject({ ok: true })

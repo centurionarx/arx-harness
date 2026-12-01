@@ -196,7 +196,7 @@ it('renews only the replying SID after a real same-owner question is accepted th
   const registered = downlinkRegistered(own.h.ctx.isolatedProjectRuntime)
   const mux = own.h.ctx.isolatedProjectRuntime.streamMux(own.user.authority, downlink.signal)[Symbol.asyncIterator]()
   const first = mux.next()
-  await registered
+  await Promise.race([registered, first])
   expect(await own.h.ctx.isolatedProjectRuntime.invoke(own.user.authority, undefined, { type: 'client-request',
     method: 'session.history', payload: { sessionId: id }, rpcId: RpcId(randomUUID()) })).toMatchObject({ ok: true })
   expect((await first).done).toBe(false)

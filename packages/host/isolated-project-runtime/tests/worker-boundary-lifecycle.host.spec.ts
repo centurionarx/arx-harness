@@ -64,7 +64,7 @@ describe('native worker availability races and canonical Remote quiescence', () 
     const registered = downlinkRegistered(harness.ctx.isolatedProjectRuntime)
     mux = harness.ctx.isolatedProjectRuntime.streamMux(authority(), abort.signal)[Symbol.asyncIterator]()
     const first = mux.next()
-    await registered
+    await Promise.race([registered, first])
     expect(await harness.ctx.isolatedProjectRuntime.invoke(authority(), undefined,
       envelope('session.history', { sessionId }))).toMatchObject({ ok: true })
     expect((await first).done).toBe(false)

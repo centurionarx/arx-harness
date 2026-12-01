@@ -59,7 +59,7 @@ async function pendingQuestion(id: string) {
   const registered = downlinkRegistered(h.ctx.isolatedProjectRuntime)
   const mux = h.ctx.isolatedProjectRuntime.streamMux(own.authority, controller.signal)[Symbol.asyncIterator]()
   const first = mux.next()
-  await registered
+  await Promise.race([registered, first])
   expect(await h.ctx.isolatedProjectRuntime.invoke(own.authority, undefined,
     request('session.history', { sessionId: own.meta.id }))).toMatchObject({ ok: true })
   expect((await first).done).toBe(false)
@@ -122,7 +122,7 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     const registered = downlinkRegistered(h.ctx.isolatedProjectRuntime)
     const stream = h.ctx.isolatedProjectRuntime.streamMux(own.authority, controller.signal)[Symbol.asyncIterator]()
     const first = stream.next()
-    await registered
+    await Promise.race([registered, first])
     expect(await h.ctx.isolatedProjectRuntime.invoke(own.authority, undefined,
       request('session.history', { sessionId: own.meta.id }))).toMatchObject({ ok: true })
     expect((await first).done).toBe(false)
@@ -168,7 +168,7 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     const registered = downlinkRegistered(runtime)
     const peerMux = runtime.streamMux(peer.authority, peerController.signal)[Symbol.asyncIterator]()
     const peerFirst = peerMux.next()
-    await registered
+    await Promise.race([registered, peerFirst])
     expect(await runtime.invoke(peer.authority, undefined, request('session.create', { sessionId: peer.meta.id })))
       .toMatchObject({ ok: true, value: { sessionId: peer.meta.id } })
     expect((await peerFirst).done).toBe(false)
@@ -344,7 +344,7 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     const registered = downlinkRegistered(h.ctx.isolatedProjectRuntime)
     const mux = h.ctx.isolatedProjectRuntime.streamMux(own.authority, controller.signal)[Symbol.asyncIterator]()
     const first = mux.next()
-    await registered
+    await Promise.race([registered, first])
     expect(await h.ctx.isolatedProjectRuntime.invoke(own.authority, undefined, request('session.selectModel',
       { sessionId: own.meta.id, provider: 'reply-idle-replay', model: 'reply-idle-model' }))).toMatchObject({ ok: true })
     expect((await first).done).toBe(false)

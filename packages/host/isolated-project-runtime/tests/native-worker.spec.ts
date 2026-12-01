@@ -57,7 +57,7 @@ describe('owned history with native worker Loader and ApiProxy', () => {
   async function attach(own: Awaited<ReturnType<typeof seed>>, mux: AsyncIterator<unknown>) {
     const registered = downlinkRegistered(own.runtime)
     const first = mux.next()
-    await registered
+    await Promise.race([registered, first])
     expect(await own.runtime.invoke(own.authority, undefined, request('session.history', { sessionId: own.meta.id })))
       .toMatchObject({ ok: true })
     expect((await first).done).toBe(false)

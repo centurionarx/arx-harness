@@ -102,11 +102,13 @@ function captureOperationIds(path: string) {
 /** Attach the owned workspace to every open downlink through a scoped request and await each first frame. */
 async function attachAll(own: Awaited<ReturnType<typeof owned>>, ...streams: ReturnType<typeof openMux>['stream'][]) {
   // Each registration is awaited before the next stream starts: downlinkRegistered observes one registration at a time.
+  // A stream that rejects before registering settles the race with its own error.
   const first: ReturnType<typeof streams[number]['next']>[] = []
   for (const stream of streams) {
     const registered = downlinkRegistered(harness.ctx.isolatedProjectRuntime)
-    first.push(stream.next())
-    await registered
+    const frame = stream.next()
+    first.push(frame)
+    await Promise.race([registered, frame])
   }
   expect(await harness.ctx.isolatedProjectRuntime.invoke(own.authority, undefined,
     request('session.history', { sessionId: own.meta.id }))).toMatchObject({ ok: true })

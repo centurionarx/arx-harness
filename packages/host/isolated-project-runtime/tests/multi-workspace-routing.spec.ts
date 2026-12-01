@@ -136,7 +136,7 @@ describe('control aggregates user-level operations across workspace workers', ()
     const registered = downlinkRegistered(f.runtime)
     const downlink = f.runtime.streamHost(f.authority, new AbortController().signal)[Symbol.asyncIterator]()
     const next = downlink.next()
-    await registered
+    await Promise.race([registered, next])
     await f.runtime.quiesce(f.authority.principal.userId)
     expect((await next).done).toBe(true)
   })
@@ -236,7 +236,7 @@ describe('control aggregation refusals and idle downlink closure', () => {
     const registered = downlinkRegistered(f.runtime)
     const mux = f.runtime.streamMux(f.authority, new AbortController().signal)[Symbol.asyncIterator]()
     const muxNext = mux.next()
-    await registered
+    await Promise.race([registered, muxNext])
     expect(await f.runtime.invoke(f.authority, undefined, f.request('workspace.insertBefore',
       { workspaceId: f.second.workspaceId, beforeWorkspaceId: f.first.workspaceId }))).toMatchObject({ ok: true })
     await f.h.ctx.parallel('web-identity/session-expired', f.authority.principal.userId, f.authority.authSessionId)
