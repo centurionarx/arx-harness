@@ -12,7 +12,17 @@ import ProjectStorage from '../src/index.ts'
 import * as ProjectStorageHttp from '../src/http.ts'
 import IsolatedRuntime from '../../../host/isolated-project-runtime/src/index.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 export const FIXTURE_CREDENTIAL = 'ARX_SUPERVISOR_FIXTURE_KEY'
+/**
+ * Budget for a Vitest case or hook that builds {@link storageHarness} with password hashing (a MASTER bootstrap or
+ * ready users) or starts the native supervisor fixture of `isolated-project-runtime`: the larger of the lane's
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS` and 90 s, so a contended lane can raise it and nothing lowers it. Such a setup takes
+ * about 3 s on an idle host and more than 30 s under twelvefold CPU oversubscription. The policy is in
+ * [one lane budget](../../../../.agents/notes/implemented/testing/2026-09-05-one-budget-covers-a-case-its-polling-and-its-hooks.md).
+ */
+export const HARNESS_SETUP_TIMEOUT_MS = Math.max(
+  coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 0, 90_000)
 export async function storageHarness(options: { endpoint?: string
   http?: boolean
   apiAudience?: 'user' | 'admin'

@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { installLlmReplay } from '@arx-ai/arx-llm-replay'
 import { defineContentToolFixture } from '@arx-ai/arx-tools'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -11,10 +10,11 @@ import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import type { ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
+import { downlinkRegistered } from './downlinks.ts'
+import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>> | undefined
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
@@ -56,9 +56,10 @@ async function pendingQuestion(id: string) {
   const { h, supervisor } = mounted()
   if (a === undefined) throw new Error('owned pending question unavailable')
   const own = a
+  const registered = downlinkRegistered(h.ctx.isolatedProjectRuntime)
   const mux = h.ctx.isolatedProjectRuntime.streamMux(own.authority, controller.signal)[Symbol.asyncIterator]()
   const first = mux.next()
-  await sleep(50)
+  await Promise.race([registered, first])
   expect(await h.ctx.isolatedProjectRuntime.invoke(own.authority, undefined,
     request('session.history', { sessionId: own.meta.id }))).toMatchObject({ ok: true })
   expect((await first).done).toBe(false)
@@ -98,7 +99,7 @@ beforeEach(async () => {
   harness = await storageHarness({ endpoint: supervisor.endpoint, http: true,
     extraPlugins: [{ name: '@arx-ai/arx-isolated-project-runtime/broker-http', plugin: BrokerHttp }] })
   a = await owned(0); b = await owned(1, { mount: false })
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterEach(async () => {
   releaseRetained?.(); restoreClock?.(); controller.abort()
   await harness?.close(); await supervisor?.close(); vi.restoreAllMocks()
@@ -118,9 +119,10 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
     restoreClock = () => { clock.mockRestore() }
     await h.ctx.webIdentity.revalidate(own.authority)
+    const registered = downlinkRegistered(h.ctx.isolatedProjectRuntime)
     const stream = h.ctx.isolatedProjectRuntime.streamMux(own.authority, controller.signal)[Symbol.asyncIterator]()
     const first = stream.next()
-    await sleep(50)
+    await Promise.race([registered, first])
     expect(await h.ctx.isolatedProjectRuntime.invoke(own.authority, undefined,
       request('session.history', { sessionId: own.meta.id }))).toMatchObject({ ok: true })
     expect((await first).done).toBe(false)
@@ -163,9 +165,10 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     expect(supervisor.ctxOf(own.workspace.workspaceId) === undefined).toBe(true)
     expect(supervisor.ctxOf(second.workspace.workspaceId) === undefined).toBe(true)
     const peerController = new AbortController()
+    const registered = downlinkRegistered(runtime)
     const peerMux = runtime.streamMux(peer.authority, peerController.signal)[Symbol.asyncIterator]()
     const peerFirst = peerMux.next()
-    await sleep(50)
+    await Promise.race([registered, peerFirst])
     expect(await runtime.invoke(peer.authority, undefined, request('session.create', { sessionId: peer.meta.id })))
       .toMatchObject({ ok: true, value: { sessionId: peer.meta.id } })
     expect((await peerFirst).done).toBe(false)
@@ -338,9 +341,10 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
         return [{ type: 'text', text: 'Own question answered' }]
       },
     }))
+    const registered = downlinkRegistered(h.ctx.isolatedProjectRuntime)
     const mux = h.ctx.isolatedProjectRuntime.streamMux(own.authority, controller.signal)[Symbol.asyncIterator]()
     const first = mux.next()
-    await sleep(50)
+    await Promise.race([registered, first])
     expect(await h.ctx.isolatedProjectRuntime.invoke(own.authority, undefined, request('session.selectModel',
       { sessionId: own.meta.id, provider: 'reply-idle-replay', model: 'reply-idle-model' }))).toMatchObject({ ok: true })
     expect((await first).done).toBe(false)
