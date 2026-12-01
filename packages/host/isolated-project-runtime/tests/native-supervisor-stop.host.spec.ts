@@ -10,7 +10,7 @@ import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 const resources: { close(): Promise<void> }[] = []
 afterEach(async () => {
@@ -30,7 +30,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-})
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -98,7 +98,7 @@ function holdStop(supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>
   return hold
 }
 
-describe('native supervisor worker stop', () => {
+describe('native supervisor worker stop', { timeout: NATIVE_FIXTURE_TIMEOUT_MS }, () => {
   it('confirms a sibling operation only after the worker stop it belongs to has ended', async () => {
     const f = await setup()
     vi.spyOn(console, 'error').mockImplementation(() => {})

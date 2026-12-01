@@ -11,7 +11,7 @@ import * as Connection from '../../../client/connection/src/index.ts'
 import { frozenBeforeIdle, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
@@ -74,7 +74,7 @@ it('does not renew idle for an unresolved command even when the canonical Remote
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(own.head)
   expect((await own.h.ctx.sessionPersistence.readFrom(own.meta.id, 0)).events).toEqual(events.events)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 it('keeps a canonical command image-admission error passive without entering its registered handler', async () => {
   const own = await ownFixture()
@@ -90,7 +90,7 @@ it('keeps a canonical command image-admission error passive without entering its
   const stored = await own.h.ctx.sessionPersistence.readFrom(own.meta.id, 0)
   expect(stored.events.filter(event => event.type === 'command/done')).toHaveLength(1)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 it('does not renew idle for a real feedback business failure carried by an outer successful RPC', async () => {
   const own = await ownFixture()
@@ -102,7 +102,7 @@ it('does not renew idle for a real feedback business failure carried by an outer
   expect(await own.call('messageFeedback/list', { args: { request: { sessionId: own.meta.id } } }))
     .toMatchObject({ result: { ok: true, value: { ok: true, value: { items: [] } } } })
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 
 function rpcValue(receipt: unknown): unknown {
@@ -133,7 +133,7 @@ it('renews once after a real successful command and preserves the durable comman
   expect(stored.events.filter(event => event.type === 'command/run')).toHaveLength(1)
   expect(stored.events.filter(event => event.type === 'command/done')).toEqual([expect.objectContaining({ data: expect.objectContaining({ kind: 'success' }) as unknown })])
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 it('renews successful feedback put and delete but keeps compare-and-set refusals passive', async () => {
   const own = await ownFixture(), target = 'one-turn-assistant'
@@ -167,7 +167,7 @@ it('renews successful feedback put and delete but keeps compare-and-set refusals
   expect(await own.call('messageFeedback/list', { args: { request: { sessionId: own.meta.id } } }))
     .toMatchObject({ result: { ok: true, value: { ok: true, value: { items: [] } } } })
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 it('renews an exact goal mutation after its canonical durable owner receipt', async () => {
   const own = await ownFixture()
@@ -180,4 +180,4 @@ it('renews an exact goal mutation after its canonical durable owner receipt', as
   const stored = await own.h.ctx.sessionPersistence.readFrom(own.meta.id, 0)
   expect(stored.events.filter(event => event.type === 'goal/change')).toHaveLength(1)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)

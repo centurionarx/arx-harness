@@ -14,7 +14,7 @@ import { parseHeaderMeta, toHeaderLine } from '../../../session/session-persiste
 import * as Connection from '../../../client/connection/src/index.ts'
 import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -27,7 +27,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-})
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -132,5 +132,5 @@ for (const compression of ['none', 'zstd'] as const) {
     if (location?.kind !== 'jsonl') throw new Error('canonical native JSONL location unavailable')
     await rm(location.path)
     expect((await history(user.token)).status).toBe(404)
-  }, 30000)
+  }, NATIVE_FIXTURE_TIMEOUT_MS)
 }

@@ -2,7 +2,6 @@
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { installLlmReplay } from '@arx-ai/arx-llm-replay'
 import { textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,7 +15,8 @@ import * as Connection from '../../../client/connection/src/index.ts'
 import { frozenBeforeIdle, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { downlinkRegistered } from './downlinks.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
@@ -92,7 +92,7 @@ it('does not renew idle or journal head for SDK handshake, reconnect and automat
   expect(h.ctx.webIdentity.authorityHead).toEqual(head)
   expect(methods).toEqual(['/api/session.create', '/api/host.describe', '/api/host.describe', '/api/session.list', '/api/subagent.list'])
   expect(peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 
 async function sdkActivityFixture() {
@@ -170,7 +170,7 @@ it('renews new session creation, rename and a consumed replay prompt through the
     expect(stored.events.filter(event => event.type === 'turn/end')).toHaveLength(1)
     expect(own.peer.counts).toEqual({ modelCalls: 1, toolCalls: 0 })
   } finally { replay.dispose() }
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 
 
 it('renews only the replying SID after a real same-owner question is accepted through authenticated HTTP', async () => {
@@ -193,9 +193,10 @@ it('renews only the replying SID after a real same-owner question is accepted th
     } finally { database.close() }
   }
   downlink = new AbortController()
+  const registered = downlinkRegistered(own.h.ctx.isolatedProjectRuntime)
   const mux = own.h.ctx.isolatedProjectRuntime.streamMux(own.user.authority, downlink.signal)[Symbol.asyncIterator]()
   const first = mux.next()
-  await sleep(50)
+  await registered
   expect(await own.h.ctx.isolatedProjectRuntime.invoke(own.user.authority, undefined, { type: 'client-request',
     method: 'session.history', payload: { sessionId: id }, rpcId: RpcId(randomUUID()) })).toMatchObject({ ok: true })
   expect((await first).done).toBe(false)
@@ -230,4 +231,4 @@ it('renews only the replying SID after a real same-owner question is accepted th
   expect(deadline()).toEqual(acceptedDeadline)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(acceptedHead)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, 30000)
+}, NATIVE_FIXTURE_TIMEOUT_MS)
