@@ -11,10 +11,11 @@ import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import type { ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
+import { downlinkRegistered } from './downlinks.ts'
+import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -27,7 +28,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -74,7 +75,7 @@ beforeEach(async () => {
   supervisor = await nativeSupervisorFixture()
   harness = await seededHarness({ endpoint: supervisor.endpoint, http: true,
     extraPlugins: [{ name: '@arx-ai/arx-isolated-project-runtime/broker-http', plugin: BrokerHttp }] })
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const controller of controllers.splice(0)) controller.abort()
@@ -100,8 +101,15 @@ function captureOperationIds(path: string) {
 }
 /** Attach the owned workspace to every open downlink through a scoped request and await each first frame. */
 async function attachAll(own: Awaited<ReturnType<typeof owned>>, ...streams: ReturnType<typeof openMux>['stream'][]) {
-  const first = streams.map(stream => stream.next())
-  await sleep(50)
+  // Each registration is awaited before the next stream starts: downlinkRegistered observes one registration at a time.
+  // A stream that rejects before registering settles the race with its own error.
+  const first: ReturnType<typeof streams[number]['next']>[] = []
+  for (const stream of streams) {
+    const registered = downlinkRegistered(harness.ctx.isolatedProjectRuntime)
+    const frame = stream.next()
+    first.push(frame)
+    await Promise.race([registered, frame])
+  }
   expect(await harness.ctx.isolatedProjectRuntime.invoke(own.authority, undefined,
     request('session.history', { sessionId: own.meta.id }))).toMatchObject({ ok: true })
   for (const frame of first) expect((await frame).done).toBe(false)

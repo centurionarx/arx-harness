@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import SessionStore, { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { MessageId, freezeMessage } from '@arx-ai/arx-llm'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import OwnedWorkerPersistence from '../src/worker-persistence.ts'
@@ -64,7 +64,7 @@ describe('native worker provider over a real private broker transport', () => {
     const address = peer.address()
     if (address === null || typeof address === 'string') throw new Error('fixture private peer missing')
     origin = 'http://127.0.0.1:' + String(address.port)
-  })
+  }, HARNESS_SETUP_TIMEOUT_MS)
   beforeEach(async () => {
     supervisor.hold(true)
     const accepted = supervisor.acceptedSignal()
