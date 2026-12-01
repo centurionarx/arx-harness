@@ -14,7 +14,7 @@ import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -27,7 +27,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-})
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -74,7 +74,7 @@ beforeEach(async () => {
   supervisor = await nativeSupervisorFixture()
   harness = await seededHarness({ endpoint: supervisor.endpoint, http: true,
     extraPlugins: [{ name: '@arx-ai/arx-isolated-project-runtime/broker-http', plugin: BrokerHttp }] })
-})
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const controller of controllers.splice(0)) controller.abort()
