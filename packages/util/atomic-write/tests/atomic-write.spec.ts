@@ -1,22 +1,84 @@
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import type { ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import type { FileHandle } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withFileLock, writeFileAtomic } from '../src/index.ts'
 
-const state = vi.hoisted(() => ({ lockCreateEPERMFailures: 0 }))
+const state = vi.hoisted(() => ({
+  lockCreateEPERMFailures: 0,
+  guardCreateFailure: undefined as Error | undefined,
+  lockWriteFailure: undefined as Error | undefined,
+  lockCloseFailure: undefined as Error | undefined,
+  lockRemoveFailure: undefined as Error | undefined,
+  selfStatus: undefined as string | Error | undefined,
+  /** Results for the next reads of a `.lock` path, consumed in order before the real file. */
+  lockReads: [] as (string | Error)[],
+  /** Replaces the stat line of every other process read from /proc. */
+  procStat: undefined as string | Error | undefined,
+  selfStatFailure: undefined as Error | undefined,
+  bootIdFailure: undefined as Error | undefined,
+  readlinks: new Map<string, string | Error>(),
+}))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
-    writeFile: (async (path: unknown, ...rest: never[]) => {
-      if (state.lockCreateEPERMFailures > 0 && String(path).endsWith('.lock')) {
+    open: (async (path: unknown, flags?: unknown, ...rest: never[]) => {
+      const name = String(path)
+      if (flags === 'wx' && name.endsWith('.lock') && state.lockCreateEPERMFailures > 0) {
         state.lockCreateEPERMFailures -= 1
         throw Object.assign(new Error('EPERM: injected exclusive-create failure'), { code: 'EPERM' })
       }
-      return (actual.writeFile as (path: unknown, ...args: never[]) => Promise<void>)(path, ...rest)
-    }) as typeof actual.writeFile,
+      if (flags === 'wx' && name.includes('.takeover-') && state.guardCreateFailure !== undefined) throw state.guardCreateFailure
+      const handle = await (actual.open as (path: unknown, flags?: unknown, ...args: never[]) => Promise<FileHandle>)(path, flags, ...rest)
+      const failure = state.lockWriteFailure
+      if (flags === 'wx' && name.endsWith('.lock') && failure !== undefined) {
+        state.lockWriteFailure = undefined
+        handle.writeFile = async () => { throw failure }
+      }
+      const closeFailure = state.lockCloseFailure
+      if (flags === 'wx' && name.endsWith('.lock') && closeFailure !== undefined) {
+        state.lockCloseFailure = undefined
+        const close = handle.close.bind(handle)
+        handle.close = async () => {
+          await close()
+          throw closeFailure
+        }
+      }
+      return handle
+    }) as typeof actual.open,
+    rm: (async (path: unknown, ...rest: never[]) => {
+      if (String(path).endsWith('.lock') && state.lockRemoveFailure !== undefined) throw state.lockRemoveFailure
+      return (actual.rm as (path: unknown, ...args: never[]) => Promise<void>)(path, ...rest)
+    }) as typeof actual.rm,
+    readFile: (async (path: unknown, ...rest: never[]) => {
+      const name = String(path)
+      const injected = name.endsWith('.lock') ? state.lockReads.shift() : undefined
+      if (injected instanceof Error) throw injected
+      if (injected !== undefined) return injected
+      if (name === '/proc/self/stat' && state.selfStatFailure !== undefined) throw state.selfStatFailure
+      if (name === '/proc/self/status' && state.selfStatus instanceof Error) throw state.selfStatus
+      if (name === '/proc/self/status' && state.selfStatus !== undefined) return state.selfStatus
+      if (name === '/proc/sys/kernel/random/boot_id' && state.bootIdFailure !== undefined) throw state.bootIdFailure
+      if (state.procStat !== undefined && /^\/proc\/\d+\/stat$/.test(name)) {
+        if (state.procStat instanceof Error) throw state.procStat
+        return state.procStat
+      }
+      return (actual.readFile as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof actual.readFile,
+    readlink: (async (path: unknown, ...rest: never[]) => {
+      const injected = state.readlinks.get(String(path))
+      if (injected instanceof Error) throw injected
+      if (injected !== undefined) return injected
+      return (actual.readlink as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof actual.readlink,
   }
 })
 
@@ -24,7 +86,18 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 
 afterEach(() => {
   state.lockCreateEPERMFailures = 0
+  state.guardCreateFailure = undefined
+  state.lockWriteFailure = undefined
+  state.lockCloseFailure = undefined
+  state.lockRemoveFailure = undefined
+  state.selfStatus = undefined
+  state.lockReads = []
+  state.procStat = undefined
+  state.selfStatFailure = undefined
+  state.bootIdFailure = undefined
+  state.readlinks.clear()
   Object.defineProperty(process, 'platform', originalPlatform)
+  vi.restoreAllMocks()
 })
 
 function platform(value: NodeJS.Platform): void {
@@ -45,6 +118,56 @@ async function waitForLock(lockPath: string): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 5))
     }
   }
+}
+
+const lockHolder = fileURLToPath(new URL('./fixtures/lock-holder.ts', import.meta.url))
+
+/** Start a separate Node process that takes the writer lock for `target` and keeps it until killed. */
+async function holdLockInChild(target: string): Promise<ChildProcess> {
+  // The fixture loads no Cordis config, so it runs as erasable TypeScript under plain Node.
+  const child = spawn(process.execPath, [lockHolder, target], { stdio: ['ignore', 'pipe', 'inherit'] })
+  let output = ''
+  child.stdout.setEncoding('utf8')
+  await new Promise<void>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('exit', (code) => { reject(new Error(`lock holder exited with ${String(code)} before holding the lock`)) })
+    child.stdout.on('data', (chunk: string) => {
+      output += chunk
+      if (output.includes('held\n')) resolve()
+    })
+  })
+  return child
+}
+
+/**
+ * A pid no process can hold: above every platform's pid limit, and not a
+ * multiple of four as Windows pids are. A real exited pid could be reused
+ * before the assertion runs.
+ */
+const NO_SUCH_PID = 2 ** 31 - 1
+
+/** The record this process writes into a lock it takes, as parsed JSON. */
+async function ownRecord(): Promise<Record<string, unknown>> {
+  const target = join(await scratch(), 'document')
+  return withFileLock(target, async () => JSON.parse(await readFile(`${target}.lock`, 'utf8')) as Record<string, unknown>)
+}
+
+/** A lock record that matches this process's own except for `fields`, with a fresh nonce. */
+async function lockRecord(fields: Record<string, unknown>): Promise<string> {
+  const nonce = createHash('sha256').update(String(Math.random())).digest('hex').slice(0, 16)
+  return `${JSON.stringify({ ...await ownRecord(), nonce, ...fields })}\n`
+}
+
+/** The guard a contender creates while removing the lock record `record`. */
+function guardFor(lockPath: string, record: string): string {
+  return `${lockPath}.takeover-${createHash('sha256').update(record).digest('hex').slice(0, 16)}`
+}
+
+/** Kill a lock holder without letting it release, as a crash does, and wait for its exit. */
+async function crash(child: ChildProcess): Promise<void> {
+  const exited = once(child, 'exit')
+  child.kill('SIGKILL')
+  await exited
 }
 
 describe('writeFileAtomic', () => {
@@ -149,6 +272,321 @@ describe('withFileLock', () => {
     await expect(withFileLock(join(dir, 'document'), operation, { waitMs: 50 }))
       .rejects.toMatchObject({ code: 'EPERM' })
     expect(operation).not.toHaveBeenCalled()
+  })
+
+  it('takes over the lock of a writer that died while holding it', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await crash(await holdLockInChild(target))
+    await expect(stat(`${target}.lock`)).resolves.toBeDefined()
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps the lock of a live writer in another process', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const holder = await holdLockInChild(target)
+    try {
+      const record = await readFile(`${target}.lock`, 'utf8')
+      const operation = vi.fn(async () => {})
+      await expect(withFileLock(target, operation, { waitMs: 200 })).rejects.toThrow(/timed out waiting for the writer lock/)
+      expect(operation).not.toHaveBeenCalled()
+      expect(await readFile(`${target}.lock`, 'utf8')).toBe(record)
+    } finally {
+      await crash(holder)
+    }
+  })
+
+  it.each([
+    ['another host', async () => lockRecord({ pid: NO_SUCH_PID, host: `${hostname()}-elsewhere` })],
+    ['an earlier release', async () => `${NO_SUCH_PID}\n`],
+    ['a partial write', async () => ''],
+    ['JSON null', async () => 'null\n'],
+    ['an invalid pid', async () => lockRecord({ pid: -1 })],
+    ['a missing host', async () => lockRecord({ pid: NO_SUCH_PID, host: undefined })],
+    ['another platform', async () => lockRecord({ pid: NO_SUCH_PID, platform: process.platform === 'win32' ? 'linux' : 'win32' })],
+    ['a missing platform', async () => lockRecord({ pid: NO_SUCH_PID, platform: undefined })],
+    ['a non-numeric boot time', async () => lockRecord({ pid: NO_SUCH_PID, bootTime: 'boot' })],
+    ['a non-string namespace', async () => lockRecord({ pid: NO_SUCH_PID, pidNamespace: 7 })],
+  ])('keeps a lock whose record comes from %s', async (_source, record) => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await record()
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out waiting for the writer lock/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['another kernel boot', { bootId: 'another-boot' }],
+    ['no boot id', { bootId: null }],
+    ['another PID namespace', { pidNamespace: 'pid:[1]' }],
+    ['no PID namespace', { pidNamespace: null }],
+    ['another time namespace', { timeNamespace: 'time:[1]' }],
+  ])('keeps a dead-pid lock from %s on Linux', async (_source, fields) => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: NO_SUCH_PID, ...fields })
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it.skipIf(process.platform !== 'linux').each([
+    ['its /proc belongs to an ancestor PID namespace', () => { state.selfStatus = `Name:\tnode\nNSpid:\t${process.pid}\t7\n` }],
+    ['its /proc names another process as itself', () => { state.selfStatus = 'Name:\tnode\nNSpid:\t1\n' }],
+    ['its kernel reports no NSpid', () => { state.selfStatus = 'Name:\tnode\n' }],
+    ['it cannot read its own status', () => { state.selfStatus = Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) }],
+    ['it has no PID namespace link', () => { state.readlinks.set('/proc/self/ns/pid', Object.assign(new Error('ENOENT'), { code: 'ENOENT' })) }],
+    ['its own stat is unreadable', () => { state.selfStatFailure = Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) }],
+    ['its boot id is unreadable', () => { state.bootIdFailure = Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) }],
+  ])('judges no Linux lock gone when %s', async (_condition, inject) => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(`${target}.lock`, content)
+    inject()
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it.skipIf(process.platform !== 'linux')('takes over a dead owner when neither side has a time namespace link', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: NO_SUCH_PID, timeNamespace: null }))
+    state.readlinks.set('/proc/self/ns/time', Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it('keeps a lock whose owner exists but belongs to another user', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(`${target}.lock`, content)
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('EPERM: owned by another user'), { code: 'EPERM' })
+    })
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(kill).toHaveBeenCalled()
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it.skipIf(process.platform !== 'linux')('keeps a live Linux owner whose record has no start time', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: process.pid, start: null })
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it.skipIf(process.platform !== 'linux')('takes over a lock whose pid a later process reuses', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    // This test process stands in for the unrelated process that received the dead owner's pid.
+    await writeFile(`${target}.lock`, await lockRecord({ pid: process.pid, start: '1' }))
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it.skipIf(process.platform !== 'linux')('takes over a lock whose owner is a zombie', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: process.pid }))
+    const stat = await readFile('/proc/self/stat', 'utf8')
+    const name = stat.lastIndexOf(')')
+    state.procStat = `${stat.slice(0, name + 2)}Z${stat.slice(name + 3)}`
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it.skipIf(process.platform !== 'linux')('keeps a live owner whose start time cannot be read', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const holder = await holdLockInChild(target)
+    try {
+      state.procStat = Object.assign(new Error('ENOENT: injected /proc race'), { code: 'ENOENT' })
+      await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+      state.procStat = 'pid (comm'
+      await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    } finally {
+      await crash(holder)
+    }
+  })
+
+  it('takes over a dead owner outside Linux when its boot time matches', async () => {
+    platform('darwin')
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: NO_SUCH_PID }))
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it('keeps a dead owner outside Linux when its boot time differs', async () => {
+    platform('darwin')
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const own = await ownRecord()
+    const content = await lockRecord({ pid: NO_SUCH_PID, bootTime: (own.bootTime as number) - 120 })
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it('keeps a live owner outside Linux, where a reused pid cannot be told apart', async () => {
+    platform('darwin')
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: process.pid })
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it('removes a lock whose record could not be written and keeps the write error', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.lockWriteFailure = Object.assign(new Error('ENOSPC: injected full disk'), { code: 'ENOSPC' })
+
+    await expect(withFileLock(target, async () => {})).rejects.toMatchObject({ code: 'ENOSPC' })
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('lets exactly one contender at a time hold a lock taken over from a dead owner', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: NO_SUCH_PID }))
+    let active = 0
+    let maxActive = 0
+    const operation = async (): Promise<void> => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      active -= 1
+    }
+
+    await Promise.all(Array.from({ length: 4 }, () => withFileLock(target, operation)))
+    expect(maxActive).toBe(1)
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('removes a takeover guard whose creator died before the stale lock', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lockPath = `${target}.lock`
+    const record = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(lockPath, record)
+    await writeFile(guardFor(lockPath, record), await lockRecord({ pid: NO_SUCH_PID }))
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('backs off while a live contender holds the takeover guard', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lockPath = `${target}.lock`
+    const record = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(lockPath, record)
+    await writeFile(guardFor(lockPath, record), await lockRecord({ pid: process.pid }))
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(lockPath, 'utf8')).toBe(record)
+  })
+
+  it('keeps a lock that changed between the liveness check and its removal', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lockPath = `${target}.lock`
+    const live = await lockRecord({ pid: process.pid })
+    await writeFile(lockPath, live)
+    state.lockReads = [await lockRecord({ pid: NO_SUCH_PID }), live]
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(lockPath, 'utf8')).toBe(live)
+    expect(await readdir(dir)).toEqual(['document.lock'])
+  })
+
+  it('retries when the lock disappears or is pending deletion before its record is read', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, 'holder\n')
+    state.lockReads = [
+      Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' }),
+      Object.assign(new Error('EPERM: injected pending deletion'), { code: 'EPERM' }),
+    ]
+    // Release only after both injected reads were consumed, however slow each contention round is.
+    const release = setInterval(() => {
+      if (state.lockReads.length === 0) void rm(`${target}.lock`, { force: true })
+    }, 5)
+
+    try {
+      await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    } finally {
+      clearInterval(release)
+    }
+    expect(state.lockReads).toEqual([])
+  })
+
+  it('backs off on a lock record it cannot read and reports the failure at the deadline', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, 'holder\n')
+    const failure = Object.assign(new Error('EACCES: injected read failure'), { code: 'EACCES' })
+    state.lockReads = Array.from({ length: 1000 }, () => failure)
+
+    const rejection = await withFileLock(target, async () => {}, { waitMs: 100 }).catch((error: unknown) => error)
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toMatch(/timed out/)
+    expect((rejection as Error).cause).toBe(failure)
+  })
+
+  it('backs off when the takeover guard cannot be created and reports the failure at the deadline', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(`${target}.lock`, content)
+    const failure = Object.assign(new Error('EIO: injected guard failure'), { code: 'EIO' })
+    state.guardCreateFailure = failure
+
+    const rejection = await withFileLock(target, async () => {}, { waitMs: 100 }).catch((error: unknown) => error)
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toMatch(/timed out/)
+    expect((rejection as Error).cause).toBe(failure)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it('removes a lock whose record close fails and keeps the close error', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.lockCloseFailure = Object.assign(new Error('EDQUOT: injected quota at close'), { code: 'EDQUOT' })
+
+    await expect(withFileLock(target, async () => {})).rejects.toMatchObject({ code: 'EDQUOT' })
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps the write error and warns when the failed record cannot be removed', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.lockWriteFailure = Object.assign(new Error('ENOSPC: injected full disk'), { code: 'ENOSPC' })
+    state.lockRemoveFailure = Object.assign(new Error('EIO: injected removal failure'), { code: 'EIO' })
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+
+    await expect(withFileLock(target, async () => {})).rejects.toMatchObject({ code: 'ENOSPC' })
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('cleanup failed'), expect.objectContaining({ code: 'ATOMIC_WRITE_CLEANUP_FAILED' }))
+    state.lockRemoveFailure = undefined
+    expect(await readdir(dir)).toEqual(['document.lock'])
   })
 
   it('rejects an invalid parent hierarchy before running the operation', async () => {
