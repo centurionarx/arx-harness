@@ -2,18 +2,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { unzipSync, strFromU8 } from 'fflate'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import type { ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { installLlmReplay } from '@arx-ai/arx-llm-replay'
 import { defineContentToolFixture } from '@arx-ai/arx-tools'
 import { textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import { WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
+import { downlinkRegistered } from './downlinks.ts'
 import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 describe('owned history with native worker Loader and ApiProxy', () => {
@@ -43,7 +43,7 @@ describe('owned history with native worker Loader and ApiProxy', () => {
     otherWorkspaceId = otherWorkspace.workspaceId
     const otherProvision = await harness.ctx.projectStorage.provision(other, otherWorkspaceId)
     supervisor.assign({ controlOrigin: harness.url!, scope: otherProvision.scope, volumePath: otherProvision.volumePath })
-  })
+  }, HARNESS_SETUP_TIMEOUT_MS)
   beforeEach(async () => { vi.restoreAllMocks(); await supervisor.restart(); supervisor.resetCounts() })
   afterAll(async () => { await harness?.close(); await supervisor?.close() })
   async function seed(openTail = false, user = 0) {
@@ -55,8 +55,9 @@ describe('owned history with native worker Loader and ApiProxy', () => {
     return { authority, meta, events, runtime: harness.ctx.isolatedProjectRuntime }
   }
   async function attach(own: Awaited<ReturnType<typeof seed>>, mux: AsyncIterator<unknown>) {
+    const registered = downlinkRegistered(own.runtime)
     const first = mux.next()
-    await sleep(50)
+    await registered
     expect(await own.runtime.invoke(own.authority, undefined, request('session.history', { sessionId: own.meta.id })))
       .toMatchObject({ ok: true })
     expect((await first).done).toBe(false)

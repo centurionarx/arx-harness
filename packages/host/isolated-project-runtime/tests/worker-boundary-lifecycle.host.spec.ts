@@ -4,17 +4,17 @@ import type { Context } from '@arx-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { RpcId, type ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { installLlmReplay } from '@arx-ai/arx-llm-replay'
 import { defineContentToolFixture } from '@arx-ai/arx-tools'
 import { textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import type { toOwnedWorkerFetch } from '../src/worker-boundary.ts'
-import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
+import { downlinkRegistered } from './downlinks.ts'
+import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 describe('native worker availability races and canonical Remote quiescence', () => {
   let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>>
@@ -49,7 +49,7 @@ describe('native worker availability races and canonical Remote quiescence', () 
     volumePath = provision.volumePath
     if (harness.url === undefined) throw new Error('real control origin missing')
     supervisor.assign({ controlOrigin: harness.url, scope: provision.scope, volumePath })
-  }, NATIVE_FIXTURE_TIMEOUT_MS)
+  }, HARNESS_SETUP_TIMEOUT_MS)
   beforeEach(async () => {
     await supervisor.restart()
     const created = await harness.ctx.isolatedProjectRuntime.invoke(authority(), undefined,
@@ -61,9 +61,10 @@ describe('native worker availability races and canonical Remote quiescence', () 
     }
     sessionId = SessionId(created.value.sessionId)
     abort = new AbortController()
+    const registered = downlinkRegistered(harness.ctx.isolatedProjectRuntime)
     mux = harness.ctx.isolatedProjectRuntime.streamMux(authority(), abort.signal)[Symbol.asyncIterator]()
     const first = mux.next()
-    await sleep(50)
+    await registered
     expect(await harness.ctx.isolatedProjectRuntime.invoke(authority(), undefined,
       envelope('session.history', { sessionId }))).toMatchObject({ ok: true })
     expect((await first).done).toBe(false)

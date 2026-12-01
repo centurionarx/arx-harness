@@ -12,11 +12,11 @@ import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { AbstractApiClient } from '@arx-ai/arx-host-apiproxy/client'
 import type { IApiClient } from '@arx-ai/arx-host-apiproxy/client'
 import * as Connection from '../../../client/connection/src/index.ts'
-import { frozenBeforeIdle, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, frozenBeforeIdle, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import { downlinkRegistered } from './downlinks.ts'
-import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
+import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
@@ -92,7 +92,7 @@ it('does not renew idle or journal head for SDK handshake, reconnect and automat
   expect(h.ctx.webIdentity.authorityHead).toEqual(head)
   expect(methods).toEqual(['/api/session.create', '/api/host.describe', '/api/host.describe', '/api/session.list', '/api/subagent.list'])
   expect(peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 
 async function sdkActivityFixture() {
@@ -170,7 +170,7 @@ it('renews new session creation, rename and a consumed replay prompt through the
     expect(stored.events.filter(event => event.type === 'turn/end')).toHaveLength(1)
     expect(own.peer.counts).toEqual({ modelCalls: 1, toolCalls: 0 })
   } finally { replay.dispose() }
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 
 it('renews only the replying SID after a real same-owner question is accepted through authenticated HTTP', async () => {
@@ -231,4 +231,4 @@ it('renews only the replying SID after a real same-owner question is accepted th
   expect(deadline()).toEqual(acceptedDeadline)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(acceptedHead)
   expect(own.peer.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)

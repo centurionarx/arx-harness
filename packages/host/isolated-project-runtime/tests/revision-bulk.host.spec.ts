@@ -7,10 +7,10 @@ import { randomUUID } from 'node:crypto'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import { WORKER_CAPABILITY_HEADER, WORKER_BROKER_PATH } from '../src/broker-contract.ts'
-import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
+import { nativeSupervisorFixture } from './native-supervisor.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -23,7 +23,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -89,4 +89,4 @@ it('serves a single scoped bulk receipt and rejects malformed or foreign workspa
     await iterator?.return?.()
     await h.close(); await supervisor.close()
   }
-}, NATIVE_FIXTURE_TIMEOUT_MS)
+}, HARNESS_SETUP_TIMEOUT_MS)

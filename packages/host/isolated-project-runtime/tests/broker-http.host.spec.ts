@@ -9,22 +9,11 @@ import { randomUUID } from 'node:crypto'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import { WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
 import { downlinkRegistered } from './downlinks.ts'
 import { nativeSupervisorFixture } from './native-supervisor.ts'
-
-/**
- * Floor for the shared setup, which composes MASTER bootstrap and two ready users (password hashing), a native
- * supervisor, and a worker session. It takes about 4 s on an idle Linux host and 12 s under threefold CPU
- * oversubscription; on the Windows coverage lane the whole file takes about 8 s, and setup exceeded the lane's
- * 30-second hook budget while its partition was saturated. 90 s covers the identity bootstrap's measured bound on a
- * loaded Windows runner (under 40 s, per `identity-seed.global.ts`) plus the 30-second `requestTimeoutMs` that bounds
- * the worker session create. The lane can raise this budget but not lower it.
- */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const SETUP_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 90_000)
 
 interface WireResult { status: number; text: string; cacheControl: string | undefined }
 
@@ -82,6 +71,7 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
       ...(marker === undefined ? {} : { 'x-arx-fixture-observer': marker }) }
   }
 
+  // The worker session create below waits up to its 30-second requestTimeoutMs inside the same setup budget.
   beforeAll(async () => {
     supervisor = await nativeSupervisorFixture()
     harness = await storageHarness({ endpoint: supervisor.endpoint, http: true,
@@ -118,7 +108,7 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
     if (context === undefined || token === undefined || token === null) throw new Error('genuine private lease missing')
     workerId = context.ownedWorkerHistory.config.workerId
     capability = token
-  }, SETUP_TIMEOUT_MS)
+  }, HARNESS_SETUP_TIMEOUT_MS)
   afterAll(async () => { abort?.abort(); await mux?.return?.(); await harness?.close(); await supervisor?.close() })
 
   it('refuses GET/HEAD and absent JSON or capability without accepting a browser credential', async () => {
