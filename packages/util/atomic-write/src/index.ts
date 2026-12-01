@@ -5,10 +5,14 @@
  * @module @arx-ai/arx-atomic-write
  */
 
-import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, open, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { lstat, mkdir, open, readFile, rename, rm, rmdir, stat } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
+import { hostname, uptime } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { linuxIdentity, linuxOwnerIsGone } from './linux-identity.ts'
+import { NO_LINUX_IDENTITY, sharesLinuxProcessSpace } from './linux-proc.ts'
+import type { LinuxIdentity } from './linux-proc.ts'
 import { createDirectoryWin32, openPrivateFileWin32, publishWin32 } from './win32.ts'
 import type { PrivateFileWin32 } from './win32.ts'
 
@@ -193,6 +197,163 @@ async function isLockContention(error: unknown, lockPath: string): Promise<boole
 }
 
 /**
+ * The record a writer lock or a takeover guard holds: the process that created
+ * it, and what a contender needs to prove that the process is gone. Every
+ * Linux field is null outside Linux, and also when the process has no /proc of
+ * its own PID namespace or cannot read its boot id, PID namespace, or stat.
+ */
+interface LockOwner extends LinuxIdentity {
+  pid: number
+  host: string
+  /** `process.platform`; Windows and a WSL distribution can share a host name and a directory. */
+  platform: string
+  /** Seconds since the epoch at which the host booted, derived from its uptime. */
+  bootTime: number
+  /** Makes every record unique, so a removed record never reappears. */
+  nonce: string
+}
+
+type LockIdentity = Omit<LockOwner, 'nonce'>
+
+/**
+ * How far two derived boot times of one machine may differ, in seconds: the
+ * uptime rounds to whole seconds, and a wall-clock correction between two
+ * derivations shifts the result. Outside Linux this is the only proof that a
+ * record comes from this boot of this machine, so a larger difference counts
+ * as another machine.
+ */
+const BOOT_TIME_TOLERANCE_S = 60
+
+/** This process's identity, read fresh so that a test or a platform change cannot leave it stale. */
+async function localIdentity(): Promise<LockIdentity> {
+  const machine = { pid: process.pid, host: hostname(), platform: process.platform, bootTime: Math.round(Date.now() / 1000 - uptime()) }
+  /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
+  if (process.platform === 'linux') return { ...machine, ...await linuxIdentity() }
+  return { ...machine, ...NO_LINUX_IDENTITY }
+}
+
+/** Parse a lock or guard record; undefined for a record this protocol cannot judge. */
+function parseOwner(record: string): LockOwner | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(record)
+  } catch {
+    // Partially written records do not parse; the pid-only records of earlier releases parse as numbers.
+    return undefined
+  }
+  if (typeof value !== 'object' || value === null) return undefined
+  const owner = value as Partial<Record<keyof LockOwner, unknown>>
+  const nullableString = (field: unknown): field is string | null => field === null || typeof field === 'string'
+  if (typeof owner.pid !== 'number' || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) return undefined
+  if (typeof owner.host !== 'string' || typeof owner.platform !== 'string' || typeof owner.nonce !== 'string') return undefined
+  if (typeof owner.bootTime !== 'number' || !Number.isFinite(owner.bootTime)) return undefined
+  const linuxFields = [owner.bootId, owner.pidNamespace, owner.timeNamespace, owner.start]
+  if (!linuxFields.every(nullableString)) return undefined
+  return owner as LockOwner
+}
+
+/**
+ * Whether `owner` ran in this process's PID space: the same host and
+ * platform, and on Linux the same kernel boot and PID and time namespaces, all
+ * known; outside Linux, a boot time within {@link BOOT_TIME_TOLERANCE_S}.
+ */
+function sharesProcessSpace(owner: LockOwner, local: LockIdentity): boolean {
+  if (owner.host !== local.host || owner.platform !== local.platform) return false
+  /* v8 ignore next -- platform branch; sharesLinuxProcessSpace is pinned with fixed input on every lane. */
+  if (process.platform === 'linux') return sharesLinuxProcessSpace(owner, local)
+  return Math.abs(owner.bootTime - local.bootTime) <= BOOT_TIME_TOLERANCE_S
+}
+
+/**
+ * Whether the process that wrote `record` no longer exists. Only a record that
+ * shares this process's PID space can prove it: its pid must be absent, or on
+ * Linux held by a zombie or by a process with a later start. Every other case,
+ * including a live process another user owns, counts as a live owner.
+ */
+async function ownerIsGone(record: string): Promise<boolean> {
+  const owner = parseOwner(record)
+  if (owner === undefined || !sharesProcessSpace(owner, await localIdentity())) return false
+  try {
+    process.kill(owner.pid, 0)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+  /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
+  if (process.platform === 'linux') return linuxOwnerIsGone(owner.pid, owner.start)
+  return false
+}
+
+/**
+ * Exclusively create `path` holding a fresh record of this process. A record
+ * whose write fails is removed, so a full disk cannot leave an empty record
+ * that no contender could ever judge.
+ */
+async function createRecord(path: string): Promise<void> {
+  const record = `${JSON.stringify({ ...await localIdentity(), nonce: randomBytes(8).toString('hex') })}\n`
+  const handle = await open(path, 'wx', 0o600)
+  let failure: { error: unknown } | undefined
+  try {
+    await handle.writeFile(record)
+  } catch (error) {
+    failure = { error }
+  }
+  try {
+    await handle.close()
+  } catch (error) {
+    // Network filesystems report a full disk or quota at close, after the write returned.
+    failure ??= { error }
+  }
+  if (failure === undefined) return
+  try {
+    await rm(path, { force: true })
+  } catch {
+    // The write or close failure stays the reported error; the record left behind needs the operator.
+    warnCleanup()
+  }
+  throw failure.error
+}
+
+/** The record at `path`; undefined when it is gone or, on Windows, pending deletion. */
+async function readRecord(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'EPERM') return undefined
+    throw error
+  }
+}
+
+/**
+ * Remove the lock or guard at `path` when its owner is gone. Contenders that
+ * observed the same record race to create one guard named after it; the
+ * winner re-reads the record and removes it only if it is unchanged, so a
+ * lock that a live writer created in the meantime survives. A guard whose
+ * own creator died is removed the same way.
+ * @param path - the lock or guard to inspect.
+ * @returns whether this call removed the record it observed.
+ */
+async function removeIfOwnerGone(path: string): Promise<boolean> {
+  const observed = await readRecord(path)
+  if (observed === undefined || !await ownerIsGone(observed)) return false
+  const guard = `${path}.takeover-${createHash('sha256').update(observed).digest('hex').slice(0, 16)}`
+  try {
+    await createRecord(guard)
+  } catch (error) {
+    if (!await isLockContention(error, guard)) throw error
+    await removeIfOwnerGone(guard)
+    return false
+  }
+  try {
+    if (await readRecord(path) !== observed) return false
+    await rm(path, { force: true })
+    return true
+  } finally {
+    await rm(guard, { force: true })
+  }
+}
+
+/**
  * Retry cadence for a contended lock. These stay robustness invariants of the
  * cross-process write protocol rather than deployment tunables: they govern how
  * often a contender asks, which no caller has a reason to vary.
@@ -226,17 +387,22 @@ export interface FileLockOptions {
 
 /**
  * Hold the cross-process writer lock for `filename` around one operation. The
- * lock is a `wx`-created sibling (`<filename>.lock`); paired with the
- * rename-based commit of {@link writeFileAtomic}, readers stay lock-free and
- * only writers contend. `EEXIST` is contention directly. An `EPERM` is
- * contention on Windows, which reports a lock pending deletion that way, and
- * elsewhere only when a fresh `lstat` confirms the lock path exists.
- * Contention backs off exponentially until the deadline; a contender whose
+ * lock is a `wx`-created sibling (`<filename>.lock`) holding its owner's pid,
+ * host, and boot, and on Linux its PID and time namespaces and start time;
+ * paired with the rename-based commit of {@link writeFileAtomic}, readers stay
+ * lock-free and only writers contend. `EEXIST` is contention directly. An
+ * `EPERM` is contention on Windows, which reports a lock pending deletion that
+ * way, and elsewhere only when a fresh `lstat` confirms the lock path exists.
+ * A contender removes a lock whose owner is provably gone and retries at
+ * once; a lock from another machine, platform, boot, or namespace, an
+ * unparsable record, or the pid-only record of an earlier release never
+ * counts as gone. A takeover that cannot read or remove a record backs off
+ * like contention, and the timed-out error carries its last failure as
+ * `cause`. Other
+ * contention backs off exponentially until the deadline; a contender whose
  * last create failed with `EPERM` then rethrows it, so a permission failure
  * surfaces with its code, and any other contender fails with a timed-out
- * error. The contender never removes an existing lock because
- * file age cannot prove that its owner stopped; orphan recovery is an operator
- * action. The parent directory must exist.
+ * error. The parent directory must exist.
  * @param filename - the file whose writers this lock serializes.
  * @param operation - the read-render-commit cycle to run while holding the lock.
  * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
@@ -250,16 +416,24 @@ export async function withFileLock<T>(
   const lockPath = `${filename}.lock`
   const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
   let delay = LOCK_RETRY_INITIAL_MS
+  let lastTakeoverError: { error: unknown } | undefined
   for (;;) {
     try {
-      await writeFile(lockPath, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
+      await createRecord(lockPath)
       break
     } catch (error) {
       if (!await isLockContention(error, lockPath)) throw error
+      try {
+        if (await removeIfOwnerGone(lockPath)) continue
+        lastTakeoverError = undefined
+      } catch (takeoverError) {
+        // A record that cannot be read or removed now (another user's lock, a busy or stale file) may be later.
+        lastTakeoverError = { error: takeoverError }
+      }
       if (Date.now() >= deadline) {
         throw (error as NodeJS.ErrnoException).code === 'EPERM'
           ? error
-          : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
+          : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, lastTakeoverError && { cause: lastTakeoverError.error })
       }
     }
     await new Promise(resolve => setTimeout(resolve, delay))
