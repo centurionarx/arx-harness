@@ -12,6 +12,8 @@ Each inline project spreads `coverageTestTimeoutOptions(process.env.ARX_COVERAGE
 
 Waits that relied on `vi.waitFor`'s implicit one-second deadline in the SDK server suite, the GitHub webhook composition, and the persistence coordinator contract are now `expect.poll`, so the lane governs them. A `vi.waitFor` that names its own timeout, or a child process's kill deadline, still states its floor and takes the larger of that floor and the lane budget, as the one-budget note records.
 
+[tool-subagent-control.spec.ts](../../../../packages/subagent/tool-subagent-control/tests/tool-subagent-control.spec.ts) missed that rule: its Activation wait named 5 000 ms and its request waits took the one-second default, so a 97-second runner stall on the native Windows lane failed five cases. Those failures reported only `PrettyFormatPluginError: cannot get property "$$typeof" without inject`, because the timed-out assertion received a live Agent, and Vitest's value formatter cannot print a Cordis-backed object; the formatter error replaces the assertion message. Its waits now take the larger of 5 000 ms and the lane budget and assert on the Agent's id and on array lengths, so a timed-out wait names the child that is still active. The same file also removed its session root while a settled child's parent wake was still creating the parent's session log, which failed teardown with `ENOTEMPTY` under load; each case now disposes its context before removal.
+
 ## Alternatives considered
 
 - **Set the budgets unconditionally in the Vitest configuration.** The one-budget note rejects this: on an idle host a thirty-second hook or poll ceiling hides a hang that should fail within seconds.
