@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -46,25 +46,48 @@ class GatedAdapter extends LlmAdapter {
 const testToolSignal = new AbortController().signal
 
 /**
- * Deadline for every wait in this file. `ARX_COVERAGE_TEST_TIMEOUT_MS` raises
- * the case, hook, and `expect.poll` budgets, but a `vi.waitFor` deadline is
- * per call and nothing from the lane reaches it; a stalled shared runner
- * outran a fixed 5-second deadline. Half the case budget (the lane's, else
- * Vitest's 5-second default), so a wait that times out reports its own
- * assertion rather than being cut short by the case timing out around it.
+ * The case budget every wait in this file shares: the lane's
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS` when it sets one, else Vitest's 5-second
+ * default. The lane raises the case, hook, and `expect.poll` budgets, but a
+ * `vi.waitFor` deadline is per call and nothing from the lane reaches it.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const CASE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 5_000 ? LANE_TIMEOUT_MS : 5_000
-const WAIT_TIMEOUT_MS = Math.floor(CASE_TIMEOUT_MS / 2)
+const CASE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 0 ? LANE_TIMEOUT_MS : 5_000
+/** Part of the case budget no wait may spend, so a timed-out wait reports its assertion before the case times out. */
+const WAIT_MARGIN_MS = Math.floor(CASE_TIMEOUT_MS / 10)
+
+let caseStartedAt = 0
+beforeEach(() => {
+  caseStartedAt = Date.now()
+})
+
+/**
+ * Deadline for a wait that starts now: the time left in the case budget less
+ * {@link WAIT_MARGIN_MS}. The clock starts in `beforeEach`, before Vitest
+ * starts the case's own timer, so the remainder never overstates it.
+ * @returns the wait's timeout in milliseconds, at least 1.
+ */
+function waitTimeout(): number {
+  return Math.max(1, CASE_TIMEOUT_MS - WAIT_MARGIN_MS - (Date.now() - caseStartedAt))
+}
 
 const contexts: Context[] = []
 const roots: string[] = []
 afterEach(async () => {
   // A settled child wakes its parent after the case returns, and that wake
   // writes the parent's session log; disposal cancels it before the root goes.
-  const disposals = await Promise.allSettled(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-  for (const disposal of disposals) if (disposal.status === 'rejected') throw disposal.reason
+  const failures: unknown[] = []
+  for (const disposal of await Promise.allSettled(contexts.splice(0).map(ctx => ctx.fiber.dispose()))) {
+    if (disposal.status === 'rejected') failures.push(disposal.reason)
+  }
+  for (const root of roots.splice(0)) {
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'tool-subagent-control teardown failed')
 })
 
 async function setupWith(adapter: MockAdapter | GatedAdapter) {
@@ -118,14 +141,14 @@ function callTool(
 async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void> {
   await vi.waitFor(() => {
     expect(ctx.agents.get(childId)?.id).toBeUndefined()
-  }, { timeout: WAIT_TIMEOUT_MS })
+  }, { timeout: waitTimeout() })
 }
 
 /** Wait until the adapter has received `count` model requests. */
 async function waitForRequests(adapter: { requests: unknown[] }, count: number): Promise<void> {
   await vi.waitFor(() => {
     expect(adapter.requests.length).toBe(count)
-  }, { timeout: WAIT_TIMEOUT_MS })
+  }, { timeout: waitTimeout() })
 }
 
 describe('arx-tool-subagent-control', () => {
