@@ -895,6 +895,50 @@ describe('registry-global session archive', () => {
     expect(result.registry.archivedSessionIds).toEqual(['gone', 'kept'])
   })
 
+  it('stops the live turn and running jobs of the session before hiding it', async () => {
+    const dir = await makeDir('archive-running')
+    const result = await harness({ sessions: [header('busy', dir, 100), header('quiet', dir, 200)] })
+    const events: string[] = []
+    const agent = {
+      id: SessionId('busy'),
+      cancel: vi.fn(() => { events.push(`cancel while archived=${JSON.stringify(storedState(result.pool).archivedSessionIds)}`) }),
+    }
+    result.ctx.provide('agents', { get: (id: SessionId) => (id === 'busy' ? agent : undefined) } as never)
+    const kill = vi.fn((id: string) => {
+      events.push(`kill ${id}`)
+      return 'requested' as const
+    })
+    const list = vi.fn(() => [
+      { id: 'bash-1', ownerSession: SessionId('busy'), status: 'running' },
+      { id: 'bash-2', ownerSession: SessionId('busy'), status: 'completed' },
+      { id: 'bash-3', status: 'running' },
+    ])
+    result.ctx.provide('jobs', { list, kill } as never)
+
+    await result.registry.archiveSession(SessionId('busy'))
+    expect(list).toHaveBeenCalledWith(agent)
+    expect(kill).toHaveBeenCalledExactlyOnceWith('bash-1', agent, 'session archived')
+    expect(agent.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
+    expect(events).toEqual(['kill bash-1', 'cancel while archived=[]'])
+    expect(result.registry.archivedSessionIds).toEqual(['busy'])
+
+    // A session without a live agent has nothing to stop.
+    await result.registry.archiveSession(SessionId('quiet'))
+    expect(kill).toHaveBeenCalledOnce()
+    expect(agent.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('cancels the live turn of an archived session when no job registry is mounted', async () => {
+    const dir = await makeDir('archive-no-jobs')
+    const result = await harness({ sessions: [header('busy', dir, 100)] })
+    const agent = { id: SessionId('busy'), cancel: vi.fn() }
+    result.ctx.provide('agents', { get: () => agent } as never)
+
+    await result.registry.archiveSession(SessionId('busy'))
+    expect(agent.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
+    expect(result.registry.archivedSessionIds).toEqual(['busy'])
+  })
+
   it('accepts unaccounted and live sessions but rejects unknown ids without writing', async () => {
     const dir = await makeDir('archive-strays')
     const live = await makeDir('archive-live')

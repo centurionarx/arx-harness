@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { Context, Service } from '@arx-ai/cordis'
+import type {} from '@arx-ai/arx-agent'
+import type {} from '@arx-ai/arx-jobs'
 import type { SessionHeader, SessionId } from '@arx-ai/arx-session'
 import type {} from '@arx-ai/arx-session-persistence'
 import type { DomainGlobal, KvTable } from '@arx-ai/arx-storage-domain'
@@ -237,7 +239,11 @@ export class WorkspaceRegistry extends Service {
   /**
    * Archive one session durably. The session must exist (live or in session
    * persistence); its workspace accounting — or lack of one — is irrelevant.
-   * An already archived id resolves without writing.
+   * An already archived id resolves without writing. Before the archive is
+   * written, a live session's running jobs are killed and its active turn is
+   * cancelled with the user cause, so an archived session stops spending
+   * model requests and tool processes; the session log records that turn's
+   * cancellation.
    * @param sessionId - The session to archive.
    * @returns resolution after durability.
    */
@@ -249,9 +255,26 @@ export class WorkspaceRegistry extends Service {
       if (!(await this.sessionKnown(sessionId))) {
         throw new WorkspaceUnknownSessionError(sessionId)
       }
+      this.stopSessionWork(sessionId)
       const state = this.requireState()
       await this.setState({ ...state, archivedSessionIds: [...state.archivedSessionIds, sessionId] })
     })
+  }
+
+  /**
+   * Kill the running jobs a live session owns, then cancel its active turn
+   * and clear its queued work. A session without a live agent has neither.
+   */
+  private stopSessionWork(sessionId: SessionId): void {
+    const agent = this.ctx.get('agents')?.get(sessionId)
+    if (agent === undefined) return
+    const jobs = this.ctx.get('jobs')
+    if (jobs !== undefined) {
+      for (const job of jobs.list(agent)) {
+        if (job.ownerSession === sessionId && job.status === 'running') jobs.kill(job.id, agent, 'session archived')
+      }
+    }
+    agent.cancel({ kind: 'user' })
   }
 
   /**

@@ -37,9 +37,11 @@
   ],
   "license": "MIT",
   "peerDependencies": {
+    "@arx-ai/arx-agent": "workspace:^",
     "@arx-ai/arx-brand": "workspace:^",
     "@arx-ai/arx-storage-domain": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-jobs": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-storage": "workspace:^",
@@ -49,9 +51,11 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@arx-ai/arx-agent": "workspace:^",
     "@arx-ai/arx-brand": "workspace:^",
     "@arx-ai/arx-storage-domain": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-jobs": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-storage": "workspace:^",

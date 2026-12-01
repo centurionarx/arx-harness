@@ -568,6 +568,19 @@ describe('Host Workspace increments', () => {
     abort.abort()
   })
 
+  it('cancels the live turn of a session it archives through the RPC', async () => {
+    const { api, ctx, root } = await harness()
+    const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-running') }))).workspace
+    const sessionId = SessionId('session-running-when-archived')
+    expectOk(await api.sessions.create(request({ workspaceId: workspace.workspaceId, sessionId })))
+    const agent = ctx.agents.get(sessionId)
+    if (agent === undefined) throw new Error('the created session has no live agent')
+    const cancel = vi.spyOn(agent, 'cancel')
+
+    expect(expectOk(await api.workspace.archiveSession(request({ sessionId }))).archivedSessionIds).toEqual([sessionId])
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
+  })
+
   it('archives a session into the global set, keeps its accounting, and streams the set once', async () => {
     const { api, root } = await harness()
     const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-home') }))).workspace
