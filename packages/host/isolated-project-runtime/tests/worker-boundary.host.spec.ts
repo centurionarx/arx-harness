@@ -22,7 +22,7 @@ import * as BrokerHttp from '../src/broker-http.ts'
 import { WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
 import type { OwnerScope } from '@arx-ai/arx-web-identity'
 import type { toOwnedWorkerFetch } from '../src/worker-boundary.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 describe('native owned worker boundary with genuine authority and host frames', () => {
   let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>>
@@ -63,7 +63,7 @@ describe('native owned worker boundary with genuine authority and host frames', 
     volumePath = provision.volumePath
     if (harness.url === undefined) throw new Error('control HTTP fixture missing')
     supervisor.assign({ controlOrigin: harness.url, scope: provision.scope, volumePath })
-  })
+  }, NATIVE_FIXTURE_TIMEOUT_MS)
   beforeEach(async () => {
     await supervisor.restart()
     const created = await harness.ctx.isolatedProjectRuntime.invoke(authority(), undefined,

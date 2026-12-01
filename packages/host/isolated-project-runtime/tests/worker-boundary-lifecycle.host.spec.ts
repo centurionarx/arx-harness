@@ -14,7 +14,7 @@ import { oneTurnLog } from '../../../session/session-persistence/tests/contract.
 import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
 import type { toOwnedWorkerFetch } from '../src/worker-boundary.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 describe('native worker availability races and canonical Remote quiescence', () => {
   let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>>
@@ -49,7 +49,7 @@ describe('native worker availability races and canonical Remote quiescence', () 
     volumePath = provision.volumePath
     if (harness.url === undefined) throw new Error('real control origin missing')
     supervisor.assign({ controlOrigin: harness.url, scope: provision.scope, volumePath })
-  })
+  }, NATIVE_FIXTURE_TIMEOUT_MS)
   beforeEach(async () => {
     await supervisor.restart()
     const created = await harness.ctx.isolatedProjectRuntime.invoke(authority(), undefined,

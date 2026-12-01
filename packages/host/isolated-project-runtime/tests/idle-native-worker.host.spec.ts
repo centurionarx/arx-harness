@@ -14,7 +14,7 @@ import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import * as BrokerHttp from '../src/broker-http.ts'
-import { nativeSupervisorFixture } from './native-supervisor.ts'
+import { NATIVE_FIXTURE_TIMEOUT_MS, nativeSupervisorFixture } from './native-supervisor.ts'
 
 let supervisor: Awaited<ReturnType<typeof nativeSupervisorFixture>> | undefined
 let harness: Awaited<ReturnType<typeof storageHarness>> | undefined
@@ -98,7 +98,7 @@ beforeEach(async () => {
   harness = await storageHarness({ endpoint: supervisor.endpoint, http: true,
     extraPlugins: [{ name: '@arx-ai/arx-isolated-project-runtime/broker-http', plugin: BrokerHttp }] })
   a = await owned(0); b = await owned(1, { mount: false })
-})
+}, NATIVE_FIXTURE_TIMEOUT_MS)
 afterEach(async () => {
   releaseRetained?.(); restoreClock?.(); controller.abort()
   await harness?.close(); await supervisor?.close(); vi.restoreAllMocks()
