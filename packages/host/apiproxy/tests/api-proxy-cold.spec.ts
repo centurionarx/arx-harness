@@ -379,7 +379,7 @@ describe('Remote Agent and Session lookup policy', () => {
     expect(inspect).toHaveBeenCalledOnce()
   })
 
-  it('refuses to resume an archived session through an explicit-id create', async () => {
+  it('refuses to resume an archived session through an explicit-id create before its cwd check', async () => {
     const ctx = new Context()
     const sessionId = sid('session-archived-cold')
     ctx.provide('workspaceRegistry', { archivedSessionIds: [sessionId] } as never)
@@ -396,7 +396,7 @@ describe('Remote Agent and Session lookup policy', () => {
     const resume = vi.spyOn(ctx.agents, 'resume')
     const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
 
-    expect((await api.sessions.create(request({ sessionId, cwd: '/proj' }))).result).toEqual({
+    expect((await api.sessions.create(request({ sessionId, cwd: '/elsewhere' }))).result).toEqual({
       ok: false,
       error: { code: 'session-not-found', message: `session "${sessionId}" is archived`, details: { sessionId } },
     })

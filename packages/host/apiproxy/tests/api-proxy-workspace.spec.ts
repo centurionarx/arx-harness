@@ -620,7 +620,7 @@ describe('Host Workspace increments', () => {
 
     expect(expectOk(await api.workspace.archiveSession(request({ sessionId }))).archivedSessionIds).toEqual([sessionId])
     expect(warn).toHaveBeenCalledExactlyOnceWith(
-      "archived session 'session-whose-disposal-fails' could not dispose its agent: Error: loop stuck",
+      "session 'session-whose-disposal-fails' could not dispose its agent: Error: loop stuck",
     )
   })
 

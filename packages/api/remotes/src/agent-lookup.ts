@@ -66,14 +66,15 @@ export class ApiRemoteAgentHandles {
   /**
    * Dispose the held agent of one session. Its continuable subagent forest is
    * drained child-first before the agent, because those children belong to
-   * the subagent continuation manager rather than to the agent's scope; a
-   * drain failure is logged and disposal proceeds. Disposal then stops the
-   * loop and the jobs and schedules the agent's scope owns, and removes the
-   * session from the live store. The handle leaves this store before
-   * disposal starts, so a rejected disposal reaches the caller and is not
-   * retried. Resolves without effect when no handle is held for the id.
+   * the subagent continuation manager rather than to the agent's scope.
+   * Disposal then stops the loop and the jobs and schedules the agent's scope
+   * owns, and removes the session from the live store. Never rejects: a drain
+   * or disposal failure is logged as a warning. A failed disposal is not
+   * retried, because the handle leaves this store before disposal starts and
+   * the `arx-agent-loop` factory detaches the agent even when its disposal
+   * fails. Resolves without effect when no handle is held for the id.
    * @param sessionId - the session whose agent is torn down.
-   * @returns resolution once the agent is disposed.
+   * @returns resolution once the disposal settled.
    */
   async dispose(sessionId: SessionId): Promise<void> {
     const handle = this.#handles.get(sessionId)
@@ -87,7 +88,11 @@ export class ApiRemoteAgentHandles {
         this.#ctx.logger.warn(`session '${sessionId}' continuable subagent teardown failed: ${String(error)}`)
       }
     }
-    await handle.dispose()
+    try {
+      await handle.dispose()
+    } catch (error: unknown) {
+      this.#ctx.logger.warn(`session '${sessionId}' could not dispose its agent: ${String(error)}`)
+    }
   }
 }
 
@@ -95,8 +100,8 @@ export class ApiRemoteAgentHandles {
 export interface ApiRemoteAgentOptions {
   /** Read the per-Agent defaults when a cold identity must resume. */
   readonly agentOptions?: () => AgentOptions
-  /** Holds the handle of every agent this resolver resumes; without it the handle is dropped. */
-  readonly handles?: ApiRemoteAgentHandles
+  /** Holds the handle of every agent this resolver resumes. */
+  readonly handles: ApiRemoteAgentHandles
   /**
    * Whether a session is archived. An archived session without a live agent is
    * not cold-resumed: resuming it would re-arm work its archive stopped, such
@@ -129,42 +134,38 @@ export class ApiRemoteArchivedSession extends ApiRemoteSessionNotFound {
   /**
    * Construct the archived-session refusal.
    * @param sessionId - the archived identity.
-   * @param options - the failure of disposing an agent resumed during the archive, as `cause`.
    */
-  constructor(readonly sessionId: SessionId, options?: ErrorOptions) {
-    super(`session "${sessionId}" is archived`, options)
+  constructor(readonly sessionId: SessionId) {
+    super(`session "${sessionId}" is archived`)
   }
 }
 
 /**
- * Resume one cold session, then refuse it if it was archived meanwhile.
- * Callers refuse an already archived session before they start; this check
- * covers an archive that lands while the resume is in flight, which finds no
- * agent to stop. The resumed handle is held before the check, so an archive
- * that lands after it finds the handle in `handles`; a session archived by the
- * check has its agent disposed before the refusal.
+ * Resume one cold session unless it is archived. Callers refuse an already
+ * archived session before their slow steps; this function checks again right
+ * before the resume, so an archive that landed during those steps publishes no
+ * agent, and once more after it, because an archive that lands while the
+ * resume is in flight finds no agent to stop. The resumed handle is held in
+ * `handles` before that last check, so an archive that lands after it finds
+ * the handle; a session archived by the time of the check has its agent
+ * disposed before the refusal.
  * @param sessionId - the identity to resume.
  * @param archived - the Host's archive-set membership test, when the Host has one.
  * @param resume - performs the resume and returns the owner handle.
- * @param handles - the Host's handle store, which keeps the resumed handle; without it the handle is dropped.
+ * @param handles - the Host's handle store, which keeps the resumed handle.
  * @returns the resumed agent.
- * @throws {@link ApiRemoteArchivedSession} when the session was archived during the resume,
- *   with a failed disposal as its `cause`.
+ * @throws {@link ApiRemoteArchivedSession} when the session is archived before or during the resume.
  */
 export async function resumeApiRemoteSession(
   sessionId: SessionId,
   archived: ((sessionId: SessionId) => boolean) | undefined,
   resume: () => Promise<AgentHandle>,
-  handles?: ApiRemoteAgentHandles,
+  handles: ApiRemoteAgentHandles,
 ): Promise<Agent> {
-  const handle = await resume()
-  const agent = handles === undefined ? handle.agent : handles.retain(handle)
+  if (archived?.(sessionId) === true) throw new ApiRemoteArchivedSession(sessionId)
+  const agent = handles.retain(await resume())
   if (archived?.(sessionId) !== true) return agent
-  try {
-    await (handles === undefined ? handle.dispose() : handles.dispose(sessionId))
-  } catch (error: unknown) {
-    throw new ApiRemoteArchivedSession(sessionId, { cause: error })
-  }
+  await handles.dispose(sessionId)
   throw new ApiRemoteArchivedSession(sessionId)
 }
 

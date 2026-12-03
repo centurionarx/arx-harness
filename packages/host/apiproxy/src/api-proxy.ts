@@ -2999,16 +2999,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             details: { sessionId },
           })
         }
-        // The registry already cancelled the turn and killed the jobs; disposal
-        // also ends continuable subagents and schedules, which would otherwise
-        // start a new turn in the archived session. The archive is durable by
-        // now, so a failed disposal is logged rather than reported as a failed
-        // archive.
-        try {
-          await agentHandles.dispose(sessionId)
-        } catch (error: unknown) {
-          ctx.logger.warn(`archived session '${sessionId}' could not dispose its agent: ${String(error)}`)
-        }
+        // The registry already requested the turn's cancellation and killed
+        // the jobs; disposal also ends continuable subagents and schedules,
+        // which would otherwise start a new turn in the archived session. The
+        // archive is durable by now, so the store logs a failed disposal
+        // instead of failing the archive.
+        await agentHandles.dispose(sessionId)
         return ok(request, { archivedSessionIds: [...ctx.workspaceRegistry.archivedSessionIds] })
       },
     },

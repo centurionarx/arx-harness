@@ -48,7 +48,7 @@ describe('API Remote Agent resolver races', () => {
       events: [],
     }))
 
-    const result = await createApiRemoteAgentResolver(ctx, {})(sessionId)
+    const result = await createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx) })(sessionId)
 
     expect(result).toMatchObject({ error: { code: 'session-not-found', details: { sessionId } } })
     await ctx.fiber.dispose()
@@ -68,7 +68,7 @@ describe('API Remote Agent resolver races', () => {
       return { agent: stubAgent(ctx, published), dispose: () => Promise.resolve() }
     })
 
-    const result = await createApiRemoteAgentResolver(ctx, {})(sessionId)
+    const result = await createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx) })(sessionId)
 
     expect(result).toMatchObject({ agent: { id: sessionId } })
     expect(resume).toHaveBeenCalledWith({ resumeSessionId: sessionId })
@@ -85,7 +85,7 @@ describe('API Remote Agent resolver races', () => {
     })
     const resume = vi.spyOn(ctx.agents, 'resume')
 
-    const result = await createApiRemoteAgentResolver(ctx, {})(sessionId)
+    const result = await createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx) })(sessionId)
 
     expect(result).toMatchObject({ error: { code: 'agent-busy' } })
     expect(resume).not.toHaveBeenCalled()
@@ -104,7 +104,7 @@ describe('API Remote Agent resolver races', () => {
         throw new Error('session id already published')
       })
 
-      const result = await createApiRemoteAgentResolver(ctx, {})(sessionId)
+      const result = await createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx) })(sessionId)
 
       expect(result).toMatchObject({ error: { code: 'agent-busy' } })
       await ctx.fiber.dispose()
@@ -126,7 +126,7 @@ describe('API Remote Agent resolver races', () => {
       return { agent: stubAgent(agentCtx, published), dispose: () => Promise.resolve() }
     })
     const defaultProvider = ctx.typert.contexts.getHost('agent')
-    createApiRemoteAgentResolver(ctx, {})
+    createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx) })
     await vi.waitFor(() => { expect(ctx.typert.contexts.getHost('agent')).not.toBe(defaultProvider) })
     const provider = ctx.typert.contexts.getHost('agent')
     if (provider === undefined) throw new Error('Agent Host Context provider was not mounted')
@@ -141,7 +141,7 @@ describe('API Remote Agent resolver races', () => {
     const session = ctx.sessions.create(sessionId, { meta: { cwd: '/proj', origin: 'subagent' } })
     ctx.agents.register(stubAgent(ctx.extend(), session))
     const defaultProvider = ctx.typert.contexts.getHost('agent')
-    createApiRemoteAgentResolver(ctx, {})
+    createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx) })
     await vi.waitFor(() => { expect(ctx.typert.contexts.getHost('agent')).not.toBe(defaultProvider) })
     const provider = ctx.typert.contexts.getHost('agent')
     if (provider === undefined) throw new Error('Agent Host Context provider was not mounted')
@@ -238,7 +238,7 @@ describe('API Remote agent handles', () => {
     const resume = vi.spyOn(ctx.agents, 'resume')
     const live = stubAgent(ctx.extend(), ctx.sessions.create(liveId, { meta: { cwd: '/proj' } }))
     ctx.agents.register(live)
-    const resolve = createApiRemoteAgentResolver(ctx, { archived: () => true })
+    const resolve = createApiRemoteAgentResolver(ctx, { handles: new ApiRemoteAgentHandles(ctx), archived: () => true })
 
     expect(await resolve(coldId)).toEqual({
       error: { code: 'session-not-found', message: 'session "archived-cold" is archived', details: { sessionId: coldId } },
@@ -270,20 +270,23 @@ describe('API Remote agent handles', () => {
     await ctx.fiber.dispose()
   })
 
-  it('reports a rejected disposal once and does not retry it', async () => {
+  it('logs a rejected disposal once and does not retry it', async () => {
     const ctx = await createContext()
     const handles = new ApiRemoteAgentHandles(ctx)
-    const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid('gone'), { meta: { cwd: '/proj' } }))
-    const dispose = vi.fn(() => Promise.reject(new Error('late failure')))
+    const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid('stuck'), { meta: { cwd: '/proj' } }))
+    ctx.agents.register(agent)
+    const dispose = vi.fn(() => Promise.reject(new Error('loop stuck')))
     handles.retain({ agent, dispose })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
 
-    await expect(handles.dispose(sid('gone'))).rejects.toThrow('late failure')
-    await handles.dispose(sid('gone'))
+    await handles.dispose(sid('stuck'))
+    await handles.dispose(sid('stuck'))
     expect(dispose).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledExactlyOnceWith("session 'stuck' could not dispose its agent: Error: loop stuck")
     await ctx.fiber.dispose()
   })
 
-  it('keeps the archived refusal when disposing the agent resumed during the archive fails', async () => {
+  it('keeps the archived refusal and logs when disposing the agent resumed during the archive fails', async () => {
     const ctx = await createContext()
     const sessionId = sid('archived-dispose-fails')
     const meta = header(sessionId)
@@ -296,10 +299,68 @@ describe('API Remote agent handles', () => {
         dispose: () => Promise.reject(new Error('loop stuck')),
       })
     })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const handles = new ApiRemoteAgentHandles(ctx)
 
-    expect(await createApiRemoteAgentResolver(ctx, { archived: () => archived })(sessionId)).toEqual({
+    expect(await createApiRemoteAgentResolver(ctx, { handles, archived: () => archived })(sessionId)).toEqual({
       error: { code: 'session-not-found', message: 'session "archived-dispose-fails" is archived', details: { sessionId } },
     })
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "session 'archived-dispose-fails' could not dispose its agent: Error: loop stuck",
+    )
+    await ctx.fiber.dispose()
+  })
+
+  it('publishes no agent for a session archived while its resume was being prepared', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('archived-during-setup')
+    const meta = header(sessionId)
+    provideSession(ctx, meta, () => Promise.resolve({ meta, events: [] }))
+    let archived = false
+    const resume = vi.spyOn(ctx.agents, 'resume')
+    const resolve = createApiRemoteAgentResolver(ctx, {
+      handles: new ApiRemoteAgentHandles(ctx),
+      archived: () => archived,
+      setup: () => {
+        archived = true
+        return () => {}
+      },
+    })
+
+    expect(await resolve(sessionId)).toEqual({
+      error: { code: 'session-not-found', message: 'session "archived-during-setup" is archived', details: { sessionId } },
+    })
+    expect(resume).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('holds a resumed handle before its last archive check, so a later archive disposes it', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('archived-after-check')
+    const meta = header(sessionId)
+    provideSession(ctx, meta, () => Promise.resolve({ meta, events: [] }))
+    const dispose = vi.fn(() => Promise.resolve())
+    let resumed = false
+    vi.spyOn(ctx.agents, 'resume').mockImplementation(() => {
+      resumed = true
+      return Promise.resolve({
+        agent: stubAgent(ctx.extend(), ctx.sessions.create(sessionId, { meta: { cwd: '/proj' } })),
+        dispose,
+      })
+    })
+    const handles = new ApiRemoteAgentHandles(ctx)
+    let archiveQueued = false
+    // The check after the resume passes; an archive landing right after it disposes through the store.
+    const archived = (): boolean => {
+      if (resumed && !archiveQueued) {
+        archiveQueued = true
+        queueMicrotask(() => { void handles.dispose(sessionId) })
+      }
+      return false
+    }
+
+    expect(await createApiRemoteAgentResolver(ctx, { handles, archived })(sessionId)).toHaveProperty('agent')
+    await vi.waitFor(() => { expect(dispose).toHaveBeenCalledOnce() })
     await ctx.fiber.dispose()
   })
 })
