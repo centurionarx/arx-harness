@@ -200,10 +200,11 @@ describe('HMR exact config paths', () => {
       ...SILENT_NATIVE_WATCHER, configPollInterval: 20, configHashLimit: Number.MAX_SAFE_INTEGER,
     })
     const observed: string[] = []
+    writeFileSync(filename, 'small')
     try {
       await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
-      writeFileSync(filename, 'small')
-      await eventually(() => observed.includes('small'), 'the exact poll did not report creation under the largest digest limit')
+      writeFileSync(filename, 'still small')
+      await eventually(() => observed.includes('still small'), 'the exact poll did not report a change under the largest digest limit')
     } finally {
       await ctx.fiber.dispose()
       rmSync(dir, { recursive: true, force: true })

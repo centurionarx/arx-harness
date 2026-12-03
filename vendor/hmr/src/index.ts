@@ -79,9 +79,9 @@ interface ConfigFileState {
 }
 
 /**
- * Read the comparable state of an exact config path. The digest read stops
- * after `hashLimit + 1` bytes, so a file that grows past the limit between the
- * `stat` and the read compares by metadata only.
+ * Read the comparable state of an exact config path. The digest read stops one
+ * byte past the smaller of `hashLimit` and the `stat` size, so a file that grows
+ * between the `stat` and the read compares by metadata only.
  * @param filename - Absolute config path.
  * @param hashLimit - Largest size in bytes whose content is hashed; larger files compare by metadata only.
  * @returns the path's state; a missing path, a missing parent, or a path that is not a regular file is `{ exists: false }`.
@@ -102,9 +102,10 @@ async function readConfigFileState(filename: string, hashLimit: number): Promise
   const state: ConfigFileState = { exists: true, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs }
   if (stats.size <= BigInt(hashLimit)) {
     try {
-      // Read one byte past the limit, but never more than one byte past the stat size.
-      const content = await readAtMost(filename, Math.min(hashLimit, Number(stats.size)) + 1)
-      if (content.length <= hashLimit) state.digest = createHash('sha256').update(content).digest('hex')
+      // The extra byte detects a file that grew after the stat; it then compares by metadata only.
+      const expected = Math.min(hashLimit, Number(stats.size))
+      const content = await readAtMost(filename, expected + 1)
+      if (content.length <= expected) state.digest = createHash('sha256').update(content).digest('hex')
     } catch (error) {
       // Removed between stat and read: the caller compares the missing state.
       const code = (error as NodeJS.ErrnoException).code
