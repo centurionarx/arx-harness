@@ -13,8 +13,8 @@
     // scripts/client-bundle-purity.spec.ts.
     "types": ["node"]
   },
-  // Files the Host program also compiles: the browser-fixture contract, and the fixture setup budget with the
-  // lane-budget parser and the pnpm helper that parser imports.
+  // Files the Host program also compiles: the browser-fixture contract, the fixture setup budget, and the
+  // lane-budget parser that budget and a Client spec reuse, with the pnpm helper that parser imports.
   "files": ["examples/web-identity/tests/browser-fixture.contract.ts", "examples/web-identity/tests/setup-budget.ts",
     "scripts/coverage-partitions.ts", "scripts/pnpm-invocation.ts"],
   "include": [

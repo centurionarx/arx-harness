@@ -21,6 +21,7 @@ import SubprocessRuntime from '@arx-ai/arx-subprocess'
 import type { SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@arx-ai/arx-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import type { ShellProcess } from '@arx-ai/arx-shell'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 
 const spillDir = mkdtempSync(join(tmpdir(), 'arx-pwsh-exec-spec-'))
 
@@ -59,8 +60,8 @@ async function setup(config: ConstructorParameters<typeof PwshLocalExecutor>[1] 
  * coverage instrumentation on a contended runner outruns this poll's own
  * default, and a helper deadline is not something `--testTimeout` can reach.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const READ_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 5_000 ? LANE_TIMEOUT_MS : 5_000
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const READ_TIMEOUT_MS = LANE_TIMEOUT_MS !== undefined && LANE_TIMEOUT_MS > 5_000 ? LANE_TIMEOUT_MS : 5_000
 /** The foreground timeout a completing run case grants pwsh; a cold start on that runner outruns 10 s too. */
 const RUN_TIMEOUT_MS = Math.max(10_000, READ_TIMEOUT_MS)
 

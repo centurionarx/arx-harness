@@ -18,6 +18,7 @@ import { DEFAULT_MAX_REQUEST_IMAGE_BYTES, resolveProfiles } from '../src/config.
 import { memoryAuth } from './auth-double.ts'
 import { assemble } from './assemble.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 
 afterEach(async () => {
   vi.unstubAllEnvs()
@@ -32,8 +33,8 @@ afterEach(async () => {
  * lane's case budget, so a rejection still reports its own message rather than
  * being cut short by the case timing out around it.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const CONNECTION_CLOSE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 2_000
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const CONNECTION_CLOSE_TIMEOUT_MS = LANE_TIMEOUT_MS !== undefined && LANE_TIMEOUT_MS > 2_000
   ? Math.floor(LANE_TIMEOUT_MS / 2)
   : 1_000
 
