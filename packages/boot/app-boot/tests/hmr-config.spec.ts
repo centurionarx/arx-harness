@@ -135,7 +135,7 @@ describe('HMR exact config paths', () => {
         child.get('hmr')!.registerConfig(filename, () => { refreshes += 1 }).then(registered.resolve, registered.resolve)
         started.resolve(undefined)
       })
-      // The registration's next step is a filesystem read, which settles in a
+      // The registration's next step is a filesystem stat, which settles in a
       // later event-loop turn than these microtasks, so the effect is rejected.
       await started.promise
       await fork.dispose()
@@ -191,6 +191,23 @@ describe('HMR exact config paths', () => {
   it('rejects a poll interval outside 1 ms to the largest Node timer delay', () => {
     expect(() => Hmr.Config({ root: [], ignored: [], debounce: 0, configPollInterval: 0 })).toThrow()
     expect(() => Hmr.Config({ root: [], ignored: [], debounce: 0, configPollInterval: 2 ** 31 })).toThrow()
+  })
+
+  it('hashes a small config file under the largest digest limit', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    const ctx = await bootHmr(dir, [], undefined, {
+      ...SILENT_NATIVE_WATCHER, configPollInterval: 20, configHashLimit: Number.MAX_SAFE_INTEGER,
+    })
+    const observed: string[] = []
+    try {
+      await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
+      writeFileSync(filename, 'small')
+      await eventually(() => observed.includes('small'), 'the exact poll did not report creation under the largest digest limit')
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('compares a config file above the digest limit by metadata only', { timeout: 20_000 }, async () => {

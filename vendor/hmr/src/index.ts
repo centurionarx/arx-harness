@@ -102,7 +102,8 @@ async function readConfigFileState(filename: string, hashLimit: number): Promise
   const state: ConfigFileState = { exists: true, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs }
   if (stats.size <= BigInt(hashLimit)) {
     try {
-      const content = await readAtMost(filename, hashLimit + 1)
+      // Read one byte past the limit, but never more than one byte past the stat size.
+      const content = await readAtMost(filename, Math.min(hashLimit, Number(stats.size)) + 1)
       if (content.length <= hashLimit) state.digest = createHash('sha256').update(content).digest('hex')
     } catch (error) {
       // Removed between stat and read: the caller compares the missing state.
@@ -135,7 +136,7 @@ function resolveConfigPoll(config: Hmr.Config): ConfigPollSpec {
 }
 
 /**
- * Read the first bytes of a file.
+ * Read the first bytes of a file into a buffer of exactly `limit` bytes.
  * @param filename - File path.
  * @param limit - Largest number of bytes to read.
  * @returns up to `limit` bytes from the start of the file.
@@ -244,7 +245,8 @@ class Hmr extends Service {
    * @param filename - Config path, resolved against the HMR base directory.
    * @param refresh - Refresh callback run serially on add, change, or unlink; one change can run it more than once.
    * @returns an asynchronous disposer that stops the poll, closes the watcher, and waits for active work.
-   * @throws when HMR is inactive, the path is already registered, reading the path's initial state fails (for example `EACCES`), or watcher startup fails.
+   * @throws when HMR is inactive, the path is already registered, reading the path's initial
+   *   state fails (for example `EACCES`), or watcher startup fails.
    */
   async registerConfig(filename: string, refresh: () => Promise<void> | void): Promise<() => Promise<void>> {
     if (!this.watcher) throw new Error('HMR is not active')
@@ -302,7 +304,9 @@ class Hmr extends Service {
         await watcher.close()
         await this.configRefreshes.get(registration)?.running
       }, 'hmr.registerConfig()')
-      registration.stopPoll = this.startConfigPoll(registration, filename, watchFilename, baseline, configPollInterval, configHashLimit, refresh)
+      registration.stopPoll = this.startConfigPoll(
+        registration, filename, watchFilename, baseline, configPollInterval, configHashLimit, refresh,
+      )
       return dispose
     } catch (error) {
       this.configs.delete(watchFilename)
