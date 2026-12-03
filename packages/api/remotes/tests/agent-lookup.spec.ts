@@ -334,7 +334,7 @@ describe('API Remote agent handles', () => {
     await ctx.fiber.dispose()
   })
 
-  it('holds a resumed handle before its last archive check, so an archive landing then disposes it', async () => {
+  it('holds a resumed handle before its last archive check, so an archive landing at that check disposes it', async () => {
     const ctx = await createContext()
     const sessionId = sid('archived-after-check')
     const meta = header(sessionId)
@@ -350,8 +350,10 @@ describe('API Remote agent handles', () => {
     })
     const handles = new ApiRemoteAgentHandles(ctx)
     let archiveLanded = false
-    // An archive that lands during the check after the resume: the store must
-    // already hold the handle for its disposal to find it.
+    // The predicate stands in for an archive that disposes from inside the
+    // check after the resume: the store must already hold the handle for that
+    // disposal to find it. In production the check is a plain set lookup, so
+    // the order matters because the refusal itself disposes through the store.
     const archived = (): boolean => {
       if (resumed && !archiveLanded) {
         archiveLanded = true
