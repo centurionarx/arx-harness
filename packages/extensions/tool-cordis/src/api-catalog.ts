@@ -3236,7 +3236,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'archiveSession(sessionId: SessionId): Promise<void>',
-        description: 'Archive one session durably. The session must exist (live or in session persistence); its workspace accounting — or lack of one — is irrelevant. An already archived id resolves without writing. Before the archive is written, a live session\'s running jobs are killed and its active turn is cancelled with the user cause, so an archived session stops spending model requests and tool processes; the session log records that turn\'s cancellation.',
+        description: 'Archive one session durably. The session must exist (live or in session persistence); its workspace accounting — or lack of one — is irrelevant. An already archived id resolves without writing.\n\nEvery call first stops the work of a live session that generic routing owns: its active turn is cancelled with the user cause, its queued messages are dropped, and its running jobs are killed, so the session log records the turn\'s cancellation. A job whose kill throws is logged as a warning and keeps running; the archive is still written. A subagent child session is only hidden, because its parent owns its lifecycle, the same fence `sessions.cancel` applies. Background subagents of the archived session and its scheduled reminders are not stopped.',
         parameters: [{ name: 'sessionId', description: 'The session to archive.' }],
         returns: 'resolution after durability.',
       },

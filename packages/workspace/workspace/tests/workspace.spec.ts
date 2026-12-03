@@ -183,6 +183,23 @@ afterEach(async () => {
   base = undefined as never
 })
 
+/** A live agent stub carrying the session header fields the archive fence reads. */
+function liveAgent(id: string, header: Partial<Pick<SessionHeader, 'origin' | 'parentSession'>> = {}, onCancel?: () => void) {
+  return {
+    id: SessionId(id),
+    session: { header: { id: SessionId(id), ...header } },
+    cancel: vi.fn(onCancel ?? (() => {})),
+  }
+}
+
+/** Provide an `agents` registry over the stubs; `owners` maps a child id to the agent that created it. */
+function provideAgents(ctx: Context, agents: ReturnType<typeof liveAgent>[], owners = new Map<string, ReturnType<typeof liveAgent>>()) {
+  ctx.provide('agents', {
+    get: (id: SessionId) => agents.find(agent => agent.id === id),
+    isOwnedBy: (id: SessionId, owner: unknown) => owners.get(id) === owner,
+  } as never)
+}
+
 describe('WorkspaceRegistry lifecycle and bootstrap', () => {
   it('stays pending without sessionPersistence and never opens or marks the domain', async () => {
     const pool = new MemoryMediaPool()
@@ -895,15 +912,14 @@ describe('registry-global session archive', () => {
     expect(result.registry.archivedSessionIds).toEqual(['gone', 'kept'])
   })
 
-  it('stops the live turn and running jobs of the session before hiding it', async () => {
+  it('stops the live turn, queued messages, and running jobs of the session before hiding it', async () => {
     const dir = await makeDir('archive-running')
     const result = await harness({ sessions: [header('busy', dir, 100), header('quiet', dir, 200)] })
     const events: string[] = []
-    const agent = {
-      id: SessionId('busy'),
-      cancel: vi.fn(() => { events.push(`cancel while archived=${JSON.stringify(storedState(result.pool).archivedSessionIds)}`) }),
-    }
-    result.ctx.provide('agents', { get: (id: SessionId) => (id === 'busy' ? agent : undefined) } as never)
+    const agent = liveAgent('busy', {}, () => {
+      events.push(`cancel while archived=${JSON.stringify(storedState(result.pool).archivedSessionIds)}`)
+    })
+    provideAgents(result.ctx, [agent])
     const kill = vi.fn((id: string) => {
       events.push(`kill ${id}`)
       return 'requested' as const
@@ -919,7 +935,7 @@ describe('registry-global session archive', () => {
     expect(list).toHaveBeenCalledWith(agent)
     expect(kill).toHaveBeenCalledExactlyOnceWith('bash-1', agent, 'session archived')
     expect(agent.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
-    expect(events).toEqual(['kill bash-1', 'cancel while archived=[]'])
+    expect(events).toEqual(['cancel while archived=[]', 'kill bash-1'])
     expect(result.registry.archivedSessionIds).toEqual(['busy'])
 
     // A session without a live agent has nothing to stop.
@@ -928,15 +944,81 @@ describe('registry-global session archive', () => {
     expect(agent.cancel).toHaveBeenCalledOnce()
   })
 
+  it('archives the session and kills its other jobs when one kill throws', async () => {
+    const dir = await makeDir('archive-kill-throws')
+    const result = await harness({ sessions: [header('busy', dir, 100)] })
+    const agent = liveAgent('busy')
+    provideAgents(result.ctx, [agent])
+    const kill = vi.fn((id: string) => {
+      if (id === 'bash-1') throw new Error('signal refused')
+      return 'requested' as const
+    })
+    const list = () => [
+      { id: 'bash-1', ownerSession: SessionId('busy'), status: 'running' },
+      { id: 'bash-2', ownerSession: SessionId('busy'), status: 'running' },
+    ]
+    result.ctx.provide('jobs', { list, kill } as never)
+    const warn = vi.spyOn(result.ctx.logger, 'warn').mockImplementation(() => {})
+
+    await result.registry.archiveSession(SessionId('busy'))
+    expect(agent.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
+    expect(kill.mock.calls.map(([id]) => id)).toEqual(['bash-1', 'bash-2'])
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "archived session 'busy' could not kill job 'bash-1': Error: signal refused",
+    )
+    expect(storedState(result.pool).archivedSessionIds).toEqual(['busy'])
+  })
+
   it('cancels the live turn of an archived session when no job registry is mounted', async () => {
     const dir = await makeDir('archive-no-jobs')
     const result = await harness({ sessions: [header('busy', dir, 100)] })
-    const agent = { id: SessionId('busy'), cancel: vi.fn() }
-    result.ctx.provide('agents', { get: () => agent } as never)
+    const agent = liveAgent('busy')
+    provideAgents(result.ctx, [agent])
 
     await result.registry.archiveSession(SessionId('busy'))
     expect(agent.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
     expect(result.registry.archivedSessionIds).toEqual(['busy'])
+  })
+
+  it('stops a live session again when its already archived id is archived without rewriting', async () => {
+    const dir = await makeDir('archive-again')
+    const result = await harness({ sessions: [header('busy', dir, 100)] })
+    await result.registry.archiveSession(SessionId('busy'))
+    const changesAfterFirst = result.changes.length
+    const agent = liveAgent('busy')
+    provideAgents(result.ctx, [agent])
+
+    await result.registry.archiveSession(SessionId('busy'))
+    expect(agent.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
+    expect(result.changes.length).toBe(changesAfterFirst)
+    expect(result.registry.archivedSessionIds).toEqual(['busy'])
+  })
+
+  it('hides a subagent child session without stopping the work its parent owns', async () => {
+    const dir = await makeDir('archive-child')
+    const result = await harness({
+      sessions: [header('parent', dir, 100), header('durable-child', dir, 200), header('owned-child', dir, 300), header('fork', dir, 400)],
+    })
+    const parent = liveAgent('parent')
+    const durableChild = liveAgent('durable-child', { origin: 'subagent', parentSession: SessionId('parent') })
+    const ownedChild = liveAgent('owned-child', { parentSession: SessionId('parent') })
+    const fork = liveAgent('fork', { parentSession: SessionId('parent') })
+    provideAgents(result.ctx, [parent, durableChild, ownedChild, fork], new Map([['owned-child', parent]]))
+    const kill = vi.fn(() => 'requested' as const)
+    const list = vi.fn(() => [{ id: 'bash-1', ownerSession: SessionId('owned-child'), status: 'running' }])
+    result.ctx.provide('jobs', { list, kill } as never)
+
+    await result.registry.archiveSession(SessionId('durable-child'))
+    await result.registry.archiveSession(SessionId('owned-child'))
+    expect(durableChild.cancel).not.toHaveBeenCalled()
+    expect(ownedChild.cancel).not.toHaveBeenCalled()
+    expect(kill).not.toHaveBeenCalled()
+    expect(parent.cancel).not.toHaveBeenCalled()
+
+    // A recorded parent that does not own the live agent leaves it to generic routing.
+    await result.registry.archiveSession(SessionId('fork'))
+    expect(fork.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'user' })
+    expect(result.registry.archivedSessionIds).toEqual(['durable-child', 'owned-child', 'fork'])
   })
 
   it('accepts unaccounted and live sessions but rejects unknown ids without writing', async () => {
