@@ -247,4 +247,56 @@ describe('API Remote agent handles', () => {
     expect(await resolve(liveId)).toEqual({ agent: live })
     await ctx.fiber.dispose()
   })
+
+  it('disposes a resume that completes after its session is archived', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('archived-mid-resume')
+    const meta = header(sessionId)
+    provideSession(ctx, meta, () => Promise.resolve({ meta, events: [] }))
+    let archived = false
+    const dispose = vi.fn(() => Promise.resolve())
+    vi.spyOn(ctx.agents, 'resume').mockImplementation(() => {
+      archived = true
+      return Promise.resolve({ agent: stubAgent(ctx.extend(), ctx.sessions.create(sessionId, { meta: { cwd: '/proj' } })), dispose })
+    })
+    const handles = new ApiRemoteAgentHandles(ctx)
+
+    expect(await createApiRemoteAgentResolver(ctx, { handles, archived: () => archived })(sessionId)).toEqual({
+      error: { code: 'session-not-found', message: 'session "archived-mid-resume" is archived', details: { sessionId } },
+    })
+    expect(dispose).toHaveBeenCalledOnce()
+    await handles.dispose(sessionId)
+    expect(dispose).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps the handle of a live agent whose disposal failed, so a later dispose retries', async () => {
+    const ctx = await createContext()
+    const handles = new ApiRemoteAgentHandles(ctx)
+    const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid('stuck'), { meta: { cwd: '/proj' } }))
+    ctx.agents.register(agent)
+    const dispose = vi.fn()
+      .mockRejectedValueOnce(new Error('loop stuck'))
+      .mockResolvedValueOnce(undefined)
+    handles.retain({ agent, dispose })
+
+    await expect(handles.dispose(sid('stuck'))).rejects.toThrow('loop stuck')
+    await handles.dispose(sid('stuck'))
+    await handles.dispose(sid('stuck'))
+    expect(dispose).toHaveBeenCalledTimes(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('drops the handle of a failed disposal whose agent already left the registry', async () => {
+    const ctx = await createContext()
+    const handles = new ApiRemoteAgentHandles(ctx)
+    const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid('gone'), { meta: { cwd: '/proj' } }))
+    const dispose = vi.fn(() => Promise.reject(new Error('late failure')))
+    handles.retain({ agent, dispose })
+
+    await expect(handles.dispose(sid('gone'))).rejects.toThrow('late failure')
+    await handles.dispose(sid('gone'))
+    expect(dispose).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+  })
 })

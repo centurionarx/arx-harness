@@ -73,7 +73,6 @@ const REASONING: LlmModelReasoningInfo = {
   defaultEffort: ReasoningEffortId('high'),
 }
 
-
 /** The Host's workspace registry as generic resume reads it: an empty archive set. */
 function provideEmptyArchive(ctx: Context): void {
   ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)

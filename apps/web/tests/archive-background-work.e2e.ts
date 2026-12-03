@@ -1,6 +1,6 @@
 // Web e2e scenario: archiving an idle session ends the work it still owns in
 // the background. Its continuable subagent holds a model turn open through a
-// replay hang entry and a Schedule reminder is due a few seconds later. The
+// replay hang entry and a Schedule reminder is due 15 seconds later. The
 // session row menu archives the parent; the child turn ends aborted, both
 // agents leave the live registry, and the reminder's due time passes without
 // a new parent turn.
@@ -31,7 +31,9 @@ const OVERLAY = fileURLToPath(new URL('../../../examples/web-schedule/cordis.yml
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/archive-background-work', import.meta.url))
 const LOG_EXPECTED = join(SNAPSHOT_DIR, 'background-log.expected.txt')
 const MODE = webSnapshotMode()
-const REMINDER_SECONDS = 6
+// Long enough that the archive lands before the reminder on a slow runner;
+// the test then waits past the due time.
+const REMINDER_SECONDS = 15
 
 /** Poll a synchronous condition (hook-safe; expect.poll is test-body only). */
 async function waitFor(predicate: () => boolean, what: string, timeoutMs = 30_000): Promise<void> {

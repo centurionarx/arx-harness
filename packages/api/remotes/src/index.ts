@@ -17,12 +17,14 @@ import type {} from '@arx-ai/arx-settings/types'
 
 export {
   ApiRemoteAgentHandles,
+  ApiRemoteArchivedSession,
   ApiRemoteSessionNotFound,
   ApiRemoteSubagentSessionOwnership,
   apiRemoteSubagentOwnershipError,
   createApiRemoteAgentResolver,
   hasApiRemoteSubagentOwner,
   inspectApiRemoteSession,
+  resumeApiRemoteSession,
 } from './agent-lookup.ts'
 export type {
   ApiRemoteAgentOptions,

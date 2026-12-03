@@ -115,6 +115,7 @@ import {
   createApiRemoteAgentResolver,
   hasApiRemoteSubagentOwner,
   inspectApiRemoteSession,
+  resumeApiRemoteSession,
 } from '@arx-ai/arx-api-remotes'
 import { canOpenNativePath, openNativePath, openNativeTextFile } from '@arx-ai/arx-native-command'
 import { AuthorizationSessions, AuthorizationSessionError, DEFAULT_AUTHORIZATION_LIMITS, type AuthorizationSessionLimits } from './authorization-sessions.ts'
@@ -1295,6 +1296,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   // Every session agent this Host creates, resumes, or forks keeps its handle
   // here, so archiving can dispose it.
   const agentHandles = new ApiRemoteAgentHandles(ctx)
+  const isArchived = (sessionId: SessionId): boolean => ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
   // Cold resume composes the preset the session recorded, for the same reason
   // `session.create` does: its history was produced under that composition.
   // Every generic entry point — prompt, models, commands — arrives here, so
@@ -1307,7 +1309,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const agentFor = createApiRemoteAgentResolver(ctx, {
     agentOptions,
     handles: agentHandles,
-    archived: sessionId => ctx.workspaceRegistry.archivedSessionIds.includes(sessionId),
+    archived: isArchived,
     setup: async ({ meta, events }) =>
       (await composeAgent(resolveSessionPreset({ header: meta, events }))).setup,
   })
@@ -1696,11 +1698,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           // session's history was produced under that composition, and
           // rebuilding it differently would replay tool calls the model can no
           // longer make.
-          return agentHandles.retain(await ctx.agents.resume({
+          const setup = (await composeAgent(storedPreset)).setup
+          return agentHandles.retain(await resumeApiRemoteSession(sessionId, isArchived, () => ctx.agents.resume({
             resumeSessionId: sessionId,
             agentOptions: agentOptions(),
-            setup: (await composeAgent(storedPreset)).setup,
-          }))
+            setup,
+          })))
         }
 
         try {
@@ -2269,6 +2272,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
           if (error instanceof SubagentSessionOwnership) {
             return err(request, subagentOwnershipError(error.sessionId))
+          }
+          if (error instanceof SessionNotFound) {
+            return err(request, { code: 'session-not-found', message: error.message, details: { sessionId } })
           }
           return err(request, {
             code: 'internal',

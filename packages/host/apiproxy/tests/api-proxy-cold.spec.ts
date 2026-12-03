@@ -39,7 +39,6 @@ function header(id: string, createdAt: number, extra: Partial<SessionHeader> = {
   return { version: 0, id: sid(id), createdAt, cwd: '/proj', ...extra }
 }
 
-
 /** The Host's workspace registry as generic resume reads it: an empty archive set. */
 function provideEmptyArchive(ctx: Context): void {
   ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
@@ -378,6 +377,30 @@ describe('Remote Agent and Session lookup policy', () => {
     await expect(resolvedAgent).resolves.toBe(resumedAgent)
     await expect(resolvedSession).resolves.toBe(resumedSession)
     expect(inspect).toHaveBeenCalledOnce()
+  })
+
+  it('refuses to resume an archived session through an explicit-id create', async () => {
+    const ctx = new Context()
+    const sessionId = sid('session-archived-cold')
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [sessionId] } as never)
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(UserQuestionService)
+    const meta = header(sessionId, 1000)
+    ctx.provide('sessionPersistence', {
+      list: () => Promise.resolve([meta]),
+      inspect: () => Promise.resolve({ meta, events: [] as SessionEvent[] }),
+      locate: () => undefined,
+    } as never)
+    const resume = vi.spyOn(ctx.agents, 'resume')
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+
+    expect((await api.sessions.create(request({ sessionId, cwd: '/proj' }))).result).toEqual({
+      ok: false,
+      error: { code: 'session-not-found', message: `session "${sessionId}" is archived`, details: { sessionId } },
+    })
+    expect(resume).not.toHaveBeenCalled()
   })
 
   it('preserves the subagent ownership fence for cold and live Remote lookups', async () => {
