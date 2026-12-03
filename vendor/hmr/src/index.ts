@@ -116,7 +116,7 @@ interface ConfigPollSpec {
 /**
  * Resolve the exact-config poll settings. The 500 ms interval bounds how late a
  * change the native watcher missed is reported; on the hosted macOS runner it
- * costs about 0.1% of one core per watched config (250 ms cost twice that).
+ * costs about 0.2% of one core per watched config (250 ms costs about 0.4%).
  * The 64 KiB digest limit covers config files many times larger than a patch
  * layer while bounding the read each poll makes.
  * @param config - Validated HMR config.
