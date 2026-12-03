@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import Loader from '@arx-ai/cordis-plugin-loader'
 import Timer from '@arx-ai/cordis-plugin-timer'
 import { describe, expect, it, vi } from 'vitest'
 
-async function bootHmr(dir: string, root: string[] = [], usePolling?: boolean): Promise<Context> {
+async function bootHmr(dir: string, root: string[] = [], usePolling?: boolean, extra: Partial<Hmr.Config> = {}): Promise<Context> {
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(dir).href + '/'
   await ctx.plugin(Loader)
@@ -19,8 +19,32 @@ async function bootHmr(dir: string, root: string[] = [], usePolling?: boolean): 
     ignored: [],
     debounce: 0,
     ...usePolling === undefined ? {} : { usePolling },
+    ...extra,
   })
   return ctx
+}
+
+/**
+ * Chokidar options under which the native watcher takes its baseline and then
+ * never compares again, so only the exact-path poll can report a change.
+ */
+const SILENT_NATIVE_WATCHER: Partial<Hmr.Config> = { usePolling: true, interval: 2 ** 30, binaryInterval: 2 ** 30 }
+
+/**
+ * Record each refresh as the config content it read, or `missing`.
+ * @param filename - Config path the refresh reads.
+ * @param observed - List the refresh appends to.
+ * @returns the refresh callback.
+ */
+function recordContent(filename: string, observed: string[]): () => void {
+  return () => {
+    try {
+      observed.push(readFileSync(filename, 'utf8'))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      observed.push('missing')
+    }
+  }
 }
 
 async function eventually(test: () => boolean, message: string): Promise<void> {
@@ -32,6 +56,94 @@ async function eventually(test: () => boolean, message: string): Promise<void> {
 }
 
 describe('HMR exact config paths', () => {
+  it('reports add, same-stat rewrite, atomic replace, and unlink the native watcher misses', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    const ctx = await bootHmr(dir, [], undefined, { ...SILENT_NATIVE_WATCHER, configPollInterval: 200 })
+    const observed: string[] = []
+    try {
+      await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
+      writeFileSync(filename, 'one', { flag: 'wx' })
+      await eventually(() => observed.includes('one'), 'the exact poll did not report creation')
+
+      // Same inode, size, and mtime: only the content digest differs.
+      const pinned = new Date('2026-01-01T00:00:00Z')
+      utimesSync(filename, pinned, pinned)
+      // The pinned mtime is itself a change; wait until the poll's state holds it.
+      await eventually(() => observed.filter(content => content === 'one').length === 2, 'the exact poll did not report the pinned mtime')
+      writeFileSync(filename, 'two')
+      utimesSync(filename, pinned, pinned)
+      await eventually(() => observed.includes('two'), 'the exact poll did not report a same-stat rewrite')
+
+      writeFileSync(`${filename}.next`, 'three')
+      renameSync(`${filename}.next`, filename)
+      await eventually(() => observed.includes('three'), 'the exact poll did not report an atomic replace')
+
+      unlinkSync(filename)
+      await eventually(() => observed.includes('missing'), 'the exact poll did not report removal')
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports creation under a missing parent and uses the 500 ms default poll', { timeout: 20_000 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(root, 'later', 'plugins.yml')
+    const ctx = await bootHmr(root, [], undefined, SILENT_NATIVE_WATCHER)
+    const observed: string[] = []
+    try {
+      await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
+      mkdirSync(join(root, 'later'))
+      writeFileSync(filename, 'created')
+      const started = Date.now()
+      await eventually(() => observed.includes('created'), 'the default exact poll did not report creation')
+      expect(Date.now() - started).toBeLessThan(5_000)
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('stops the exact poll when its registration is disposed', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    const ctx = await bootHmr(dir, [], undefined, { ...SILENT_NATIVE_WATCHER, configPollInterval: 20 })
+    const observed: string[] = []
+    try {
+      const dispose = await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
+      await dispose()
+      writeFileSync(filename, 'after disposal')
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(observed).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('admits one of two concurrent registrations of the same path', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    const ctx = await bootHmr(dir)
+    try {
+      const results = await Promise.allSettled([
+        ctx.hmr.registerConfig(filename, () => {}),
+        ctx.hmr.registerConfig(filename, () => {}),
+      ])
+      expect(results.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      const rejected = results.find(result => result.status === 'rejected')
+      expect(String(rejected?.reason)).toContain('config path already registered')
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a poll interval below one millisecond', () => {
+    expect(() => Hmr.Config({ root: [], ignored: [], debounce: 0, configPollInterval: 0 })).toThrow()
+  })
+
   it('observes module changes when its watch base is a filesystem alias', { timeout: 30_000 }, async () => {
     const target = mkdtempSync(join(tmpdir(), 'arx-hmr-module-canonical-'))
     const alias = `${target}-alias`
