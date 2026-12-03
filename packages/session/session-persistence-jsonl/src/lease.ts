@@ -12,7 +12,8 @@ import type { SessionId } from '@arx-ai/arx-session'
 /**
  * Why a backend cannot write a session: `held` when another live writer holds
  * the session's lease, `changed` when the stored log no longer ends where this
- * backend's cursor expects because another writer changed it.
+ * backend's cursor expects, because another writer changed it or a failed
+ * write of this backend left bytes behind.
  */
 export type SessionLeaseErrorKind = 'held' | 'changed'
 
@@ -58,7 +59,7 @@ interface LeaseSlot {
   releaseAt: number | undefined
   /** The log as the last write that released the lease left it. */
   left: LeftLog | undefined
-  /** Whether the held lease was taken without a cursor, so the next write must verify the log. */
+  /** Whether the next write must verify the log: the lease was taken without a cursor, or a write under it failed. */
   unverified: boolean
   /** Queued operations; a slot is forgotten only when none waits on it and it records nothing. */
   pending: number
@@ -150,7 +151,9 @@ export class SessionLeases {
   /**
    * Run one write under the session's lease. A write that acquires the lease
    * first runs `verify`, which rejects when the stored log does not end where
-   * the write continues it; the lease is then released again. After the write,
+   * the write continues it; a refused or failed write keeps the lease,
+   * unverified, while a preparation or live Session needs it, and releases it
+   * otherwise. After the write,
    * the lease is released when no preparation or published Session needs it,
    * recording the log's end for the next acquisition, or when a disposed
    * Session's final events are durable; a release that fails then is reported
@@ -173,8 +176,7 @@ export class SessionLeases {
           await verify(slot.left)
         } catch (error) {
           slot.left = undefined
-          await this.release(slot)
-          throw error
+          await this.endFailedWrite(id, slot, error)
         }
         slot.unverified = false
       }
@@ -183,15 +185,7 @@ export class SessionLeases {
       try {
         slot.nextSeq = await write()
       } catch (error) {
-        // A failed write may leave bytes its rollback could not remove; the next write reads the log first.
-        slot.unverified = true
-        if (slot.pins > 0 || this.hooks.isLive(id)) throw error
-        try {
-          await this.release(slot)
-        } catch (releaseError) {
-          throw new AggregateError([error, releaseError], `failed to release the writer lease of session "${id}" after a failed write`)
-        }
-        throw error
+        await this.endFailedWrite(id, slot, error)
       }
       try {
         if (slot.releaseAt !== undefined) {
@@ -243,6 +237,23 @@ export class SessionLeases {
       }
     }
     if (failures.length > 0) throw new AggregateError(failures, 'failed to release JSONL session writer leases')
+  }
+
+  /**
+   * End a write that its check refused or that failed, rethrowing `error`.
+   * The lease stays, unverified, while a preparation or live Session needs
+   * it, because a failed write may leave bytes its rollback could not remove;
+   * otherwise it is released and the next acquisition verifies the log.
+   */
+  private async endFailedWrite(id: SessionId, slot: LeaseSlot, error: unknown): Promise<never> {
+    slot.unverified = true
+    if (slot.pins > 0 || this.hooks.isLive(id)) throw error
+    try {
+      await this.release(slot)
+    } catch (releaseError) {
+      throw new AggregateError([error, releaseError], `failed to release the writer lease of session "${id}" after a failed write`)
+    }
+    throw error
   }
 
   /**

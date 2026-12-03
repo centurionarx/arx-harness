@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { once } from 'node:events'
-import { appendFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -291,7 +291,8 @@ describe('JSONL writer lease in one process', () => {
 
       const refused = await reader.sessionPersistence.append(id, nextTurn(6)).catch((error: unknown) => error)
       expect(refused).toMatchObject({ name: 'SessionLeaseError', kind: 'changed', sessionId: id })
-      expect((refused as Error).message).toBe(`session "stale" changed on disk after this process read it; load the session again before writing it (log: ${plainLog(root, id)})`)
+      expect((refused as Error).message).toBe('session "stale" on disk no longer ends where this process continues it: '
+        + `another writer changed it, or a failed write left bytes behind; load the session again before writing it (log: ${plainLog(root, id)})`)
       expect(await exists(`${plainLog(root, id)}.lock`)).toBe(false)
     } finally {
       await reader.fiber.dispose()
@@ -527,6 +528,40 @@ describe('JSONL writer lease in one process', () => {
     }
   })
 
+  it('refuses to append after bytes a failed write left and keeps the lease of its live Session', async () => {
+    const root = await scratch()
+    const ctx = await mount(root)
+    const reader = await mount(root)
+    try {
+      const session = ctx.sessions.prepare(SessionId('rolled'), { meta: { cwd: WORK } })
+      const detach = publish(ctx, session)
+      session.append('turn/start', { turn: 1 })
+      await ctx.sessions.flush(session)
+      const log = plainLog(root, 'rolled')
+      const backend = ctx.sessionPersistence as unknown as { appendLines: (...args: unknown[]) => Promise<void> }
+      // A write whose rollback also failed leaves a partial record behind.
+      vi.spyOn(backend, 'appendLines').mockImplementationOnce(async () => {
+        await appendFile(log, '{"type":"turn/end","seq":1,"ti')
+        throw new Error('injected write and rollback failure')
+      })
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      await expect(ctx.sessions.flush(session)).rejects.toThrow('injected write and rollback failure')
+      await expect(ctx.sessions.flush(session)).rejects.toMatchObject({ name: 'SessionLeaseError', kind: 'changed' })
+
+      expect(await exists(`${log}.lock`)).toBe(true)
+      // Only the first event is stored; inspection closes the open turn in memory.
+      const stored = (await reader.sessionPersistence.inspect(session.id)).events
+      expect(stored.map(event => event.type)).toEqual(['turn/start', 'turn/end'])
+      expect(stored[1]).toMatchObject({ data: { reason: { kind: 'interrupted' } } })
+      expect((await readFile(log, 'utf8')).endsWith('"seq":1,"ti')).toBe(true)
+      detach()
+      await waitForRemoval(`${log}.lock`)
+    } finally {
+      await reader.fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('reports a lease that cannot be released without failing the caller', async () => {
     const root = await scratch()
     const ctx = await mount(root)
@@ -645,6 +680,36 @@ describe('SessionLeases', () => {
     await leases.close()
   })
 
+  it('keeps a lease whose check refused a write unverified while a live Session needs it or its release fails', async () => {
+    const root = await scratch()
+    const live = new Set<SessionId>([SessionId('live')])
+    const leases = new SessionLeases(hooks(id => live.has(id)))
+    const liveLog = join(root, 'live.jsonl')
+    const idleLog = join(root, 'idle.jsonl')
+    const changed = new Error('changed')
+    const write = vi.fn(async () => 1)
+
+    await expect(leases.write(SessionId('live'), liveLog, async () => { throw changed }, write)).rejects.toBe(changed)
+    expect(await exists(`${liveLog}.lock`)).toBe(true)
+
+    await leases.write(SessionId('idle'), idleLog, async () => {
+      await block(`${idleLog}.lock`)
+      throw changed
+    }, write).then(() => { throw new Error('expected the check to refuse the write') }, (error: unknown) => {
+      expect(error).toBeInstanceOf(AggregateError)
+      expect((error as AggregateError).errors[0]).toBe(changed)
+    })
+    await rm(`${idleLog}.lock`, { recursive: true })
+    expect(write).not.toHaveBeenCalled()
+
+    const verify = vi.fn(async () => {})
+    await leases.write(SessionId('live'), liveLog, verify, write)
+    await leases.write(SessionId('idle'), idleLog, verify, write)
+    expect(verify).toHaveBeenCalledTimes(2)
+    live.clear()
+    await leases.close()
+  })
+
   it('reports a lease that a durable write could not release and keeps it for close', async () => {
     const root = await scratch()
     const log = join(root, 'session.jsonl')
@@ -724,7 +789,8 @@ describe('SessionLeases', () => {
     await leases.adopt(SessionId('other'), otherLog)
     await expect(leases.write(SessionId('other'), otherLog, async () => { throw new Error('changed') }, async () => 1))
       .rejects.toThrow('changed')
-    expect(await exists(`${otherLog}.lock`)).toBe(false)
+    // The Session is live, so the refused write keeps its lease.
+    expect(await exists(`${otherLog}.lock`)).toBe(true)
     await leases.close()
   })
 

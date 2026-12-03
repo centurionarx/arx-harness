@@ -699,7 +699,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   private changedLog(id: SessionId, path: string): SessionLeaseError {
     return new SessionLeaseError('changed', id, `${path}.lock`,
-      `session "${id}" changed on disk after this process read it; load the session again before writing it (log: ${path})`)
+      `session "${id}" on disk no longer ends where this process continues it: another writer changed it, `
+      + `or a failed write left bytes behind; load the session again before writing it (log: ${path})`)
   }
 
   /** List valid unique stored sessions' metadata (header line only — no full-log parse). */

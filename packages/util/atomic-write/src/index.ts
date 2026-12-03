@@ -528,7 +528,8 @@ export interface FileLease {
  * deletion, and a dead owner's record whose takeover failed or lost to
  * another contender, are retried for at most {@link DEFAULT_LOCK_WAIT_MS}; the
  * latter then throws {@link FileLockHeldError}, with the last takeover
- * failure as `cause` when one failed. The parent directory must exist.
+ * failure as `cause` when the last attempt failed. The parent directory must
+ * exist.
  * @param filename - the file whose writers this lease excludes.
  * @returns the held lease.
  */
