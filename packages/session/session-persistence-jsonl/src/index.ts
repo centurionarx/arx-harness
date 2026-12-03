@@ -205,7 +205,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     })
     this.leases = new SessionLeases({
       isLive: id => this.ctx.sessions.get(id) !== undefined,
-      revision: async path => fileRevision(await stat(path, { bigint: true })),
+      revision: path => this.openedRevision(path),
       exists: path => this.exists(path),
       end: async (path) => {
         const stored = await this.readPrefix(path)
@@ -693,7 +693,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   /** Reject a torn-tail repair when the log changed after the read that produced its marker. */
   private async assertTornRevision(id: SessionId, path: string, torn: TornRead | undefined): Promise<void> {
-    if (torn?.revision === fileRevision(await stat(path, { bigint: true }))) return
+    if (torn?.revision === await this.openedRevision(path)) return
     throw this.changedLog(id, path)
   }
 

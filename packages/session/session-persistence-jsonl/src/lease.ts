@@ -154,8 +154,9 @@ export class SessionLeases {
    * the lease is released when no preparation or published Session needs it,
    * recording the log's end for the next acquisition, or when a disposed
    * Session's final events are durable; a release that fails then is reported
-   * through the warn hook and leaves the lease for {@link close}. A failed
-   * write releases a lease nothing else needs; the next writer verifies the log.
+   * through the warn hook and keeps the lease until a later write releases it
+   * or {@link close}. A failed write releases a lease nothing else needs, and
+   * the next write under a kept lease verifies the log first.
    * @param id - the session written.
    * @param logPath - its stored log.
    * @param verify - the check of the stored log before the first write of a
@@ -182,6 +183,8 @@ export class SessionLeases {
       try {
         slot.nextSeq = await write()
       } catch (error) {
+        // A failed write may leave bytes its rollback could not remove; the next write reads the log first.
+        slot.unverified = true
         if (slot.pins > 0 || this.hooks.isLive(id)) throw error
         try {
           await this.release(slot)
@@ -200,7 +203,7 @@ export class SessionLeases {
         }
       } catch (error) {
         // The write is durable: failing it would make its caller append the same seqs again.
-        this.hooks.warn(`releasing the writer lease of session "${id}" after a write failed: ${String(error)}`)
+        this.hooks.warn(`the write to session "${id}" is durable, but releasing its writer lease failed: ${String(error)}`)
       }
     })
   }
@@ -253,9 +256,14 @@ export class SessionLeases {
     await this.release(slot)
   }
 
-  /** Release the held lease; a failed release keeps it, so {@link close} tries again. */
+  /**
+   * Release the held lease. A failed release keeps it, so a later write or
+   * {@link close} tries again, together with its verification state: after a
+   * failed write that state already makes the next write verify the log.
+   */
   private async release(slot: LeaseSlot): Promise<void> {
     const lease = slot.lease as FileLease
+    const { unverified } = slot
     slot.lease = undefined
     slot.unverified = false
     slot.releaseAt = undefined
@@ -263,6 +271,7 @@ export class SessionLeases {
       await lease.release()
     } catch (error) {
       slot.lease = lease
+      slot.unverified = unverified
       throw error
     }
   }

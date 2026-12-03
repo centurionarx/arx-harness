@@ -565,7 +565,9 @@ describe('JSONL writer lease in one process', () => {
       expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
         expect.stringMatching(/^session-persistence-jsonl: releasing the writer lease of session "stuck-preparation" failed: /),
         expect.stringMatching(/^session-persistence-jsonl: releasing the writer lease of session "stuck-session" failed: /),
-        expect.stringMatching(/^session-persistence-jsonl: releasing the writer lease of session "stuck-append" after a write failed: /),
+        expect.stringMatching(
+          /^session-persistence-jsonl: the write to session "stuck-append" is durable, but releasing its writer lease failed: /,
+        ),
       ])
       // The failed releases kept their leases; disposal releases them once the lock files are removable.
       await rm(preparedLock, { recursive: true })
@@ -635,6 +637,10 @@ describe('SessionLeases', () => {
       expect((error as AggregateError).errors[0]).toBe(failure)
     })
     await rm(`${idleLog}.lock`, { recursive: true })
+    const verify = vi.fn(async () => {})
+    await leases.write(SessionId('idle'), idleLog, verify, async () => 1)
+    await leases.write(SessionId('live'), liveLog, verify, async () => 1)
+    expect(verify).toHaveBeenCalledTimes(2)
     live.clear()
     await leases.close()
   })
@@ -649,7 +655,9 @@ describe('SessionLeases', () => {
       await block(`${log}.lock`)
       return 1
     })
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^releasing the writer lease of session "kept" after a write failed: /))
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/^the write to session "kept" is durable, but releasing its writer lease failed: /),
+    )
     await expect(leases.close()).rejects.toBeInstanceOf(AggregateError)
     await rm(`${log}.lock`, { recursive: true })
     await leases.close()
