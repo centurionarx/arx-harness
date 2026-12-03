@@ -68,9 +68,10 @@ describe('HMR exact config paths', () => {
 
       // Same inode, size, and mtime: only the content digest differs.
       const pinned = new Date('2026-01-01T00:00:00Z')
+      const beforePin = observed.length
       utimesSync(filename, pinned, pinned)
-      // The pinned mtime is itself a change; wait until the poll's state holds it.
-      await eventually(() => observed.filter(content => content === 'one').length === 2, 'the exact poll did not report the pinned mtime')
+      // The pinned mtime is itself a change; wait until the poll reports it.
+      await eventually(() => observed.length > beforePin, 'the exact poll did not report the pinned mtime')
       writeFileSync(filename, 'two')
       utimesSync(filename, pinned, pinned)
       await eventually(() => observed.includes('two'), 'the exact poll did not report a same-stat rewrite')
@@ -116,6 +117,49 @@ describe('HMR exact config paths', () => {
       writeFileSync(filename, 'after disposal')
       await new Promise(resolve => setTimeout(resolve, 200))
       expect(observed).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves no poll behind when the registering context is disposed during registration', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    const ctx = await bootHmr(dir, [], undefined, { ...SILENT_NATIVE_WATCHER, configPollInterval: 20 })
+    let refreshes = 0
+    const registered = Promise.withResolvers<unknown>()
+    try {
+      const fork = ctx.plugin((child: Context) => {
+        child.get('hmr')!.registerConfig(filename, () => { refreshes += 1 }).then(registered.resolve, registered.resolve)
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      await fork.dispose()
+      expect((await registered.promise as { code?: string } | undefined)?.code).toBe('INACTIVE_EFFECT')
+      writeFileSync(filename, 'after disposal')
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(refreshes).toBe(0)
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('stops every exact poll when the HMR service is disposed', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    const ctx = new Context()
+    ctx.baseUrl = pathToFileURL(dir).href + '/'
+    await ctx.plugin(Loader)
+    await ctx.plugin(Timer)
+    const hmr = await ctx.plugin(Hmr, { root: [], ignored: [], debounce: 0, ...SILENT_NATIVE_WATCHER, configPollInterval: 20 })
+    let refreshes = 0
+    try {
+      await ctx.hmr.registerConfig(filename, () => { refreshes += 1 })
+      await hmr.dispose()
+      writeFileSync(filename, 'after service disposal')
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(refreshes).toBe(0)
     } finally {
       await ctx.fiber.dispose()
       rmSync(dir, { recursive: true, force: true })
