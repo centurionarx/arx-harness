@@ -1,0 +1,51 @@
+# Experiment for PR "experiment: HMR first config event on macOS" (not for merge).
+# Runs only on pushes to its own branch, so it adds no job to pull requests or master.
+name: Experiment (HMR macOS first event)
+on:
+  push:
+    branches: [experiment/hmr-macos-fsevents]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: hmr first-event probe (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+      - name: Runner facts
+        run: sysctl -n hw.ncpu machdep.cpu.brand_string; sw_vers; node --version
+      - name: Probe chokidar, idle
+        run: node .github/experiments/hmr-fsevents-probe.mjs --label chokidar-idle --mode chokidar --minutes 3 --out hmr-probe.jsonl
+      - name: Probe fs.watch, idle
+        run: node .github/experiments/hmr-fsevents-probe.mjs --label fswatch-idle --mode fswatch --minutes 2 --out hmr-probe.jsonl
+      - name: Probe chokidar and fs.watch, CPU load and parallel watchers
+        run: |
+          for i in $(seq 6); do (while :; do :; done) & done
+          node .github/experiments/hmr-fsevents-probe.mjs --label chokidar-load --mode chokidar --minutes 5 --concurrency 4 --out hmr-probe.jsonl
+          node .github/experiments/hmr-fsevents-probe.mjs --label fswatch-load --mode fswatch --minutes 3 --concurrency 4 --out hmr-probe.jsonl
+          kill $(jobs -p) || true
+      - name: Build library faces
+        run: pnpm run build:lib
+      - name: Repeat the two Vitest cases under CPU load
+        env:
+          ARX_COVERAGE_TEST_TIMEOUT_MS: '30000'
+        run: |
+          for i in $(seq 6); do (while :; do :; done) & done
+          .github/experiments/hmr-vitest-loop.sh vitest-load 12
+          kill $(jobs -p) || true
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: hmr-probe
+          path: |
+            hmr-probe.jsonl
+            hmr-vitest-failures/
+          if-no-files-found: warn
