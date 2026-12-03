@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-skill-filesystem",
   "description": "Local filesystem skill provider for the arx Harness",
-  "version": "1.0.92",
+  "version": "1.0.93",
   "publishConfig": {
     "access": "public"
   },
