@@ -390,7 +390,17 @@ export interface FileLockOptions {
 export interface FileLockHolder {
   pid: number
   host: string
+  /**
+   * Whether the record is a lease that this process acquired through
+   * {@link acquireFileLease} and still holds. A record with this process's
+   * pid and host but written by another process, as before a container
+   * restart, is not.
+   */
+  thisProcess: boolean
 }
+
+/** The records of the leases this process holds, compared whole so their unique nonces identify them. */
+const leasedRecords = new Set<string>()
 
 /**
  * {@link acquireFileLease} found the lock held by a process that is not
@@ -472,7 +482,8 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
         const liveOwner = await heldByLiveOwner(record, lastTakeoverError !== undefined)
         if (liveOwner || ((record !== undefined || unreadable) && expired)) {
           const owner = record === undefined ? undefined : parseOwner(record)
-          throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host },
+          const thisProcess = record !== undefined && leasedRecords.has(record)
+          throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host, thisProcess },
             lastTakeoverError && { cause: lastTakeoverError.error })
         }
       }
@@ -529,10 +540,11 @@ export interface FileLease {
   /**
    * Remove the lock record when it is still the one this lease wrote. A
    * record that another writer created after the lock was removed by other
-   * means stays. A sharing violation (`EBUSY`, or `EPERM` from the removal),
-   * as while a scanner holds the record open, is retried for at most
-   * {@link DEFAULT_LOCK_WAIT_MS}; any other failure, or one that outlasts the
-   * wait, rejects and leaves the lock in place.
+   * means stays. On Windows, a sharing violation (`EBUSY`, or `EPERM` from
+   * the removal), as while a scanner holds the record open, is retried for at
+   * most {@link DEFAULT_LOCK_WAIT_MS}; any other failure, those codes on
+   * other platforms, and a failure that outlasts the wait reject and leave
+   * the lock in place.
    */
   release(): Promise<void>
 }
@@ -544,10 +556,12 @@ async function removeOwnRecord(lockPath: string, record: string): Promise<void> 
   for (;;) {
     try {
       if (await readRecord(lockPath) === record) await rm(lockPath, { force: true })
+      leasedRecords.delete(record)
       return
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      if ((code !== 'EBUSY' && code !== 'EPERM') || Date.now() >= deadline) throw error
+      // On POSIX these codes mean an immutable file, a sticky directory, or a mount point, which waiting does not clear.
+      if (process.platform !== 'win32' || (code !== 'EBUSY' && code !== 'EPERM') || Date.now() >= deadline) throw error
     }
     await new Promise(resolve => setTimeout(resolve, delay))
     delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
@@ -576,5 +590,6 @@ async function removeOwnRecord(lockPath: string, record: string): Promise<void> 
 export async function acquireFileLease(filename: string): Promise<FileLease> {
   const lockPath = `${filename}.lock`
   const record = await takeLock(lockPath, DEFAULT_LOCK_WAIT_MS, true)
+  leasedRecords.add(record)
   return { release: () => removeOwnRecord(lockPath, record) }
 }

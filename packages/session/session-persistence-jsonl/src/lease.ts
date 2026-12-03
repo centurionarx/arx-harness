@@ -6,7 +6,6 @@
  * @module @arx-ai/arx-session-persistence-jsonl/lease
  */
 
-import { hostname } from 'node:os'
 import { acquireFileLease, FileLockHeldError, type FileLease } from '@arx-ai/arx-atomic-write'
 import type { SessionId } from '@arx-ai/arx-session'
 
@@ -81,7 +80,7 @@ export interface SessionLeaseHooks {
   exists(logPath: string): Promise<boolean>
   /** Where the log at `logPath` ends, or undefined when it has a torn tail. */
   end(logPath: string): Promise<LeftLog | undefined>
-  /** Report a lease that a durable write could not release; the write itself succeeded. */
+  /** Report a lease that could not be released; the write or refusal it followed reaches its caller separately. */
   warn(message: string): void
 }
 
@@ -207,9 +206,10 @@ export class SessionLeases {
 
   /**
    * Release the lease of a disposed Session once its final events are durable:
-   * now when they are or when where the log ends is unknown, otherwise after
-   * the write that stores the last one. A final write that acquires the lease
-   * after this call releases it as a write that no Session needs.
+   * now when they are, when where the log ends is unknown, or when the lease
+   * is unverified, otherwise after the write that stores the last one. A final
+   * write that acquires the lease after this call releases it as a write that
+   * no Session needs.
    * @param id - the disposed Session's id.
    * @param length - its event count.
    * @returns once the lease is released or its release is scheduled.
@@ -225,20 +225,17 @@ export class SessionLeases {
   }
 
   /**
-   * Release every held lease once its queued operations settle.
+   * Release every held lease once its queued operations settle, all sessions
+   * at once, so one release that waits out a sharing violation does not
+   * delay the others.
    * @returns once every lease is released.
    */
   async close(): Promise<void> {
+    const results = await Promise.allSettled([...this.slots].map(([id, { logPath }]) => this.run(id, logPath, async (slot) => {
+      if (slot.lease !== undefined) await this.release(slot)
+    })))
     const failures: unknown[] = []
-    for (const [id, { logPath }] of [...this.slots]) {
-      try {
-        await this.run(id, logPath, async (slot) => {
-          if (slot.lease !== undefined) await this.release(slot)
-        })
-      } catch (error) {
-        failures.push(error)
-      }
-    }
+    for (const result of results) if (result.status === 'rejected') failures.push(result.reason)
     if (failures.length > 0) throw new AggregateError(failures, 'failed to release JSONL session writer leases')
   }
 
@@ -259,7 +256,7 @@ export class SessionLeases {
     try {
       await this.release(slot)
     } catch (releaseError) {
-      this.hooks.warn(`releasing the writer lease of session "${id}" after a refused or failed write failed: ${String(releaseError)}`)
+      this.hooks.warn(`the writer lease of session "${id}" could not be released after a refused or failed write: ${String(releaseError)}`)
     }
     throw error
   }
@@ -304,13 +301,11 @@ export class SessionLeases {
       return await acquireFileLease(logPath)
     } catch (error) {
       if (!(error instanceof FileLockHeldError)) throw error
-      // The holder is this process when another backend instance holds it, or a lock this process failed to release.
-      const holder = error.holder?.pid === process.pid && error.holder.host === hostname()
-        ? 'by another backend in this process'
-        : 'in another process'
-      throw new SessionLeaseError('held', id, error.lockPath,
-        `session "${id}" is open for writing ${holder}: ${error.message}; close it there, or remove the lock file if that process no longer runs`,
-        { cause: error })
+      // A lease of this process: another backend instance holds it, or a release of it failed.
+      const message = error.holder?.thisProcess === true
+        ? `session "${id}" is open for writing by another backend in this process: ${error.message}; close that backend first`
+        : `session "${id}" is open for writing in another process: ${error.message}; close it there, or remove the lock file if that process no longer runs`
+      throw new SessionLeaseError('held', id, error.lockPath, message, { cause: error })
     }
   }
 

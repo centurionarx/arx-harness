@@ -663,10 +663,23 @@ describe('acquireFileLease', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(other)
   })
 
-  it('retries a sharing violation while it releases a lease', async () => {
+  it('names this process as the holder of a lease it still holds', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
     const lease = await acquireFileLease(target)
+    await expect(acquireFileLease(target)).rejects.toMatchObject({
+      name: 'FileLockHeldError', holder: { pid: process.pid, host: hostname(), thisProcess: true },
+    })
+    await lease.release()
+    const next = await acquireFileLease(target)
+    await next.release()
+  })
+
+  it('retries a sharing violation while it releases a lease on Windows', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    platform('win32')
     state.lockReads = [Object.assign(new Error('EBUSY: injected sharing violation'), { code: 'EBUSY' })]
 
     await lease.release()
@@ -674,10 +687,11 @@ describe('acquireFileLease', () => {
     expect(await readdir(dir)).toEqual([])
   })
 
-  it('keeps the lock when its removal keeps failing with EPERM until the wait ends', async () => {
+  it('keeps the lock when its removal keeps failing with EPERM until the wait ends on Windows', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
     const lease = await acquireFileLease(target)
+    platform('win32')
     const failure = Object.assign(new Error('EPERM: injected removal failure'), { code: 'EPERM' })
     state.lockRemoveFailure = failure
     const startedAt = Date.now()
@@ -688,6 +702,21 @@ describe('acquireFileLease', () => {
     expect(await readdir(dir)).toEqual(['document.lock'])
     await lease.release()
     expect(await readdir(dir)).toEqual([])
+  })
+
+  it('rejects an EPERM removal outside Windows at once', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    platform('linux')
+    const failure = Object.assign(new Error('EPERM: injected removal failure'), { code: 'EPERM' })
+    state.lockRemoveFailure = failure
+    const startedAt = Date.now()
+
+    await expect(lease.release()).rejects.toBe(failure)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+    state.lockRemoveFailure = undefined
+    await lease.release()
   })
 
   it('rejects a release failure that is not a sharing violation at once', async () => {
@@ -717,7 +746,7 @@ describe('acquireFileLease', () => {
       expect(rejection).toMatchObject({
         name: 'FileLockHeldError',
         lockPath: `${target}.lock`,
-        holder: { pid: holder.pid, host: hostname() },
+        holder: { pid: holder.pid, host: hostname(), thisProcess: false },
       })
       expect((rejection as Error).message).toBe(`atomic-write: the writer lock at ${target}.lock is held by process ${String(holder.pid)} on host "${hostname()}"`)
       expect(Date.now() - startedAt).toBeLessThan(1_000)

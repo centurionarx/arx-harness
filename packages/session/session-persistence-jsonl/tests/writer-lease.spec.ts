@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
@@ -671,7 +671,7 @@ describe('SessionLeases', () => {
       throw failure
     })).rejects.toBe(failure)
     expect(warn).toHaveBeenCalledWith(
-      expect.stringMatching(/^releasing the writer lease of session "idle" after a refused or failed write failed: /),
+      expect.stringMatching(/^the writer lease of session "idle" could not be released after a refused or failed write: /),
     )
     await rm(`${idleLog}.lock`, { recursive: true })
     const verify = vi.fn(async () => {})
@@ -825,9 +825,10 @@ describe('SessionLeases', () => {
     const root = await scratch()
     const leases = new SessionLeases(hooks())
     const foreign = join(root, 'foreign.jsonl')
+    // This pid and host, but another boot, as a container that restarted with its hostname and pid 1.
     await writeFile(`${foreign}.lock`, `${JSON.stringify({
-      pid: process.pid, host: 'elsewhere', platform: process.platform, bootTime: 0, nonce: 'n',
-      bootId: null, pidNamespace: null, timeNamespace: null, start: null,
+      pid: process.pid, host: hostname(), platform: process.platform, bootTime: 0, nonce: 'n',
+      bootId: 'another-boot', pidNamespace: null, timeNamespace: null, start: null,
     })}\n`)
     await expect(leases.write(SessionId('foreign'), foreign, async () => {}, async () => 1))
       .rejects.toThrow(/^session "foreign" is open for writing in another process: /)
