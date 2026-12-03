@@ -13,8 +13,10 @@
     // scripts/client-bundle-purity.spec.ts.
     "types": ["node"]
   },
-  // Pure contract shared with the Node-backed browser fixtures.
-  "files": ["examples/web-identity/tests/browser-fixture.contract.ts"],
+  // Files the Host program also compiles: the browser-fixture contract, and the lane-budget parser that Client
+  // specs reuse with the pnpm helper it imports.
+  "files": ["examples/web-identity/tests/browser-fixture.contract.ts", "scripts/coverage-partitions.ts",
+    "scripts/pnpm-invocation.ts"],
   "include": [
     // Source-subpath test imports can arrive through workspace links whose
     // realpath semantics vary by host. Load package CSS declarations directly.
