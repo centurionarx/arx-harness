@@ -4,10 +4,12 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
+import type { FileLease } from '@arx-ai/arx-atomic-write'
 import SessionStore, { SessionId } from '@arx-ai/arx-session'
 import type { Session, SessionEvent } from '@arx-ai/arx-session'
 import { resolveExampleLaunch } from '@arx-ai/arx-loader-smoke'
@@ -236,7 +238,8 @@ describe('JSONL writer lease in one process', () => {
       expect(refused).toBeInstanceOf(SessionLeaseError)
       expect(refused).toMatchObject({ name: 'SessionLeaseError', kind: 'held', sessionId: id, lockPath })
       expect((refused as Error).message)
-        .toMatch(new RegExp(`^session "owned" is open for writing by another backend in this process: .*held by process ${String(process.pid)}`))
+        .toMatch(new RegExp(`^session "owned" is open for writing by another backend in this process: .*held by process ${
+          String(process.pid)} on host ".*"; close that backend first, or remove the lock file if that backend already closed$`))
       await expect(second.sessionPersistence.prepare(id)).rejects.toMatchObject({ kind: 'held' })
 
       preparation[Symbol.dispose]()
@@ -649,6 +652,36 @@ describe('SessionLeases', () => {
     const failure = await leases.close().catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(AggregateError)
     expect((failure as AggregateError).errors).toHaveLength(1)
+  })
+
+  it('releases every lease at close without waiting for another session\'s release', async () => {
+    const root = await scratch()
+    const leases = new SessionLeases(hooks())
+    const first = SessionId('first')
+    const second = SessionId('second')
+    await leases.pin(first, join(root, 'first.jsonl'))
+    await leases.pin(second, join(root, 'second.jsonl'))
+    const slots = (leases as unknown as { slots: Map<SessionId, { lease: FileLease }> }).slots
+    const firstLease = slots.get(first)?.lease
+    const secondLease = slots.get(second)?.lease
+    if (firstLease === undefined || secondLease === undefined) throw new Error('both sessions hold a lease')
+    // The first release finishes only once the second has started, which a close that released in turn never reaches.
+    let secondStarted = (): void => {}
+    const started = new Promise<void>((resolve) => { secondStarted = resolve })
+    const releaseFirst = firstLease.release.bind(firstLease)
+    firstLease.release = async () => {
+      await started
+      await releaseFirst()
+    }
+    const releaseSecond = secondLease.release.bind(secondLease)
+    secondLease.release = async () => {
+      secondStarted()
+      await releaseSecond()
+    }
+
+    const outcome = await Promise.race([leases.close().then(() => 'closed'), delay(1_000).then(() => 'stalled')])
+    expect(outcome).toBe('closed')
+    expect(await readdir(root)).toEqual([])
   })
 
   it('keeps the lease of a live Session after a failed write and releases one nothing needs', async () => {

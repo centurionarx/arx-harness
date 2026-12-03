@@ -391,15 +391,20 @@ export interface FileLockHolder {
   pid: number
   host: string
   /**
-   * Whether the record is a lease that this process acquired through
-   * {@link acquireFileLease} and still holds. A record with this process's
-   * pid and host but written by another process, as before a container
-   * restart, is not.
+   * Whether the record is a lease that this process acquired through this
+   * copy of the module's {@link acquireFileLease} and still holds, including
+   * one whose release failed. A record with this process's pid and host but
+   * written by another process, as before a container restart, is not; nor
+   * is a lease that another copy of the package loaded in this process holds.
    */
   thisProcess: boolean
 }
 
-/** The records of the leases this process holds, compared whole so their unique nonces identify them. */
+/**
+ * The records of the leases this process holds through this module, compared
+ * whole so their unique nonces identify them. A record leaves the set only
+ * after its release removed it or found the lock holding another record.
+ */
 const leasedRecords = new Set<string>()
 
 /**
@@ -436,14 +441,32 @@ async function heldByLiveOwner(record: string | undefined, takeoverFailed: boole
 }
 
 /**
+ * Whether a refusal may still name the observed `record`: it is unreadable, a
+ * lease of this process, or still in the lock. A record outside
+ * {@link leasedRecords} that the lock no longer holds was released while it
+ * was judged, by this process or another, so the contender backs off as for a
+ * vanished record.
+ */
+async function stillObserved(lockPath: string, record: string | undefined): Promise<boolean> {
+  if (record === undefined || leasedRecords.has(record)) return true
+  try {
+    return await readRecord(lockPath) === record
+  } catch {
+    // A re-read that fails, as during a Windows sharing violation, leaves the record last observed.
+    return true
+  }
+}
+
+/**
  * Create the lock record at `lockPath`. A record whose owner is provably gone
  * is removed and the create retried at once; a takeover that cannot read or
  * remove a record backs off like contention. With `failOnLiveOwner`, a
  * readable record of an owner that is not provably gone throws
  * {@link FileLockHeldError} at once; a dead owner's record whose takeover
  * failed or lost to another contender's guard, and a record that cannot be
- * read, back off and throw it at the deadline; a record that vanished or, on
- * Windows, is pending deletion backs off. Contention backs off
+ * read, back off and throw it at the deadline; a record that vanished,
+ * including one released while its owner was judged, or, on Windows, is
+ * pending deletion backs off. Contention backs off
  * exponentially until `waitMs` elapses; a contender whose last create failed
  * with `EPERM` then rethrows it, so a permission failure surfaces with its
  * code, and any other contender fails with a timed-out error that carries the
@@ -480,7 +503,8 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
         // A dead owner's record outlives a takeover that failed, as while a scanner holds it open,
         // or that another contender's guard holds; both settle, so only a live owner fails at once.
         const liveOwner = await heldByLiveOwner(record, lastTakeoverError !== undefined)
-        if (liveOwner || ((record !== undefined || unreadable) && expired)) {
+        const refused = (liveOwner || ((record !== undefined || unreadable) && expired)) && await stillObserved(lockPath, record)
+        if (refused) {
           const owner = record === undefined ? undefined : parseOwner(record)
           const thisProcess = record !== undefined && leasedRecords.has(record)
           throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host, thisProcess },
@@ -560,7 +584,8 @@ async function removeOwnRecord(lockPath: string, record: string): Promise<void> 
       return
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      // On POSIX these codes mean an immutable file, a sticky directory, or a mount point, which waiting does not clear.
+      // On POSIX these codes mean an immutable file, a sticky directory, or a mount point, which waiting does not clear;
+      // a POSIX process on a Windows-backed volume, as under WSL or over SMB, therefore gets no retry either.
       if (process.platform !== 'win32' || (code !== 'EBUSY' && code !== 'EPERM') || Date.now() >= deadline) throw error
     }
     await new Promise(resolve => setTimeout(resolve, delay))
@@ -575,9 +600,10 @@ async function removeOwnRecord(lockPath: string, record: string): Promise<void> 
  * lock whose owner is provably gone, so the next contender takes over the
  * lease of a crashed holder. A lock whose owner is not provably gone throws
  * {@link FileLockHeldError} at once instead of waiting, because a lease stays
- * held for as long as its owner works. A record that vanished or is pending
- * deletion, a dead owner's record whose takeover failed or lost to another
- * contender, and a record that cannot be read are retried for at most
+ * held for as long as its owner works. A record that vanished, including one
+ * released while its owner was judged, or is pending deletion, a dead
+ * owner's record whose takeover failed or lost to another contender, and a
+ * record that cannot be read are retried for at most
  * {@link DEFAULT_LOCK_WAIT_MS}; the latter two then throw
  * {@link FileLockHeldError}, with the last failure as `cause` when the last
  * attempt failed. A record that keeps vanishing or stays pending deletion

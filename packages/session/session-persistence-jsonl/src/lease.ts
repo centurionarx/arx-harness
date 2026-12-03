@@ -301,9 +301,9 @@ export class SessionLeases {
       return await acquireFileLease(logPath)
     } catch (error) {
       if (!(error instanceof FileLockHeldError)) throw error
-      // A lease of this process: another backend instance holds it, or a release of it failed.
+      // A lease of this process: another backend instance holds it, or a release of it failed, as in a closed backend.
       const message = error.holder?.thisProcess === true
-        ? `session "${id}" is open for writing by another backend in this process: ${error.message}; close that backend first`
+        ? `session "${id}" is open for writing by another backend in this process: ${error.message}; close that backend first, or remove the lock file if that backend already closed`
         : `session "${id}" is open for writing in another process: ${error.message}; close it there, or remove the lock file if that process no longer runs`
       throw new SessionLeaseError('held', id, error.lockPath, message, { cause: error })
     }
