@@ -59,7 +59,10 @@ interface LeaseSlot {
   releaseAt: number | undefined
   /** The log as the last write that released the lease left it. */
   left: LeftLog | undefined
-  /** Whether the next write must verify the log: the lease was taken without a cursor, or a write under it failed. */
+  /**
+   * Whether the next write must verify the log: the lease was taken without a
+   * cursor, or a write under it was refused by its check or failed.
+   */
   unverified: boolean
   /** Queued operations; a slot is forgotten only when none waits on it and it records nothing. */
   pending: number
@@ -77,7 +80,7 @@ export interface SessionLeaseHooks {
   exists(logPath: string): Promise<boolean>
   /** Where the log at `logPath` ends, or undefined when it has a torn tail. */
   end(logPath: string): Promise<LeftLog | undefined>
-  /** Report a lease that a durable write could not release; the write itself succeeded. */
+  /** Report a lease that could not be released; the write or refusal it followed reaches its caller separately. */
   warn(message: string): void
 }
 
@@ -149,21 +152,20 @@ export class SessionLeases {
   }
 
   /**
-   * Run one write under the session's lease. A write that acquires the lease
-   * first runs `verify`, which rejects when the stored log does not end where
-   * the write continues it; a refused or failed write keeps the lease,
-   * unverified, while a preparation or live Session needs it, and releases it
-   * otherwise. After the write,
-   * the lease is released when no preparation or published Session needs it,
-   * recording the log's end for the next acquisition, or when a disposed
-   * Session's final events are durable; a release that fails then is reported
-   * through the warn hook and keeps the lease until a later write releases it
-   * or {@link close}. A failed write releases a lease nothing else needs, and
-   * the next write under a kept lease verifies the log first.
+   * Run one write under the session's lease. A write that acquires the lease,
+   * or that follows a refused or failed write under a kept lease, first runs
+   * `verify`, which rejects when the stored log does not end where the write
+   * continues it. A refused or failed write keeps the lease, unverified, while
+   * a preparation or live Session needs it, and releases it otherwise. After
+   * a durable write, the lease is released when no preparation or published
+   * Session needs it, recording the log's end for the next acquisition, or
+   * when a disposed Session's final events are durable. A release that fails
+   * after a write is reported through the warn hook and keeps the lease until
+   * a later write releases it or {@link close}.
    * @param id - the session written.
    * @param logPath - its stored log.
-   * @param verify - the check of the stored log before the first write of a
-   *   lease, given the log's end as the last releasing write left it.
+   * @param verify - the check of the stored log, given the log's end as the
+   *   last releasing write left it; it runs when the lease is acquired or unverified.
    * @param write - the durable write; resolves to the seq after its last event, when known.
    * @returns once the write is durable.
    */
@@ -204,9 +206,10 @@ export class SessionLeases {
 
   /**
    * Release the lease of a disposed Session once its final events are durable:
-   * now when they are or when where the log ends is unknown, otherwise after
-   * the write that stores the last one. A final write that acquires the lease
-   * after this call releases it as a write that no Session needs.
+   * now when they are, when where the log ends is unknown, or when the lease
+   * is unverified, otherwise after the write that stores the last one. A final
+   * write that acquires the lease after this call releases it as a write that
+   * no Session needs.
    * @param id - the disposed Session's id.
    * @param length - its event count.
    * @returns once the lease is released or its release is scheduled.
@@ -222,20 +225,17 @@ export class SessionLeases {
   }
 
   /**
-   * Release every held lease once its queued operations settle.
+   * Release every held lease once its queued operations settle, all sessions
+   * at once, so one release that waits out a sharing violation does not
+   * delay the others.
    * @returns once every lease is released.
    */
   async close(): Promise<void> {
+    const results = await Promise.allSettled([...this.slots].map(([id, { logPath }]) => this.run(id, logPath, async (slot) => {
+      if (slot.lease !== undefined) await this.release(slot)
+    })))
     const failures: unknown[] = []
-    for (const [id, { logPath }] of [...this.slots]) {
-      try {
-        await this.run(id, logPath, async (slot) => {
-          if (slot.lease !== undefined) await this.release(slot)
-        })
-      } catch (error) {
-        failures.push(error)
-      }
-    }
+    for (const result of results) if (result.status === 'rejected') failures.push(result.reason)
     if (failures.length > 0) throw new AggregateError(failures, 'failed to release JSONL session writer leases')
   }
 
@@ -243,7 +243,10 @@ export class SessionLeases {
    * End a write that its check refused or that failed, rethrowing `error`.
    * The lease stays, unverified, while a preparation or live Session needs
    * it, because a failed write may leave bytes its rollback could not remove;
-   * otherwise it is released and the next acquisition verifies the log.
+   * otherwise it is released and the next acquisition verifies the log. A
+   * release that fails here is reported through the warn hook, so the caller
+   * still receives the typed refusal or the write failure; the kept lease
+   * stays unverified.
    */
   private async endFailedWrite(id: SessionId, slot: LeaseSlot, error: unknown): Promise<never> {
     slot.unverified = true
@@ -253,19 +256,22 @@ export class SessionLeases {
     try {
       await this.release(slot)
     } catch (releaseError) {
-      throw new AggregateError([error, releaseError], `failed to release the writer lease of session "${id}" after a failed write`)
+      this.hooks.warn(`the writer lease of session "${id}" could not be released after a refused or failed write: ${String(releaseError)}`)
     }
     throw error
   }
 
   /**
    * Release a held lease that no preparation, published Session, or pending
-   * final write needs. When where the log ends is unknown, a final write may
-   * still be pending; releasing is safe because that write verifies the log.
+   * final write needs. When where the log ends is unknown, or the lease is
+   * unverified, as after a hot reload whose coordinator never wrote, a final
+   * write may still be pending; releasing is safe because that write
+   * verifies the log.
    */
   private async releaseIfIdle(id: SessionId, slot: LeaseSlot): Promise<void> {
     if (slot.lease === undefined || slot.pins > 0 || this.hooks.isLive(id)) return
-    if (slot.releaseAt !== undefined && slot.nextSeq !== undefined && slot.nextSeq !== slot.releaseAt) return
+    if (slot.releaseAt !== undefined && slot.nextSeq !== undefined && !slot.unverified
+      && slot.nextSeq !== slot.releaseAt) return
     await this.release(slot)
   }
 
@@ -295,9 +301,11 @@ export class SessionLeases {
       return await acquireFileLease(logPath)
     } catch (error) {
       if (!(error instanceof FileLockHeldError)) throw error
-      throw new SessionLeaseError('held', id, error.lockPath,
-        `session "${id}" is open for writing in another process: ${error.message}; close it there, or remove the lock file if that process no longer runs`,
-        { cause: error })
+      // A lease of this process: another backend instance holds it, or a release of it failed, as in a closed backend.
+      const message = error.holder?.thisProcess === true
+        ? `session "${id}" is open for writing by another backend in this process: ${error.message}; close that backend first, or remove the lock file if that backend already closed`
+        : `session "${id}" is open for writing in another process: ${error.message}; close it there, or remove the lock file if that process no longer runs`
+      throw new SessionLeaseError('held', id, error.lockPath, message, { cause: error })
     }
   }
 
