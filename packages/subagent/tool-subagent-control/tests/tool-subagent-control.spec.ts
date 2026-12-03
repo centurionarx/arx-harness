@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,13 +45,54 @@ class GatedAdapter extends LlmAdapter {
 
 const testToolSignal = new AbortController().signal
 
+/**
+ * The case budget every wait in this file shares: the lane's
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS` when it sets one, else Vitest's 5-second
+ * default. The lane raises the case, hook, and `expect.poll` budgets, but a
+ * `vi.waitFor` deadline is per call and nothing from the lane reaches it.
+ */
+const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
+const CASE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 0 ? LANE_TIMEOUT_MS : 5_000
+/** Part of the case budget no wait may spend, so a timed-out wait reports its assertion before the case times out. */
+const WAIT_MARGIN_MS = Math.floor(CASE_TIMEOUT_MS / 10)
+
+let caseStartedAt = 0
+beforeEach(() => {
+  caseStartedAt = Date.now()
+})
+
+/**
+ * Deadline for a wait that starts now: the time left in the case budget less
+ * {@link WAIT_MARGIN_MS}. The clock starts in `beforeEach`, before Vitest
+ * starts the case's own timer, so the remainder never overstates it.
+ * @returns the wait's timeout in milliseconds, at least 1.
+ */
+function waitTimeout(): number {
+  return Math.max(1, CASE_TIMEOUT_MS - WAIT_MARGIN_MS - (Date.now() - caseStartedAt))
+}
+
+const contexts: Context[] = []
 const roots: string[] = []
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+afterEach(async () => {
+  // A settled child wakes its parent after the case returns, and that wake
+  // writes the parent's session log; disposal cancels it before the root goes.
+  const failures: unknown[] = []
+  for (const disposal of await Promise.allSettled(contexts.splice(0).map(ctx => ctx.fiber.dispose()))) {
+    if (disposal.status === 'rejected') failures.push(disposal.reason)
+  }
+  for (const root of roots.splice(0)) {
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'tool-subagent-control teardown failed')
 })
 
 async function setupWith(adapter: MockAdapter | GatedAdapter) {
   const ctx = new Context()
+  contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const root = mkdtempSync(join(tmpdir(), 'arx-tool-subagent-control-'))
   roots.push(root)
@@ -92,11 +133,22 @@ function callTool(
   })
 }
 
-/** Wait until a child's Activation released its handle. */
+/**
+ * Wait until a child's Activation released its handle. The assertion compares
+ * the live Agent's id: a Cordis-backed Agent breaks Vitest's value formatter,
+ * which then replaces the timeout's message with its own error.
+ */
 async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void> {
   await vi.waitFor(() => {
-    expect(ctx.agents.get(childId)).toBeUndefined()
-  }, { timeout: 5_000 })
+    expect(ctx.agents.get(childId)?.id).toBeUndefined()
+  }, { timeout: waitTimeout() })
+}
+
+/** Wait until the adapter has received `count` model requests. */
+async function waitForRequests(adapter: { requests: unknown[] }, count: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(adapter.requests.length).toBe(count)
+  }, { timeout: waitTimeout() })
 }
 
 describe('arx-tool-subagent-control', () => {
@@ -150,7 +202,7 @@ describe('arx-tool-subagent-control', () => {
       request: { prompt: [{ type: 'text', text: 'long work' }], parent },
       signal: testToolSignal,
     })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    await waitForRequests(adapter, 1)
 
     const result = await callTool(ctx, 'send_message', {
       subagent_id: started.childId,
@@ -205,6 +257,7 @@ describe('arx-tool-subagent-control', () => {
 
   it('unregisters with its plugin fiber (HMR safety)', async () => {
     const ctx = new Context()
+    contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(SubagentRuntime)
@@ -249,7 +302,7 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
       request: { prompt: [{ type: 'text', text: 'long work' }], parent },
       signal: testToolSignal,
     })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    await waitForRequests(adapter, 1)
     const child = ctx.agents.get(started.childId)!
     const queued = await callTool(ctx, 'send_message', {
       subagent_id: started.childId,
@@ -266,8 +319,8 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
     releaseFirst.resolve(undefined)
     await child.whenIdle()
     // Parked, not resumed: the queued follow-up waits for a waking send.
-    expect(adapter.requests).toHaveLength(1)
-    expect(child.inbox.nextTurn).toHaveLength(1)
+    expect(adapter.requests.length).toBe(1)
+    expect(child.inbox.nextTurn.length).toBe(1)
 
     const waking = await callTool(ctx, 'send_message', {
       subagent_id: started.childId,
@@ -296,7 +349,7 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
       request: { prompt: [{ type: 'text', text: 'child work' }], parent },
       signal: testToolSignal,
     })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    await waitForRequests(adapter, 1)
     const child = ctx.agents.get(started.childId)!
     const grandchild = await ctx.subagents.startContinuable({
       provider: 'spawn',
@@ -304,7 +357,7 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
       request: { prompt: [{ type: 'text', text: 'grandchild work' }], parent: child },
       signal: testToolSignal,
     })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    await waitForRequests(adapter, 2)
     const grandchildAgent = ctx.agents.get(grandchild.childId)!
     const cancelSpy = vi.spyOn(grandchildAgent, 'cancel')
 
@@ -332,14 +385,14 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
       request: { prompt: [{ type: 'text', text: 'a' }], parent },
       signal: testToolSignal,
     })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    await waitForRequests(adapter, 1)
     const sibling = await ctx.subagents.startContinuable({
       provider: 'spawn',
       label: 'sibling',
       request: { prompt: [{ type: 'text', text: 'b' }], parent },
       signal: testToolSignal,
     })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    await waitForRequests(adapter, 2)
     const targetAgent = ctx.agents.get(target.childId)!
     const siblingAgent = ctx.agents.get(sibling.childId)!
     const stranger = ctx.agentLoop.create(SessionId('stranger'), { provider: 'mock', model: 'mock' })
@@ -378,7 +431,7 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
     const unknown = await callTool(ctx, 'interrupt_agent', { agent_id: 'no-such-agent' }, parent)
     expect(unknown.isError).toBe(false)
     // No cold resume: the settled target never rematerialized.
-    expect(ctx.agents.get(started.childId)).toBeUndefined()
+    expect(ctx.agents.get(started.childId)?.id).toBeUndefined()
   })
 
   it('fails loud when invoked without a calling agent', async () => {

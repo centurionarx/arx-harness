@@ -60,23 +60,6 @@ interface NativeWorker {
   lastStreamHeaders?: Headers
 }
 /**
- * Per-case or per-hook budget for work that builds `storageHarness` and this fixture: MASTER bootstrap and ready users
- * with real password hashing, the native supervisor, and an authenticated HTTP control plane. That setup is about nine
- * tenths of a case that builds it. One such case takes about 3 s on an idle Linux host, 11 to 13 s under fourfold CPU
- * oversubscription and 24 to 31 s under tenfold, where the lane's 30-second budget fails; under twelvefold every case of
- * `idle-business-results.host.spec.ts` exceeds it. The Windows coverage lane timed cases out at 30 s in
- * `idle-authenticated-sdk.host.spec.ts` and `idle-business-results.host.spec.ts`. 90 s matches the floor of
- * `broker-http.host.spec.ts`, whose setup composes the same fixtures, and is three times the tenfold measurement. The
- * lane's `ARX_COVERAGE_TEST_TIMEOUT_MS` can raise this budget but not lower it.
- */
-export const NATIVE_FIXTURE_TIMEOUT_MS = Math.max(laneTimeoutMs(), 90_000)
-
-function laneTimeoutMs(): number {
-  const lane = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-  return Number.isSafeInteger(lane) ? lane : 0
-}
-
-/**
  * Start the native supervisor fixture.
  * @param options - `stopTimeoutMs` bounds one worker stop. An in-process Context cannot be killed, so after the
  * deadline the fixture detaches the worker, counts a forced stop and issues the receipt while the abandoned
