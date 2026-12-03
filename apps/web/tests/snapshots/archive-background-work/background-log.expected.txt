@@ -1,0 +1,7 @@
+child after archive:
+assistant/message
+step/end
+turn/end {"kind":"aborted","reason":{"kind":"parent"}}
+parent after archive:
+agent/inbox/spliced next-step inserted=subagent-settled
+agent/inbox/spliced next-step removed=1 outcome=canceled
