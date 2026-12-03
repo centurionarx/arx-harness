@@ -35,6 +35,7 @@
     "tests/plan-control-row.e2e.ts",
     "tests/plan-review.e2e.ts",
     "tests/steering.e2e.ts",
+    "tests/archive-running-turn.e2e.ts",
     "tests/navigation-panes.e2e.ts",
     "tests/chat-scroll-fixture.ts",
     "tests/trajectory-virtualization.e2e.ts",
