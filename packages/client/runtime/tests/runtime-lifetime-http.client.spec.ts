@@ -14,6 +14,7 @@ import { WorkspaceRuntime } from '../src/client/workspaces/service.ts'
 import { browserFixture, httpBridge } from '../../ui-auth/tests/http-fixture.client.ts'
 import type { SessionId, WorkspaceId } from '@arx-ai/arx-api-remotes/client'
 import { deferred } from './fake-api.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof browserFixture>>
 let seeded: Record<string, unknown>
@@ -21,7 +22,7 @@ const cleanup: Array<() => Promise<void>> = []
 beforeAll(async () => {
   fixture = await browserFixture('user', false, true, true)
   seeded = await fixture.command('seed-history', { index: 0 })
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(async () => { await fixture.close() })
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close()

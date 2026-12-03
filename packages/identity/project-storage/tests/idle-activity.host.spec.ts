@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER } from '@arx-ai/arx-web-identity'
 import { frozenBeforeIdle, storageHarness } from './harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof storageHarness>> | undefined
 let release: (() => void) | undefined
@@ -59,7 +60,7 @@ it('does not renew idle when the committed project becomes tombstoned before HTT
   expect(h.ctx.webIdentity.authorityHead).toEqual(headAfterTombstone)
   expect((await h.ctx.webIdentity.authenticate(user.token, 'user')).revision).toBe(user.authority.revision)
   await expect(h.ctx.webIdentity.authorizeOwner(user.authority, { kind: 'project', projectId: project.projectId })).rejects.toMatchObject({ code: 'OWNER_FORBIDDEN' })
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 it('renews each successful exact owner HTTP mutation once while preserving the absolute deadline and deletion', async () => {
   const { h, user, origin, initial, deadlines, headers } = await ownerHttpFixture()
@@ -92,7 +93,7 @@ it('renews each successful exact owner HTTP mutation once while preserving the a
   }
   await expect(h.ctx.webIdentity.authorizeOwner(user.authority, { kind: 'session', sessionId: meta.id })).rejects.toMatchObject({ code: 'OWNER_FORBIDDEN' })
   expect((await h.ctx.webIdentity.authenticate(user.token, 'user')).revision).toBe(user.authority.revision)
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 it('does not renew when an admitted owner loses the storage grant before the committed result is published', async () => {
   const { h, user, origin, initial, deadlines, headers } = await ownerHttpFixture()
@@ -116,4 +117,4 @@ it('does not renew when an admitted owner loses the storage grant before the com
   expect(deadlines()).toEqual(initial)
   expect(h.ctx.webIdentity.authorityHead).toEqual(headAfterWithdrawal)
   await expect(h.ctx.webIdentity.authenticate(user.token, 'user')).rejects.toMatchObject({ code: 'AUTH_INVALID' })
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)

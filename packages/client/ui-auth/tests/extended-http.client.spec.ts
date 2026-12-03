@@ -5,11 +5,12 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { AUTH_HEADER, parseAuthState, parseAdminUserList, parseModuleCatalog } from '@arx-ai/arx-web-identity/contract'
 import { applicationFixture } from './composition.client.ts'
 import { browserFixture, httpBridge } from './http-fixture.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 const dispose: Array<() => void | Promise<void>> = []
 let prepared: Awaited<ReturnType<typeof browserFixture>>
 beforeEach(async () => {
   prepared = await browserFixture((expect.getState().currentTestName ?? '').includes('MASTER UI') ? 'admin' : 'user')
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterEach(async () => {
   for (const close of dispose.splice(0).reverse()) await close()
   await prepared.close()
