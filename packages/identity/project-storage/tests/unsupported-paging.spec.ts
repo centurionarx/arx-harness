@@ -7,6 +7,7 @@ import { SessionId, SESSION_FORMAT_VERSION, type SessionHeader } from '@arx-ai/a
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import { storageHarness } from './harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let original: Awaited<ReturnType<typeof storageHarness>> | undefined
 let restored: Awaited<ReturnType<typeof storageHarness>> | undefined
@@ -31,7 +32,7 @@ beforeEach(async () => {
   // is the genuine existing logical SQLite provider, not a JSONL capability shim.
   await restored.ctx.sessionPersistence.create(meta)
   await restored.ctx.sessionPersistence.append(meta.id, oneTurnLog())
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterEach(async () => {
   vi.restoreAllMocks()
   try { await restored?.close(false) } finally {

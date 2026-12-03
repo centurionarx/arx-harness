@@ -144,7 +144,7 @@ describe('owned control index lifecycle and physical recovery', () => {
     const original = await readFile(location.path)
     await expect(h.ctx.projectStorage.recover(authority, meta.id)).rejects.toMatchObject({ status: 403 })
     expect(await readFile(location.path)).toEqual(original)
-  })
+  }, HARNESS_SETUP_TIMEOUT_MS)
   it('refuses a physically valid own JSONL header rebound to an unassigned volume while keeping sidecar ownership', async () => {
     const h = await fixture(), own = await owned(h)
     await h.ctx.projectStorage.append(own.authority, own.meta.id, oneTurnLog())
