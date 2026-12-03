@@ -8,11 +8,13 @@ import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { withFileLock, writeFileAtomic } from '../src/index.ts'
+import { acquireFileLease, FileLockHeldError, withFileLock, writeFileAtomic } from '../src/index.ts'
 
 const state = vi.hoisted(() => ({
   lockCreateEPERMFailures: 0,
   guardCreateFailure: undefined as Error | undefined,
+  /** Fails only the next takeover guard create. */
+  guardCreateFailureOnce: undefined as Error | undefined,
   lockWriteFailure: undefined as Error | undefined,
   lockCloseFailure: undefined as Error | undefined,
   lockRemoveFailure: undefined as Error | undefined,
@@ -37,6 +39,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         throw Object.assign(new Error('EPERM: injected exclusive-create failure'), { code: 'EPERM' })
       }
       if (flags === 'wx' && name.includes('.takeover-') && state.guardCreateFailure !== undefined) throw state.guardCreateFailure
+      const onceFailure = state.guardCreateFailureOnce
+      if (flags === 'wx' && name.includes('.takeover-') && onceFailure !== undefined) {
+        state.guardCreateFailureOnce = undefined
+        throw onceFailure
+      }
       const handle = await (actual.open as (path: unknown, flags?: unknown, ...args: never[]) => Promise<FileHandle>)(path, flags, ...rest)
       const failure = state.lockWriteFailure
       if (flags === 'wx' && name.endsWith('.lock') && failure !== undefined) {
@@ -87,6 +94,7 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 afterEach(() => {
   state.lockCreateEPERMFailures = 0
   state.guardCreateFailure = undefined
+  state.guardCreateFailureOnce = undefined
   state.lockWriteFailure = undefined
   state.lockCloseFailure = undefined
   state.lockRemoveFailure = undefined
@@ -628,5 +636,148 @@ describe('withFileLock', () => {
     release()
     await holder
     expect(await patient).toBe('patient')
+  })
+})
+
+describe('acquireFileLease', () => {
+  it('holds the writer lock across operations until released', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out waiting for the writer lock/)
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it('leaves a lock record that another writer created after the lease lost its own', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const other = await lockRecord({ pid: NO_SUCH_PID })
+    await rm(`${target}.lock`)
+    await writeFile(`${target}.lock`, other)
+
+    await lease.release()
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(other)
+  })
+
+  it('refuses at once a lock that a live writer in another process holds', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const holder = await holdLockInChild(target)
+    try {
+      const record = await readFile(`${target}.lock`, 'utf8')
+      const startedAt = Date.now()
+      const rejection = await acquireFileLease(target).catch((error: unknown) => error)
+
+      expect(rejection).toBeInstanceOf(FileLockHeldError)
+      expect(rejection).toMatchObject({
+        name: 'FileLockHeldError',
+        lockPath: `${target}.lock`,
+        holder: { pid: holder.pid, host: hostname() },
+      })
+      expect((rejection as Error).message).toBe(`atomic-write: the writer lock at ${target}.lock is held by process ${String(holder.pid)} on host "${hostname()}"`)
+      expect(Date.now() - startedAt).toBeLessThan(1_000)
+      expect(await readFile(`${target}.lock`, 'utf8')).toBe(record)
+    } finally {
+      await crash(holder)
+    }
+  })
+
+  it('takes over the lock of a writer that died while holding it', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await crash(await holdLockInChild(target))
+
+    const lease = await acquireFileLease(target)
+    expect(JSON.parse(await readFile(`${target}.lock`, 'utf8'))).toMatchObject({ pid: process.pid })
+    await lease.release()
+  })
+
+  it('refuses a lock whose record it cannot judge without naming a holder', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, 'holder\n')
+
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ name: 'FileLockHeldError', holder: undefined })
+    await expect(acquireFileLease(target)).rejects.toThrow(/is held by a process whose record is unreadable/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe('holder\n')
+  })
+
+  it('retries a lock that disappears or is pending deletion instead of naming it held', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, 'holder\n')
+    const gone = Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' })
+    const pending = Object.assign(new Error('EPERM: injected pending deletion'), { code: 'EPERM' })
+    // The takeover check and the holder check each read the record once per round.
+    state.lockReads = [gone, gone, pending, pending]
+    const release = setInterval(() => {
+      if (state.lockReads.length === 0) void rm(`${target}.lock`, { force: true })
+    }, 5)
+
+    try {
+      const lease = await acquireFileLease(target)
+      await lease.release()
+    } finally {
+      clearInterval(release)
+    }
+    expect(state.lockReads).toEqual([])
+  })
+
+  it('retries the takeover of a dead owner that failed once instead of naming it held', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: NO_SUCH_PID }))
+    state.guardCreateFailureOnce = Object.assign(new Error('EBUSY: injected guard failure'), { code: 'EBUSY' })
+
+    const lease = await acquireFileLease(target)
+    expect(state.guardCreateFailureOnce).toBeUndefined()
+    expect(JSON.parse(await readFile(`${target}.lock`, 'utf8'))).toMatchObject({ pid: process.pid })
+    await lease.release()
+  })
+
+  it('takes over a dead owner whose takeover guard a dead contender left behind', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const record = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(`${target}.lock`, record)
+    await writeFile(guardFor(`${target}.lock`, record), await lockRecord({ pid: NO_SUCH_PID }))
+
+    const lease = await acquireFileLease(target)
+    expect(await readdir(dir)).toEqual(['document.lock'])
+    await lease.release()
+  })
+
+  it('waits out a lock record it cannot read and then names it held with the read failure as the cause', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, 'holder\n')
+    const failure = Object.assign(new Error('EBUSY: injected sharing violation'), { code: 'EBUSY' })
+    state.lockReads = Array.from({ length: 1000 }, () => failure)
+    const startedAt = Date.now()
+
+    const rejection = await acquireFileLease(target).catch((error: unknown) => error)
+    expect(rejection).toBeInstanceOf(FileLockHeldError)
+    expect(rejection).toMatchObject({ holder: undefined })
+    expect((rejection as Error).cause).toBe(failure)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
+  })
+
+  it('names the failed takeover of a dead owner as the cause of the refusal', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(`${target}.lock`, content)
+    const failure = Object.assign(new Error('EIO: injected guard failure'), { code: 'EIO' })
+    state.guardCreateFailure = failure
+
+    const rejection = await acquireFileLease(target).catch((error: unknown) => error)
+    expect(rejection).toBeInstanceOf(FileLockHeldError)
+    expect(rejection).toMatchObject({ holder: { pid: NO_SUCH_PID, host: hostname() } })
+    expect((rejection as Error).cause).toBe(failure)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
   })
 })
