@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AuthorityRecord } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 const password = (label: string) => 'Native-race-fixture-' + label + 'x'.repeat(20)
@@ -62,7 +63,7 @@ async function whileHeld<T>(operation: () => Promise<T>, afterAdmission: () => v
   }
 }
 describe('native authority admission after asynchronous password work', () => {
-  it('rejects aborted login, password change and link consumption after real hashing but before journal admission', { timeout: 30000 }, async () => {
+  it('rejects aborted login, password change and link consumption after real hashing but before journal admission', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 2 })
     const { ctx, users, deliveries, master } = fixture, a = users[0]!
     await ctx.webIdentity.forgotPassword(a.username)
@@ -87,7 +88,7 @@ describe('native authority admission after asynchronous password work', () => {
     }
     expect((await ctx.webIdentity.authenticate(a.token, 'user')).principal.userId).toBe(a.userId)
   })
-  it('rechecks current credentials and single-use links after hashing while the actual FIFO is blocked', { timeout: 30000 }, async () => {
+  it('rechecks current credentials and single-use links after hashing while the actual FIFO is blocked', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 2 })
     const { ctx, paths, users, deliveries } = fixture, a = users[0]!, db = new DatabaseSync(paths.database)
     const hash = String(db.prepare('SELECT password_hash FROM users WHERE id=?').get(a.userId)!.password_hash)
@@ -140,7 +141,7 @@ describe('native authority admission after asynchronous password work', () => {
       db.close()
     }
   })
-  it('keeps owner tombstones and credentials closed when supervisor quiescence fails', { timeout: 30000 }, async () => {
+  it('keeps owner tombstones and credentials closed when supervisor quiescence fails', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1 })
     const { ctx, users } = fixture, a = users[0]!, project = await ctx.webIdentity.createProject(a.authority)
     const off = ctx.on('web-identity/ownership-deleted', async () => { throw new Error('fixture-supervisor-unavailable') })
@@ -157,7 +158,7 @@ describe('native authority admission after asynchronous password work', () => {
     await expect(provider.authenticate(a.token, 'user')).rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE' })
     expect(() => provider.authorityHead).toThrow('Identity unavailable')
   })
-  it('refuses bootstrap collisions and rolls back a failed native projection while keeping journal intent closed', { timeout: 30000 }, async () => {
+  it('refuses bootstrap collisions and rolls back a failed native projection while keeping journal intent closed', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ bootstrap: false })
     const { ctx, paths } = fixture, db = new DatabaseSync(paths.database)
     db.exec("INSERT INTO users VALUES('fixture-collision','arxadmin','arxadmin','collision@fixture.test','collision@fixture.test','USER','PENDING',NULL,1,1,1)")

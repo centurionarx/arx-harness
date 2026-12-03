@@ -7,10 +7,11 @@ import { BrowserAuthClient, authComposition, readAuthSession } from '../src/brow
 import { verifiedComposition } from '../../web/src/composition.ts'
 import { applicationFixture } from './composition.client.ts'
 import { browserFixture, httpBridge } from './http-fixture.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof browserFixture>>
 let bridge: ReturnType<typeof httpBridge>
 const release: Array<() => void | Promise<void>> = []
-beforeAll(async () => { fixture = await browserFixture('user') })
+beforeAll(async () => { fixture = await browserFixture('user') }, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(async () => { await fixture.close() })
 afterEach(async () => {
   window.dispatchEvent(new Event('pagehide'))
