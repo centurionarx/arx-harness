@@ -18,7 +18,8 @@ The [archive set](../feature/2026-07-31-session-archive-global-set.md) only hide
 - No event type changes: the cancellation reuses the user cause.
 - Evidence:
   - [workspace.spec.ts](../../../../packages/workspace/workspace/tests/workspace.spec.ts) checks that archiving cancels the turn before the archive is written and then kills only the session's running jobs, archives and kills the remaining jobs when one kill throws, stops a reopened session whose id is already archived without writing, leaves subagent child sessions and sessions without a live agent alone, and cancels the turn when no job registry is mounted. On the earlier source the ordering, throwing-kill, re-archive, and subagent cases fail;
-  - [api-proxy-workspace.spec.ts](../../../../packages/host/apiproxy/tests/api-proxy-workspace.spec.ts) archives through the real RPC, session, agent, and workspace services and observes the cancellation, which fails on the source before this change.
+  - [api-proxy-workspace.spec.ts](../../../../packages/host/apiproxy/tests/api-proxy-workspace.spec.ts) archives through the real RPC, session, agent, and workspace services and observes the cancellation, which fails on the source before this change;
+  - the keyless web scenario [archive-running-turn](../../../../apps/web/tests/archive-running-turn.e2e.ts) replays one model call that starts a background Bash job and a foreground Bash call that waits, archives the session from its row menu while both run, and pins the log in [session-log.expected.txt](../../../../apps/web/tests/snapshots/archive-running-turn/session-log.expected.txt): the waiting call ends with `tool call aborted` and the turn ends aborted by the user, the job is killed, and no second model call is issued. With the work stop removed from the built registry, the turn never ends.
 
 ## Alternatives considered
 
