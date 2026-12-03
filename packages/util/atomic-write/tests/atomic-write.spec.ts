@@ -663,6 +663,47 @@ describe('acquireFileLease', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(other)
   })
 
+  it('retries a sharing violation while it releases a lease', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    state.lockReads = [Object.assign(new Error('EBUSY: injected sharing violation'), { code: 'EBUSY' })]
+
+    await lease.release()
+    expect(state.lockReads).toEqual([])
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps the lock when its removal keeps failing with EPERM until the wait ends', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const failure = Object.assign(new Error('EPERM: injected removal failure'), { code: 'EPERM' })
+    state.lockRemoveFailure = failure
+    const startedAt = Date.now()
+
+    await expect(lease.release()).rejects.toBe(failure)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
+    state.lockRemoveFailure = undefined
+    expect(await readdir(dir)).toEqual(['document.lock'])
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('rejects a release failure that is not a sharing violation at once', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const failure = Object.assign(new Error('EACCES: injected read failure'), { code: 'EACCES' })
+    state.lockReads = [failure]
+    const startedAt = Date.now()
+
+    await expect(lease.release()).rejects.toBe(failure)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
   it('refuses at once a lock that a live writer in another process holds', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')

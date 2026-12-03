@@ -529,9 +529,29 @@ export interface FileLease {
   /**
    * Remove the lock record when it is still the one this lease wrote. A
    * record that another writer created after the lock was removed by other
-   * means stays.
+   * means stays. A sharing violation (`EBUSY`, or `EPERM` from the removal),
+   * as while a scanner holds the record open, is retried for at most
+   * {@link DEFAULT_LOCK_WAIT_MS}; any other failure, or one that outlasts the
+   * wait, rejects and leaves the lock in place.
    */
   release(): Promise<void>
+}
+
+/** Remove the lock at `lockPath` while it still holds `record`, retrying a sharing violation as {@link FileLease.release} states. */
+async function removeOwnRecord(lockPath: string, record: string): Promise<void> {
+  const deadline = Date.now() + DEFAULT_LOCK_WAIT_MS
+  let delay = LOCK_RETRY_INITIAL_MS
+  for (;;) {
+    try {
+      if (await readRecord(lockPath) === record) await rm(lockPath, { force: true })
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if ((code !== 'EBUSY' && code !== 'EPERM') || Date.now() >= deadline) throw error
+    }
+    await new Promise(resolve => setTimeout(resolve, delay))
+    delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
+  }
 }
 
 /**
@@ -546,16 +566,15 @@ export interface FileLease {
  * contender, and a record that cannot be read are retried for at most
  * {@link DEFAULT_LOCK_WAIT_MS}; the latter two then throw
  * {@link FileLockHeldError}, with the last failure as `cause` when the last
- * attempt failed. The parent directory must exist.
+ * attempt failed. A record that keeps vanishing or stays pending deletion
+ * until then ends like {@link withFileLock}: with its `EPERM` when the last
+ * create failed with one, otherwise with a timed-out `Error`. The parent
+ * directory must exist.
  * @param filename - the file whose writers this lease excludes.
  * @returns the held lease.
  */
 export async function acquireFileLease(filename: string): Promise<FileLease> {
   const lockPath = `${filename}.lock`
   const record = await takeLock(lockPath, DEFAULT_LOCK_WAIT_MS, true)
-  return {
-    release: async () => {
-      if (await readRecord(lockPath) === record) await rm(lockPath, { force: true })
-    },
-  }
+  return { release: () => removeOwnRecord(lockPath, record) }
 }
