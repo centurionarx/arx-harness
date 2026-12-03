@@ -32,6 +32,20 @@ import {
 } from './responses-fixture.ts'
 
 const execFileAsync = promisify(execFile)
+
+/**
+ * Case budgets measured on the native Windows lane, where these cases timed
+ * out during a 97-second runner stall on 2026-11-30. A floor is the case's
+ * slowest green run on that lane plus that stall, rounded up to 30 seconds.
+ * The service-failure case spends 25 to 29 seconds in Codex's own request
+ * retries before it reports, on every host; every other case completes in under
+ * 5 seconds there. Each case takes the larger of its floor and
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS`, so the lane can raise a budget but not lower it.
+ */
+const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
+const LANE_FLOOR_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0
+const CASE_TIMEOUT_MS = Math.max(120_000, LANE_FLOOR_MS)
+const SERVICE_FAILURE_TIMEOUT_MS = Math.max(150_000, LANE_FLOOR_MS)
 const packageRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const codexBinDir = join(packageRoot, 'node_modules', '.bin')
 const codexPackageJson = createRequire(import.meta.url).resolve('@openai/codex/package.json')
@@ -215,7 +229,7 @@ function responseInputTexts(body: Record<string, unknown>): string[] {
   })
 }
 
-describe('real @openai/codex 0.147.0 product', () => {
+describe('real @openai/codex 0.147.0 product', { timeout: CASE_TIMEOUT_MS }, () => {
   it('starts approve-for-me through the real app-server and returns exact text', async () => {
     const sentinel = 'REAL_CODEX_SENTINEL_0_147_0'
     const task = 'Return the fixture sentinel exactly.'
@@ -303,7 +317,7 @@ describe('real @openai/codex 0.147.0 product', () => {
     expect(recorded.headers.authorization).toBe('Bearer arx-fake-openai-key')
     expect(responseInputTexts(recorded.body)).toContain(task)
     await expectQuiescent(harness.handles)
-  }, 60_000)
+  })
 
   it('fails a missing platform payload without falling back to a host codex', async () => {
     const root = mkdtempSync(join(tmpdir(), 'arx-codex-missing-payload-'))
@@ -321,7 +335,7 @@ describe('real @openai/codex 0.147.0 product', () => {
           : {},
       },
     })).rejects.toThrow(/Missing optional dependency @openai\/codex-[a-z0-9-]+/)
-  }, 30_000)
+  })
 
   it('runs two named instances concurrently and unloads one without revoking its run', async () => {
     const safeInstance = await realInstanceFixture([{ kind: 'hold' }])
@@ -394,7 +408,7 @@ describe('real @openai/codex 0.147.0 product', () => {
     await expectQuiescent(handles)
     await bypassFiber.dispose()
     expect(ctx.subagents.list()).toEqual([])
-  }, 60_000)
+  })
 
   it('overrides on-request with never and reports a denied command safely', async () => {
     const command = process.platform === 'win32'
@@ -461,7 +475,7 @@ describe('real @openai/codex 0.147.0 product', () => {
       requestEntry.headers.authorization === 'Bearer arx-fake-openai-key',
     )).toBe(true)
     await expectQuiescent(harness.handles)
-  }, 60_000)
+  })
 
   it('reports a real service failure and an early app-server exit safely', async () => {
     {
@@ -504,7 +518,7 @@ describe('real @openai/codex 0.147.0 product', () => {
       await run.dispose()
       await expectQuiescent(harness.handles)
     }
-  }, 60_000)
+  }, SERVICE_FAILURE_TIMEOUT_MS)
 
   it('executes an explicitly selected dangerous bypass write in the isolated workspace', async () => {
     const sideEffect = 'bypass-side-effect'
@@ -548,7 +562,7 @@ describe('real @openai/codex 0.147.0 product', () => {
     expect(readFileSync(target, 'utf8').trim()).toBe('bypass')
     await run.dispose()
     await expectQuiescent(harness.handles)
-  }, 60_000)
+  })
 
   it('settles cancellation locally and leaves the real app-server tree quiescent', async () => {
     const { harness, fixture } = await realHarness([{ kind: 'hold' }])
@@ -563,5 +577,5 @@ describe('real @openai/codex 0.147.0 product', () => {
     await expect(run.result).resolves.toMatchObject({ stopReason: 'aborted' })
     await run.dispose()
     await expectQuiescent(harness.handles)
-  }, 60_000)
+  })
 })

@@ -20,6 +20,19 @@ interface MountedBackend {
   dispose(): Promise<void>
 }
 
+/**
+ * Case budgets measured on the native Windows lane, where two of these cases
+ * timed out during a 97-second runner stall on 2026-11-30. A floor is the
+ * case's slowest green run on that lane plus that stall, rounded up to 30
+ * seconds: the randomized case took up to 24 seconds there and every other
+ * case up to 4. Each case takes the larger of its floor and
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS`, so the lane can raise a budget but not lower it.
+ */
+const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
+const LANE_FLOOR_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0
+const CASE_TIMEOUT_MS = Math.max(120_000, LANE_FLOOR_MS)
+const RANDOMIZED_CASE_TIMEOUT_MS = Math.max(150_000, LANE_FLOOR_MS)
+
 const directories: string[] = []
 afterEach(async () => {
   for (const directory of directories.splice(0)) {
@@ -238,7 +251,7 @@ const randomWorkload = fc.record({
   batchSizes,
 }))
 
-describe('SQLite cross-backend differential behavior', () => {
+describe('SQLite cross-backend differential behavior', { timeout: CASE_TIMEOUT_MS }, () => {
   it('preserves ignorable logical events whose names match physical storage tags', async () => {
     const events = storageTagCollisionLog()
     const directory = await freshDirectory('arx-sqlite-storage-tag-collision-')
@@ -284,7 +297,7 @@ describe('SQLite cross-backend differential behavior', () => {
         }
       }
     }
-  }, 30_000)
+  })
 
   it('matches JSONL/Zstandard across randomized logical logs and append partitions', async () => {
     // One store per backend holds every case as its own session, so a case
@@ -327,6 +340,6 @@ describe('SQLite cross-backend differential behavior', () => {
         await reopened.dispose()
       }
     }
-  }, 60_000)
+  }, RANDOMIZED_CASE_TIMEOUT_MS)
 
 })
