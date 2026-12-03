@@ -7,6 +7,7 @@ import { ModuleId, ProjectId } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
 import { verifyPassword } from '../src/crypto.ts'
 import { fixedSqliteVersion } from '../src/schema.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { await fixture?.close(); fixture = undefined })
 describe('native identity and durable authority', () => {
@@ -16,7 +17,7 @@ describe('native identity and durable authority', () => {
     for (const version of ['3.51.2', '3.50.6', '3.44.5', '3.49.9', '2.99.99'])
       expect(fixedSqliteVersion(version)).toBe(false)
   })
-  it('isolates identities, projects, parent deletion and admin power through the real Loader', { timeout: 30000 }, async () => {
+  it('isolates identities, projects, parent deletion and admin power through the real Loader', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 2 })
     const { ctx, master, users, paths, deliveries } = fixture, a = users[0]!, b = users[1]!
     expect(ctx.get('sessions')).toBeUndefined()
@@ -69,7 +70,7 @@ describe('native identity and durable authority', () => {
     for (const secret of [a.token, b.token, a.password, b.password, new URL(deliveries[0]!.link).hash])
       expect(journal).not.toContain(secret)
   })
-  it('restores current revocations, credentials, token invalidation and owner tombstones over an old SQLite backup', { timeout: 30000 }, async () => {
+  it('restores current revocations, credentials, token invalidation and owner tombstones over an old SQLite backup', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1 })
     const original = fixture, { ctx, paths, master, users } = original, a = users[0]!
     const project = await ctx.webIdentity.createProject(a.authority), scope = await ctx.webIdentity.createWorkspace(a.authority, project)

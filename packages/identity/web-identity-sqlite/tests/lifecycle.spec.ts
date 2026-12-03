@@ -5,12 +5,13 @@ import { SessionId } from '@arx-ai/arx-session'
 import { ModuleId, WebUserId } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
 import { encryptDelivery } from '../src/crypto.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 const password = (label: string) => 'Private-fixture-' + label + 'x'.repeat(20)
 const token = (link: string, purpose: string) => new URLSearchParams(new URL(link).hash.slice(1)).get(purpose)!
 describe('administrative authority and credential lifecycle', () => {
-  it('bounds administrative power and preserves single-use invitation ownership', { timeout: 30000 }, async () => {
+  it('bounds administrative power and preserves single-use invitation ownership', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1 })
     const { ctx, master, users, deliveries } = fixture, admin = master!, a = users[0]!
     expect((await ctx.webIdentity.moduleCatalog(admin)).modules.map(row => row.id)).toEqual(['runtime', 'storage'])
@@ -64,7 +65,7 @@ describe('administrative authority and credential lifecycle', () => {
     await expect(ctx.webIdentity.login('arxadmin', fixture.passwords.bootstrap, 'admin')).rejects.toMatchObject({ status: 401 })
     expect((await ctx.webIdentity.login('arxadmin', fixture.passwords.master, 'admin')).state.principal.mustChangePassword).toBe(false)
   })
-  it('requires first-password change and rejects expired or ambiguous authentication', { timeout: 30000 }, async () => {
+  it('requires first-password change and rejects expired or ambiguous authentication', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ bootstrap: false })
     const { ctx, paths } = fixture
     const initial = password('temporary'), changed = password('changed')
@@ -86,7 +87,7 @@ describe('administrative authority and credential lifecycle', () => {
     db.close()
     await expect(ctx.webIdentity.authenticate('invalid', 'admin')).rejects.toMatchObject({ status: 401 })
   })
-  it('cancels stale encrypted mail, bounds retries and clears accepted secrets', { timeout: 30000 }, async () => {
+  it('cancels stale encrypted mail, bounds retries and clears accepted secrets', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1, identityConfig: { resetTtlMs: 1000, deliveryTimeoutMs: 10 } })
     const { ctx, paths, users } = fixture, a = users[0]!
     fixture.unregisterDelivery()
@@ -125,7 +126,7 @@ describe('administrative authority and credential lifecycle', () => {
     db.close()
     key.fill(0)
   })
-  it('awaits revocation quiescence and fails closed while execution acknowledgement is pending', { timeout: 30000 }, async () => {
+  it('awaits revocation quiescence and fails closed while execution acknowledgement is pending', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1 })
     const { ctx, master, users } = fixture, a = users[0]!
     let release!: () => void, entered!: () => void

@@ -9,6 +9,7 @@ import * as JournalInvariant from '../../identity-authority-journal/src/invarian
 import * as ResendInvariant from '../../web-identity-resend/src/invariant.ts'
 import * as ApiInvariant from '../../../host/web-identity-api/src/invariant.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let ctx: Context | undefined, fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { await ctx?.fiber.dispose(); ctx = undefined; await fixture?.close(); fixture = undefined })
 describe('package-owned identity invariant lifecycle', () => {
@@ -29,7 +30,7 @@ describe('package-owned identity invariant lifecycle', () => {
     await ctx.plugin(JournalInvariant)
     expect(() => { ctx!.emit('web-identity/projected', { sequence: 1, hash: '0'.repeat(64) }) }).not.toThrow()
   })
-  it('independently compares real durable journal and SQLite heads and releases HMR registration', { timeout: 30000 }, async () => {
+  it('independently compares real durable journal and SQLite heads and releases HMR registration', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     const { paths } = fixture
     await fixture.close(false)

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER } from '@arx-ai/arx-web-identity/contract'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 let clock: MockInstance<() => number> | undefined
 afterEach(async () => { clock?.mockRestore(); clock = undefined; await fixture?.close(); fixture = undefined })
@@ -17,7 +18,7 @@ function deadlines() {
   finally { db.close() }
 }
 describe('native durable idle and absolute session expiry', () => {
-  it('keeps passive HTTP, websocket admission, provider checks and refused mutations idle', { timeout: 30000 }, async () => {
+  it('keeps passive HTTP, websocket admission, provider checks and refused mutations idle', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1, identityConfig: { sessionTtlMs: 20000, sessionIdleTtlMs: 10000 } })
     const h = fixture, a = h.users[0]!
     // The harness master signed in before this user, so the clock steps below would expire its session first and
@@ -64,7 +65,7 @@ describe('native durable idle and absolute session expiry', () => {
     expect(await (await get()).json()).toEqual({ authenticated: false, audience: 'user' })
     await expect(h.ctx.webIdentity.revalidate(a.authority, { activity: true })).rejects.toMatchObject({ code: 'AUTH_INVALID' })
   })
-  it('rejects idle expiry at its boundary despite passive polls, and cannot revive the expired authority', { timeout: 30000 }, async () => {
+  it('rejects idle expiry at its boundary despite passive polls, and cannot revive the expired authority', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1, identityConfig: { sessionTtlMs: 20000, sessionIdleTtlMs: 10000 } })
     const h = fixture, a = h.users[0]!, initial = deadlines()
     let now = initial.idle - 1
@@ -83,7 +84,7 @@ describe('native durable idle and absolute session expiry', () => {
     expect(response.status).toBe(401)
     expect(deadlines()).toEqual(initial)
   })
-  it('persists admitted activity through a normal private-provider reopen without extending the absolute deadline', { timeout: 30000 }, async () => {
+  it('persists admitted activity through a normal private-provider reopen without extending the absolute deadline', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1, identityConfig: { sessionTtlMs: 20000, sessionIdleTtlMs: 10000 } })
     const h = fixture, a = h.users[0]!, initial = deadlines(), now = initial.idle - 1000
     clock = vi.spyOn(Date, 'now').mockReturnValue(now)

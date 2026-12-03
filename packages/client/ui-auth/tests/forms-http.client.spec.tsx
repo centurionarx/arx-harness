@@ -12,10 +12,11 @@ import type { PublicInjected } from '../src/client/contract.ts'
 import { AuthHttpError } from '../src/browser.ts'
 import { applicationFixture } from './composition.client.ts'
 import { browserFixture, httpBridge } from './http-fixture.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof browserFixture>>
 let bridge: ReturnType<typeof httpBridge>
 let ui: Awaited<ReturnType<typeof applicationFixture>> | undefined
-beforeAll(async () => { fixture = await browserFixture('user') })
+beforeAll(async () => { fixture = await browserFixture('user') }, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(async () => { await fixture.close() })
 beforeEach(async () => {
   const anonymous = (expect.getState().currentTestName ?? '').includes('anonymous')

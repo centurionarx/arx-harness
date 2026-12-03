@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { identityHarness, nextInvalidation } from '../../../../examples/web-identity/tests/harness.ts'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER } from '@arx-ai/arx-web-identity/contract'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { await fixture?.close(); fixture = undefined })
 describe('native HTTP fences and bounded invalidation', () => {
-  it('reuses sealed authority for canonical Host/Origin, cookie CSRF and explicit bearer clients', { timeout: 30000 }, async () => {
+  it('reuses sealed authority for canonical Host/Origin, cookie CSRF and explicit bearer clients', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1, apiConfig: { allowBearer: true } })
     const { ctx, url, users } = fixture, a = users[0]!, origin = new URL(url!)
     const cookie = AUTH_COOKIE_NAMES.user + '=' + a.token, state = await ctx.webIdentity.state(a.authority)
@@ -30,7 +31,7 @@ describe('native HTTP fences and bounded invalidation', () => {
     const original = new Request('https://wrong.fixture.test/native', { headers: { cookie, host: origin.host } })
     await expect(ctx.webIdentityApi.authenticateRequest(original)).rejects.toMatchObject({ code: 'AUTH_ORIGIN' })
   })
-  it('limits concurrent polls, handles disconnect and expiry, and rejects missing generations', { timeout: 30000 }, async () => {
+  it('limits concurrent polls, handles disconnect and expiry, and rejects missing generations', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1, apiConfig: { invalidationTimeoutMs: 30000, maxInvalidationRequestsPerSession: 1 } })
     const { ctx, url, users, paths } = fixture, a = users[0]!, state = await ctx.webIdentity.state(a.authority), cookie = AUTH_COOKIE_NAMES.user + '=' + a.token
     const get = (path: string, signal?: AbortSignal) => fetch(url! + path, {
@@ -58,7 +59,7 @@ describe('native HTTP fences and bounded invalidation', () => {
     db.close()
     expect(await (await expiring).json()).toMatchObject({ invalidated: true, reason: 'expired' })
   })
-  it('bounds bodies and retries without accepting forwarded client identity', { timeout: 30000 }, async () => {
+  it('bounds bodies and retries without accepting forwarded client identity', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', bootstrap: false, apiConfig: { maxBodyBytes: 1024, publicRateLimitAttempts: 2, minimumRecoveryResponseMs: 20 } })
     const { url } = fixture
     const post = (path: string, body: string, type = 'application/json', extra: Record<string, string> = {}) => fetch(url! + path, {
@@ -75,7 +76,7 @@ describe('native HTTP fences and bounded invalidation', () => {
     expect((await post('/auth/invitation/accept', '{}', 'text/plain')).status).toBe(415)
     expect((await post('/auth/invitation/accept', 'null')).status).toBe(400)
   })
-  it('keeps tokens unconsumed on GET/HEAD and fixes anonymous audience even when credentials belong elsewhere', { timeout: 30000 }, async () => {
+  it('keeps tokens unconsumed on GET/HEAD and fixes anonymous audience even when credentials belong elsewhere', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1 })
     const { ctx, url, users, deliveries } = fixture, a = users[0]!
     await ctx.webIdentity.forgotPassword(a.username)

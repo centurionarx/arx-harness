@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import { storageHarness } from './harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -25,7 +26,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))

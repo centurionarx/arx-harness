@@ -9,6 +9,7 @@ import { MessageId, freezeMessage } from '@arx-ai/arx-llm'
 import { toHeaderLine } from '../../../session/session-persistence-jsonl/src/format.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import { storageHarness } from './harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 // Identity bootstrap hashes several passwords, so it runs once; every test opens its own copy of that root.
 const seed = { root: '', users: [] as Awaited<ReturnType<typeof storageHarness>>['users'], master: '',
@@ -21,7 +22,7 @@ beforeAll(async () => {
     seed.passwords = harness.passwords
     seed.master = (await harness.ctx.webIdentity.login('arxadmin', harness.passwords.master, 'admin')).token
   } finally { await harness.close(false) }
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(() => rm(seed.root, { recursive: true, force: true }))
 async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] & object, 'root' | 'readyUsers' | 'initialize'> = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-project-fixture-')))
@@ -143,7 +144,7 @@ describe('owned control index lifecycle and physical recovery', () => {
     const original = await readFile(location.path)
     await expect(h.ctx.projectStorage.recover(authority, meta.id)).rejects.toMatchObject({ status: 403 })
     expect(await readFile(location.path)).toEqual(original)
-  })
+  }, HARNESS_SETUP_TIMEOUT_MS)
   it('refuses a physically valid own JSONL header rebound to an unassigned volume while keeping sidecar ownership', async () => {
     const h = await fixture(), own = await owned(h)
     await h.ctx.projectStorage.append(own.authority, own.meta.id, oneTurnLog())
