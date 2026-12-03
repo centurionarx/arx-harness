@@ -4,7 +4,6 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -665,7 +664,8 @@ describe('SessionLeases', () => {
     const firstLease = slots.get(first)?.lease
     const secondLease = slots.get(second)?.lease
     if (firstLease === undefined || secondLease === undefined) throw new Error('both sessions hold a lease')
-    // The first release finishes only once the second has started, which a close that released in turn never reaches.
+    // The first release finishes only once the second has started. A close that releases in turn never starts the
+    // second, so the test fails at its timeout.
     let secondStarted = (): void => {}
     const started = new Promise<void>((resolve) => { secondStarted = resolve })
     const releaseFirst = firstLease.release.bind(firstLease)
@@ -679,8 +679,9 @@ describe('SessionLeases', () => {
       await releaseSecond()
     }
 
-    const outcome = await Promise.race([leases.close().then(() => 'closed'), delay(1_000).then(() => 'stalled')])
-    expect(outcome).toBe('closed')
+    const closing = leases.close()
+    await started
+    await closing
     expect(await readdir(root)).toEqual([])
   })
 
