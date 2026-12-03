@@ -211,10 +211,10 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
         const stored = await this.readPrefix(path)
         return stored.tornMarker === undefined ? { revision: stored.revision, nextSeq: stored.events.length } : undefined
       },
+      warn: (message) => { this.ctx.logger.warn(`${this.name}: ${message}`) },
     })
     ctx.on('session/disposed', (session) => {
-      const path = logPath(this.root, session.header.cwd, session.id, this.compression)
-      this.leases.retire(session.id, path, session.events.length).catch((error: unknown) => {
+      this.leases.retire(session.id, session.events.length).catch((error: unknown) => {
         this.ctx.logger.warn(`${this.name}: releasing the writer lease of session "${session.id}" failed: ${String(error)}`)
       })
     })
@@ -672,10 +672,23 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private async assertContinues(id: SessionId, path: string, events: readonly SessionEvent[],
     left: LeftLog | undefined): Promise<void> {
     if (left !== undefined && events.every((event, index) => event.seq === left.nextSeq + index)
-      && left.revision === fileRevision(await stat(path, { bigint: true }))) return
+      && left.revision === await this.openedRevision(path)) return
     const stored = await this.readPrefix(path, id)
     if (stored.tornMarker === undefined && events.every((event, index) => event.seq === stored.events.length + index)) return
     throw this.changedLog(id, path)
+  }
+
+  /**
+   * The log's revision observed through an open handle: an open revalidates
+   * file attributes that a network filesystem may cache for a path `stat`.
+   */
+  private async openedRevision(path: string): Promise<PersistenceRevision> {
+    const handle = await open(path, 'r')
+    try {
+      return fileRevision(await handle.stat({ bigint: true }))
+    } finally {
+      await handle.close()
+    }
   }
 
   /** Reject a torn-tail repair when the log changed after the read that produced its marker. */

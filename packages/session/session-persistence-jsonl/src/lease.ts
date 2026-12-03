@@ -54,7 +54,7 @@ interface LeaseSlot {
   pins: number
   /** The seq after the last event stored under the held lease, when known. */
   nextSeq: number | undefined
-  /** The stored length at which a disposed Session's events are all durable. */
+  /** The stored length at which a disposed Session's events are all durable; set only while the lease is held. */
   releaseAt: number | undefined
   /** The log as the last write that released the lease left it. */
   left: LeftLog | undefined
@@ -76,6 +76,8 @@ export interface SessionLeaseHooks {
   exists(logPath: string): Promise<boolean>
   /** Where the log at `logPath` ends, or undefined when it has a torn tail. */
   end(logPath: string): Promise<LeftLog | undefined>
+  /** Report a lease that a durable write could not release; the write itself succeeded. */
+  warn(message: string): void
 }
 
 /** Per-session writer leases of one backend instance. */
@@ -151,8 +153,9 @@ export class SessionLeases {
    * the write continues it; the lease is then released again. After the write,
    * the lease is released when no preparation or published Session needs it,
    * recording the log's end for the next acquisition, or when a disposed
-   * Session's final events are durable. A failed write releases a lease
-   * nothing else needs; the next writer verifies the log.
+   * Session's final events are durable; a release that fails then is reported
+   * through the warn hook and leaves the lease for {@link close}. A failed
+   * write releases a lease nothing else needs; the next writer verifies the log.
    * @param id - the session written.
    * @param logPath - its stored log.
    * @param verify - the check of the stored log before the first write of a
@@ -180,8 +183,6 @@ export class SessionLeases {
         slot.nextSeq = await write()
       } catch (error) {
         if (slot.pins > 0 || this.hooks.isLive(id)) throw error
-        // A disposed Session whose final write failed does not write again.
-        slot.releaseAt = undefined
         try {
           await this.release(slot)
         } catch (releaseError) {
@@ -189,31 +190,37 @@ export class SessionLeases {
         }
         throw error
       }
-      if (slot.releaseAt !== undefined) {
-        await this.releaseIfIdle(id, slot)
-      } else if (slot.pins === 0 && !this.hooks.isLive(id)) {
-        const { nextSeq } = slot
-        if (nextSeq !== undefined) slot.left = { revision: await this.hooks.revision(logPath), nextSeq }
-        await this.release(slot)
+      try {
+        if (slot.releaseAt !== undefined) {
+          await this.releaseIfIdle(id, slot)
+        } else if (slot.pins === 0 && !this.hooks.isLive(id)) {
+          const { nextSeq } = slot
+          if (nextSeq !== undefined) slot.left = { revision: await this.hooks.revision(logPath), nextSeq }
+          await this.release(slot)
+        }
+      } catch (error) {
+        // The write is durable: failing it would make its caller append the same seqs again.
+        this.hooks.warn(`releasing the writer lease of session "${id}" after a write failed: ${String(error)}`)
       }
     })
   }
 
   /**
    * Release the lease of a disposed Session once its final events are durable:
-   * now when they are, otherwise after the write that stores the last one,
-   * including a final write that acquires the lease after this call. A
-   * Session without events never writes, so it leaves nothing to release.
+   * now when they are or when where the log ends is unknown, otherwise after
+   * the write that stores the last one. A final write that acquires the lease
+   * after this call releases it as a write that no Session needs.
    * @param id - the disposed Session's id.
-   * @param logPath - its log.
    * @param length - its event count.
    * @returns once the lease is released or its release is scheduled.
    */
-  async retire(id: SessionId, logPath: string, length: number): Promise<void> {
-    if (length === 0 && !this.slots.has(id)) return
-    await this.run(id, logPath, async (slot) => {
-      slot.releaseAt = length
-      await this.releaseIfIdle(id, slot)
+  async retire(id: SessionId, length: number): Promise<void> {
+    const slot = this.slots.get(id)
+    if (slot === undefined) return
+    await this.run(id, slot.logPath, async (current) => {
+      if (current.lease === undefined) return
+      current.releaseAt = length
+      await this.releaseIfIdle(id, current)
     })
   }
 
@@ -235,19 +242,29 @@ export class SessionLeases {
     if (failures.length > 0) throw new AggregateError(failures, 'failed to release JSONL session writer leases')
   }
 
-  /** Release a held lease that no preparation, published Session, or pending final write needs. */
+  /**
+   * Release a held lease that no preparation, published Session, or pending
+   * final write needs. When where the log ends is unknown, a final write may
+   * still be pending; releasing is safe because that write verifies the log.
+   */
   private async releaseIfIdle(id: SessionId, slot: LeaseSlot): Promise<void> {
     if (slot.lease === undefined || slot.pins > 0 || this.hooks.isLive(id)) return
-    if (slot.releaseAt !== undefined && slot.nextSeq !== slot.releaseAt) return
-    slot.releaseAt = undefined
+    if (slot.releaseAt !== undefined && slot.nextSeq !== undefined && slot.nextSeq !== slot.releaseAt) return
     await this.release(slot)
   }
 
+  /** Release the held lease; a failed release keeps it, so {@link close} tries again. */
   private async release(slot: LeaseSlot): Promise<void> {
     const lease = slot.lease as FileLease
     slot.lease = undefined
     slot.unverified = false
-    await lease.release()
+    slot.releaseAt = undefined
+    try {
+      await lease.release()
+    } catch (error) {
+      slot.lease = lease
+      throw error
+    }
   }
 
   /** Acquire the lease file next to the log, refusing a live holder. */
@@ -277,8 +294,7 @@ export class SessionLeases {
     const result = owned.chain.then(() => operation(owned))
     const settle = (): void => {
       owned.pending -= 1
-      if (owned.pending === 0 && owned.lease === undefined && owned.pins === 0
-        && owned.releaseAt === undefined && owned.left === undefined) {
+      if (owned.pending === 0 && owned.lease === undefined && owned.pins === 0 && owned.left === undefined) {
         this.slots.delete(id)
       }
     }

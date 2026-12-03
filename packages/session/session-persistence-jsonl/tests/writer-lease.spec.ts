@@ -549,10 +549,28 @@ describe('JSONL writer lease in one process', () => {
       detach()
 
       await vi.waitFor(() => { expect(warn).toHaveBeenCalledTimes(2) })
+
+      // A durable public append resolves although its lease cannot be released afterwards.
+      await seedPlain(root, 'stuck-append')
+      const appendLock = `${plainLog(root, 'stuck-append')}.lock`
+      const backend = ctx.sessionPersistence as unknown as { appendLines: (...args: unknown[]) => Promise<void> }
+      const appendLines = backend.appendLines.bind(backend)
+      vi.spyOn(backend, 'appendLines').mockImplementationOnce(async (...args: unknown[]) => {
+        await appendLines(...args)
+        await rm(appendLock)
+        await mkdir(join(appendLock, 'blocker'), { recursive: true })
+      })
+      await ctx.sessionPersistence.append(SessionId('stuck-append'), nextTurn(6))
+
       expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
         expect.stringMatching(/^session-persistence-jsonl: releasing the writer lease of session "stuck-preparation" failed: /),
         expect.stringMatching(/^session-persistence-jsonl: releasing the writer lease of session "stuck-session" failed: /),
+        expect.stringMatching(/^session-persistence-jsonl: releasing the writer lease of session "stuck-append" after a write failed: /),
       ])
+      // The failed releases kept their leases; disposal releases them once the lock files are removable.
+      await rm(preparedLock, { recursive: true })
+      await rm(sessionLock, { recursive: true })
+      await rm(appendLock, { recursive: true })
     } finally {
       await ctx.fiber.dispose()
     }
@@ -560,11 +578,12 @@ describe('JSONL writer lease in one process', () => {
 })
 
 describe('SessionLeases', () => {
-  const hooks = (live: (id: SessionId) => boolean = () => false): SessionLeaseHooks => ({
+  const hooks = (live: (id: SessionId) => boolean = () => false, warn: (message: string) => void = () => {}): SessionLeaseHooks => ({
     isLive: live,
     revision: async path => String((await stat(path)).size),
     exists,
     end: async path => ({ revision: String((await stat(path)).size), nextSeq: 1 }),
+    warn,
   })
 
   /** Replace a lease file with a directory, which a lease cannot read or remove. */
@@ -615,8 +634,64 @@ describe('SessionLeases', () => {
       expect(error).toBeInstanceOf(AggregateError)
       expect((error as AggregateError).errors[0]).toBe(failure)
     })
+    await rm(`${idleLog}.lock`, { recursive: true })
     live.clear()
     await leases.close()
+  })
+
+  it('reports a lease that a durable write could not release and keeps it for close', async () => {
+    const root = await scratch()
+    const log = join(root, 'session.jsonl')
+    const warn = vi.fn()
+    const leases = new SessionLeases(hooks(() => false, warn))
+    await writeFile(log, 'x')
+    await leases.write(SessionId('kept'), log, async () => {}, async () => {
+      await block(`${log}.lock`)
+      return 1
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^releasing the writer lease of session "kept" after a write failed: /))
+    await expect(leases.close()).rejects.toBeInstanceOf(AggregateError)
+    await rm(`${log}.lock`, { recursive: true })
+    await leases.close()
+  })
+
+  it('leaves no release pending for a Session disposed while its write was in flight', async () => {
+    const root = await scratch()
+    const id = SessionId('racing')
+    const log = join(root, 'session.jsonl')
+    await writeFile(log, 'x')
+    let live = true
+    const leases = new SessionLeases(hooks(() => live))
+    let finish!: () => void
+    const written = new Promise<void>((resolve) => { finish = resolve })
+    const inFlight = leases.write(id, log, async () => {}, async () => {
+      await written
+      return 1
+    })
+    while (!await exists(`${log}.lock`)) await new Promise(resolve => setTimeout(resolve, 5))
+    live = false
+    const retired = leases.retire(id, 3)
+    finish()
+    await inFlight
+    await retired
+    expect(await exists(`${log}.lock`)).toBe(false)
+
+    await leases.write(id, log, async () => {}, async () => 4)
+    expect(await exists(`${log}.lock`)).toBe(false)
+  })
+
+  it('releases a disposed Session whose last write failed, since no final write will follow', async () => {
+    const root = await scratch()
+    const id = SessionId('failed-init')
+    const log = join(root, 'session.jsonl')
+    let live = true
+    const leases = new SessionLeases(hooks(() => live))
+    await expect(leases.write(id, log, async () => {}, async () => { throw new Error('ENOSPC') })).rejects.toThrow('ENOSPC')
+    expect(await exists(`${log}.lock`)).toBe(true)
+    live = false
+    await leases.retire(id, 7)
+    expect(await exists(`${log}.lock`)).toBe(false)
+    await leases.retire(SessionId('never-written'), 1)
   })
 
   it('takes the lease of an already live Session at once and verifies the log at its first write', async () => {

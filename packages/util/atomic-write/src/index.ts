@@ -420,10 +420,12 @@ export class FileLockHeldError extends Error {
 /**
  * Create the lock record at `lockPath`. A record whose owner is provably gone
  * is removed and the create retried at once; a takeover that cannot read or
- * remove a record backs off like contention. With `failOnLiveOwner`, a record
- * that remains readable throws {@link FileLockHeldError} at once when no
- * takeover failed, and at the deadline otherwise; a record that vanished or,
- * on Windows, is pending deletion backs off. Contention backs off
+ * remove a record backs off like contention. With `failOnLiveOwner`, a
+ * readable record of an owner that is not provably gone throws
+ * {@link FileLockHeldError} at once; a dead owner's record whose takeover
+ * failed or lost to another contender's guard backs off and throws at the
+ * deadline, and a record that vanished or, on Windows, is pending deletion
+ * backs off. Contention backs off
  * exponentially until `waitMs` elapses; a contender whose last create failed
  * with `EPERM` then rethrows it, so a permission failure surfaces with its
  * code, and any other contender fails with a timed-out error that carries the
@@ -448,8 +450,10 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
       }
       if (failOnLiveOwner) {
         const record = await readRecord(lockPath)
-        // A takeover can fail briefly, as while a scanner holds the record open.
-        if (record !== undefined && (lastTakeoverError === undefined || Date.now() >= deadline)) {
+        // A dead owner's record outlives a takeover that failed, as while a scanner holds it open,
+        // or that another contender's guard holds; both settle, so only a live owner fails at once.
+        if (record !== undefined
+          && ((lastTakeoverError === undefined && !await ownerIsGone(record)) || Date.now() >= deadline)) {
           const owner = parseOwner(record)
           throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host },
             lastTakeoverError && { cause: lastTakeoverError.error })
@@ -521,10 +525,10 @@ export interface FileLease {
  * lease of a crashed holder. A lock whose owner is not provably gone throws
  * {@link FileLockHeldError} at once instead of waiting, because a lease stays
  * held for as long as its owner works. A record that vanished or is pending
- * deletion, and a dead owner's record whose takeover failed, are retried for
- * at most {@link DEFAULT_LOCK_WAIT_MS}; the latter then throws
- * {@link FileLockHeldError} with the takeover failure as `cause`. The parent
- * directory must exist.
+ * deletion, and a dead owner's record whose takeover failed or lost to
+ * another contender, are retried for at most {@link DEFAULT_LOCK_WAIT_MS}; the
+ * latter then throws {@link FileLockHeldError}, with a takeover failure as
+ * `cause`. The parent directory must exist.
  * @param filename - the file whose writers this lease excludes.
  * @returns the held lease.
  */

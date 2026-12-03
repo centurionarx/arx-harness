@@ -13,6 +13,8 @@ import { acquireFileLease, FileLockHeldError, withFileLock, writeFileAtomic } fr
 const state = vi.hoisted(() => ({
   lockCreateEPERMFailures: 0,
   guardCreateFailure: undefined as Error | undefined,
+  /** Fails only the next takeover guard create. */
+  guardCreateFailureOnce: undefined as Error | undefined,
   lockWriteFailure: undefined as Error | undefined,
   lockCloseFailure: undefined as Error | undefined,
   lockRemoveFailure: undefined as Error | undefined,
@@ -37,6 +39,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         throw Object.assign(new Error('EPERM: injected exclusive-create failure'), { code: 'EPERM' })
       }
       if (flags === 'wx' && name.includes('.takeover-') && state.guardCreateFailure !== undefined) throw state.guardCreateFailure
+      const onceFailure = state.guardCreateFailureOnce
+      if (flags === 'wx' && name.includes('.takeover-') && onceFailure !== undefined) {
+        state.guardCreateFailureOnce = undefined
+        throw onceFailure
+      }
       const handle = await (actual.open as (path: unknown, flags?: unknown, ...args: never[]) => Promise<FileHandle>)(path, flags, ...rest)
       const failure = state.lockWriteFailure
       if (flags === 'wx' && name.endsWith('.lock') && failure !== undefined) {
@@ -87,6 +94,7 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 afterEach(() => {
   state.lockCreateEPERMFailures = 0
   state.guardCreateFailure = undefined
+  state.guardCreateFailureOnce = undefined
   state.lockWriteFailure = undefined
   state.lockCloseFailure = undefined
   state.lockRemoveFailure = undefined
@@ -717,6 +725,30 @@ describe('acquireFileLease', () => {
       clearInterval(release)
     }
     expect(state.lockReads).toEqual([])
+  })
+
+  it('retries the takeover of a dead owner that failed once instead of naming it held', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: NO_SUCH_PID }))
+    state.guardCreateFailureOnce = Object.assign(new Error('EBUSY: injected guard failure'), { code: 'EBUSY' })
+
+    const lease = await acquireFileLease(target)
+    expect(state.guardCreateFailureOnce).toBeUndefined()
+    expect(JSON.parse(await readFile(`${target}.lock`, 'utf8'))).toMatchObject({ pid: process.pid })
+    await lease.release()
+  })
+
+  it('takes over a dead owner whose takeover guard a dead contender left behind', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const record = await lockRecord({ pid: NO_SUCH_PID })
+    await writeFile(`${target}.lock`, record)
+    await writeFile(guardFor(`${target}.lock`, record), await lockRecord({ pid: NO_SUCH_PID }))
+
+    const lease = await acquireFileLease(target)
+    expect(await readdir(dir)).toEqual(['document.lock'])
+    await lease.release()
   })
 
   it('names the failed takeover of a dead owner as the cause of the refusal', async () => {
