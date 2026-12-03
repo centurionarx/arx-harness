@@ -107,6 +107,28 @@ async function readConfigFileState(filename: string, hashLimit: number): Promise
   return state
 }
 
+/** Resolved exact-config poll settings. */
+interface ConfigPollSpec {
+  interval: number
+  hashLimit: number
+}
+
+/**
+ * Resolve the exact-config poll settings. The 500 ms interval bounds how late a
+ * change the native watcher missed is reported; on the hosted macOS runner it
+ * costs about 0.1% of one core per watched config (250 ms cost twice that).
+ * The 64 KiB digest limit covers config files many times larger than a patch
+ * layer while bounding the read each poll makes.
+ * @param config - Validated HMR config.
+ * @returns the poll interval in milliseconds and the digest size limit in bytes.
+ */
+function resolveConfigPoll(config: Hmr.Config): ConfigPollSpec {
+  return {
+    interval: config.configPollInterval === undefined ? 500 : config.configPollInterval,
+    hashLimit: config.configHashLimit === undefined ? 65_536 : config.configHashLimit,
+  }
+}
+
 /**
  * Compare two exact config path states.
  * @param left - Earlier state.
@@ -201,7 +223,7 @@ class Hmr extends Service {
     filename = resolve(this.baseDir, filename)
     const target = await findWatchRoot(filename)
     const watchFilename = target.filename
-    const { configPollInterval, configHashLimit } = this.config
+    const { interval: configPollInterval, hashLimit: configHashLimit } = resolveConfigPoll(this.config)
     // The baseline is read before the watcher opens and awaited before this
     // method resolves, so every later write differs from it whether or not the
     // native watcher is live yet (see vendor/README.md).
@@ -650,8 +672,10 @@ namespace Hmr {
     root: string[]
     debounce: number
     ignored: string[]
-    configPollInterval: number
-    configHashLimit: number
+    /** Milliseconds between polls of each exact config path; see {@link resolveConfigPoll}. */
+    configPollInterval?: number
+    /** Largest exact config file, in bytes, whose content digest the poll compares; see {@link resolveConfigPoll}. */
+    configHashLimit?: number
   }
 
   export const Config: z<Config> = z.object({
@@ -664,8 +688,8 @@ namespace Hmr {
       'data',
     ]),
     debounce: z.natural().role('ms').default(100),
-    configPollInterval: z.number().step(1).min(1).role('ms').default(500),
-    configHashLimit: z.number().step(1).min(0).default(65536),
+    configPollInterval: z.number().step(1).min(1).role('ms'),
+    configHashLimit: z.number().step(1).min(0),
   })
   // [arx-harness] vendored modification: removed `.i18n({ 'en-US': enUS, 'zh-CN': zhCN })`
   // and the corresponding `./locales/*.yml` imports, to avoid a runtime YAML import hook
