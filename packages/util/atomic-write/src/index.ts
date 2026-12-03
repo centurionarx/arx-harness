@@ -418,6 +418,14 @@ export class FileLockHeldError extends Error {
 }
 
 /**
+ * Whether a lease contender reports the lock held at once: its record is
+ * readable, no takeover of it failed, and its owner is not provably gone.
+ */
+async function heldByLiveOwner(record: string | undefined, takeoverFailed: boolean): Promise<boolean> {
+  return record !== undefined && !takeoverFailed && !await ownerIsGone(record)
+}
+
+/**
  * Create the lock record at `lockPath`. A record whose owner is provably gone
  * is removed and the create retried at once; a takeover that cannot read or
  * remove a record backs off like contention. With `failOnLiveOwner`, a
@@ -448,6 +456,7 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
         // A record that cannot be read or removed now (another user's lock, a busy or stale file) may be later.
         lastTakeoverError = { error: takeoverError }
       }
+      const expired = Date.now() >= deadline
       if (failOnLiveOwner) {
         let record: string | undefined
         let unreadable = false
@@ -460,14 +469,14 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
         }
         // A dead owner's record outlives a takeover that failed, as while a scanner holds it open,
         // or that another contender's guard holds; both settle, so only a live owner fails at once.
-        const liveOwner = record !== undefined && lastTakeoverError === undefined && !await ownerIsGone(record)
-        if (liveOwner || ((record !== undefined || unreadable) && Date.now() >= deadline)) {
+        const liveOwner = await heldByLiveOwner(record, lastTakeoverError !== undefined)
+        if (liveOwner || ((record !== undefined || unreadable) && expired)) {
           const owner = record === undefined ? undefined : parseOwner(record)
           throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host },
             lastTakeoverError && { cause: lastTakeoverError.error })
         }
       }
-      if (Date.now() >= deadline) {
+      if (expired) {
         throw (error as NodeJS.ErrnoException).code === 'EPERM'
           ? error
           : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, lastTakeoverError && { cause: lastTakeoverError.error })
