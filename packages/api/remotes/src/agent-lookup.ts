@@ -1,7 +1,7 @@
 /** Host BFF policy for resolving Remote Agent and Session identities. */
 
 import type { Context } from '@arx-ai/cordis'
-import type { Agent, AgentOptions, AgentSetup } from '@arx-ai/arx-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@arx-ai/arx-agent'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@arx-ai/arx-session'
 import type {} from '@arx-ai/arx-session-persistence'
 import { TypertLookupFailure } from '@arx-ai/arx-typert-protocol'
@@ -18,10 +18,91 @@ export type ApiRemoteAgentResult =
   | { readonly agent: Agent }
   | { readonly error: ApiRemoteLookupError }
 
+/**
+ * The one teardown method of the subagent seam this package reads,
+ * structurally: an absent `subagents` service means nothing continuable was
+ * materialized.
+ */
+interface ContinuableDrain {
+  /**
+   * Close admission below exact host-owned parents, then dispose only their
+   * continuable descendants child-first.
+   */
+  drainContinuableDescendants(parents: readonly Agent[]): Promise<void>
+}
+
+/**
+ * The dispose capabilities of the session agents a Host creates, resumes, or
+ * forks through generic routing, keyed by session id. A subagent child is
+ * created by its parent agent and is never held here. A handle leaves the
+ * store when its agent is disposed by any owner, so a later agent on the same
+ * id is never torn down through a stale handle.
+ */
+export class ApiRemoteAgentHandles {
+  readonly #handles = new Map<SessionId, AgentHandle>()
+  readonly #ctx: Context
+
+  /**
+   * Release handles whose agents another owner disposed.
+   * @param ctx - Host Context that receives `agent/disposed` and may carry `subagents`.
+   */
+  constructor(ctx: Context) {
+    this.#ctx = ctx
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (this.#handles.get(agent.id)?.agent === agent) this.#handles.delete(agent.id)
+    })
+  }
+
+  /**
+   * Hold the handle of an agent the Host just created or resumed.
+   * @param handle - the owner handle returned by `ctx.agents`.
+   * @returns the handle's agent.
+   */
+  retain(handle: AgentHandle): Agent {
+    this.#handles.set(handle.agent.id, handle)
+    return handle.agent
+  }
+
+  /**
+   * Dispose the held agent of one session. Its continuable subagent forest is
+   * drained child-first first, because those children belong to the subagent
+   * continuation manager rather than to the agent's scope; a drain failure is
+   * logged and disposal proceeds. Disposal then stops the loop and the jobs and
+   * schedules the agent's scope owns, and removes the session from the live
+   * store. Resolves without effect when no handle is held for the id.
+   * @param sessionId - the session whose agent is torn down.
+   * @returns resolution once the agent is disposed.
+   */
+  async dispose(sessionId: SessionId): Promise<void> {
+    const handle = this.#handles.get(sessionId)
+    if (handle === undefined) return
+    this.#handles.delete(sessionId)
+    const subagents = this.#ctx.get('subagents') as ContinuableDrain | undefined
+    if (subagents !== undefined) {
+      try {
+        await subagents.drainContinuableDescendants([handle.agent])
+      } catch (error: unknown) {
+        this.#ctx.logger.warn(`session '${sessionId}' continuable subagent teardown failed: ${String(error)}`)
+      }
+    }
+    await handle.dispose()
+  }
+}
+
 /** Resume configuration supplied by the owning Host composition. */
 export interface ApiRemoteAgentOptions {
   /** Read the per-Agent defaults when a cold identity must resume. */
   readonly agentOptions?: () => AgentOptions
+  /** Holds the handle of every agent this resolver resumes; without it the handle is dropped. */
+  readonly handles?: ApiRemoteAgentHandles
+  /**
+   * Whether a session is archived. An archived session without a live agent is
+   * not cold-resumed: resuming it would re-arm work its archive stopped, such
+   * as a durable reminder, so lookups answer `session-not-found`.
+   * @param sessionId - the identity about to be resumed.
+   * @returns true when the identity is in the Host's archive set.
+   */
+  readonly archived?: (sessionId: SessionId) => boolean
   /**
    * Build the Host-specific Agent-scope composition completed before
    * publication. Keyed by the resumed session itself because what a Host
@@ -112,8 +193,9 @@ export async function inspectApiRemoteSession(
 
 /**
  * Create the Host's shared Agent resolver and configure Agent/Session Typert lookups.
- * Live Agents are reused, ordinary cold sessions resume once per identity, and
- * subagent-owned identities retain the legacy `agent-busy` fence.
+ * Live Agents are reused, ordinary cold sessions resume once per identity,
+ * archived cold sessions answer `session-not-found` when `archived` is given,
+ * and subagent-owned identities retain the legacy `agent-busy` fence.
  * @param ctx - owning Host Context.
  * @param options - defaults and Agent-scope setup used only for cold resume.
  * @returns resolver shared by legacy API Proxy methods and Typert lookups.
@@ -140,6 +222,9 @@ export function createApiRemoteAgentResolver(
     if (attached !== undefined && hasApiRemoteSubagentOwner(ctx, attached, undefined)) {
       return { error: apiRemoteSubagentOwnershipError(sessionId) }
     }
+    if (options.archived?.(sessionId) === true) {
+      return { error: { code: 'session-not-found', message: `session "${sessionId}" is archived`, details: { sessionId } } }
+    }
     let resume = resumes.get(sessionId)
     if (resume === undefined) {
       resume = (async () => {
@@ -164,7 +249,7 @@ export function createApiRemoteAgentResolver(
             ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions() },
             ...setup === undefined ? {} : { setup },
           })
-          return handle.agent
+          return options.handles === undefined ? handle.agent : options.handles.retain(handle)
         } finally {
           resumes.delete(sessionId)
         }

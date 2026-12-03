@@ -107,6 +107,7 @@ import type {
 import { UserQuestionError } from '@arx-ai/arx-user-questions'
 import { DirectoryPickerError } from '@arx-ai/arx-host-directory-picker'
 import {
+  ApiRemoteAgentHandles,
   ApiRemoteSessionNotFound as SessionNotFound,
   ApiRemoteSubagentSessionOwnership as SubagentSessionOwnership,
   API_REMOTE_FORWARDED_EVENTS,
@@ -1291,6 +1292,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     apiRemoteSubagentOwnershipError(sessionId)
   const inspectServable = (sessionId: SessionId): Promise<{ meta: SessionHeader; events: SessionEvent[] }> =>
     inspectApiRemoteSession(ctx, sessionId)
+  // Every session agent this Host creates, resumes, or forks keeps its handle
+  // here, so archiving can dispose it.
+  const agentHandles = new ApiRemoteAgentHandles(ctx)
   // Cold resume composes the preset the session recorded, for the same reason
   // `session.create` does: its history was produced under that composition.
   // Every generic entry point — prompt, models, commands — arrives here, so
@@ -1302,6 +1306,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   // restore that history under the old tool set.
   const agentFor = createApiRemoteAgentResolver(ctx, {
     agentOptions,
+    handles: agentHandles,
+    archived: sessionId => ctx.workspaceRegistry.archivedSessionIds.includes(sessionId),
     setup: async ({ meta, events }) =>
       (await composeAgent(resolveSessionPreset({ header: meta, events }))).setup,
   })
@@ -1690,11 +1696,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           // session's history was produced under that composition, and
           // rebuilding it differently would replay tool calls the model can no
           // longer make.
-          return (await ctx.agents.resume({
+          return agentHandles.retain(await ctx.agents.resume({
             resumeSessionId: sessionId,
             agentOptions: agentOptions(),
             setup: (await composeAgent(storedPreset)).setup,
-          })).agent
+          }))
         }
 
         try {
@@ -1712,7 +1718,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           || creationHeader.origin !== undefined || (creationHeader.delegationDepth ?? 0) !== 0)) {
           throw new Error('session creation header differs from its trusted allocation')
         }
-        return (await ctx.agents.create({
+        return agentHandles.retain(await ctx.agents.create({
           sessionId,
           agentOptions: agentOptions(),
           meta: {
@@ -1721,7 +1727,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             ...composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset },
           },
           setup: composition.setup,
-        })).agent
+        }))
       })().catch((error: unknown) => {
         // Another Host entry path may have published the same identity while
         // this operation crossed an asynchronous persistence/filesystem step.
@@ -2481,7 +2487,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // plane, composing nothing would leave the child with no tools at all.
         const forkComposition = await composeAgent(resolveSessionPreset(source))
         try {
-          await ctx.agents.create({
+          agentHandles.retain(await ctx.agents.create({
             sessionId: childId,
             seed: events.slice(0, cut),
             meta: {
@@ -2495,7 +2501,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             },
             agentOptions: agentOptions(),
             setup: forkComposition.setup,
-          })
+          }))
         } catch (error: unknown) {
           return err(request, {
             code: 'internal',
@@ -2983,6 +2989,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             message: error.message,
             details: { sessionId },
           })
+        }
+        // The registry already cancelled the turn and killed the jobs; disposal
+        // also ends continuable subagents and schedules, which would otherwise
+        // start a new turn in the archived session. The archive is durable by
+        // now, so a failed disposal is logged rather than reported as a failed
+        // archive.
+        try {
+          await agentHandles.dispose(sessionId)
+        } catch (error: unknown) {
+          ctx.logger.warn(`archived session '${sessionId}' could not dispose its agent: ${String(error)}`)
         }
         return ok(request, { archivedSessionIds: [...ctx.workspaceRegistry.archivedSessionIds] })
       },

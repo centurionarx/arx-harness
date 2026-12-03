@@ -16,6 +16,7 @@ import type {} from '@arx-ai/arx-agent-presets/types'
 import type {} from '@arx-ai/arx-settings/types'
 
 export {
+  ApiRemoteAgentHandles,
   ApiRemoteSessionNotFound,
   ApiRemoteSubagentSessionOwnership,
   apiRemoteSubagentOwnershipError,

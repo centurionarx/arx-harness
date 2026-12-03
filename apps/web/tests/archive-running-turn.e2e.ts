@@ -3,7 +3,7 @@
 // Bash job and a foreground Bash call that waits until cancelled. While both
 // processes run, the session row menu archives the session; the turn ends
 // cancelled by the user, the job is killed, no further model call is issued,
-// and the row disappears.
+// the session's agent is disposed, and the row disappears.
 import { access } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -110,6 +110,13 @@ describe.skipIf(MODE === 'record')('web e2e: archiving a running session stops i
     const jobs = scaffold.ctx.jobs.list(agent)
     expect(jobs.map(job => [job.ownerSession, job.status])).toEqual([[sessionId, 'running']])
     const job = jobs[0]!
+    // Disposal removes the session's jobs from the registry, so the job's
+    // terminal state is observed through the change feed as it happens.
+    const jobStates: string[] = []
+    const stopWatching = scaffold.ctx.jobs.onJobsChanged(() => {
+      const state = scaffold.ctx.jobs.list(agent).find(candidate => candidate.id === job.id)?.status ?? 'removed'
+      if (jobStates.at(-1) !== state) jobStates.push(state)
+    })
 
     const sessionRows = page.locator('[role="treeitem"]')
       .filter({ has: page.locator('button[aria-label^="Session actions for "]') })
@@ -124,10 +131,12 @@ describe.skipIf(MODE === 'record')('web e2e: archiving a running session stops i
     await page.getByRole('menuitem', { name: 'Archive session' }).click()
 
     expect(await settled).toBe(sessionId)
-    await expect.poll(() => scaffold.ctx.jobs.get(job.id, agent).status, { timeout: 15_000 }).toBe('killed')
+    await expect.poll(() => jobStates.at(-1), { timeout: 15_000 }).toBe('removed')
+    stopWatching()
+    expect(jobStates).toContain('killed')
     await expect.poll(() => sessionRows.count(), { timeout: 10_000 }).toBe(0)
     expect([...scaffold.ctx.workspaceRegistry.archivedSessionIds]).toEqual([sessionId])
-    expect(agent.status).toBe('idle')
+    await expect.poll(() => scaffold.ctx.agents.get(sessionId!) === undefined, { timeout: 15_000 }).toBe(true)
 
     const log = projectLog(sessionEvents, job.id)
     await compareOrRefreshGolden(LOG_EXPECTED, log, MODE)

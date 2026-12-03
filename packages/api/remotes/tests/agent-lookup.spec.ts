@@ -4,7 +4,7 @@ import AgentRegistry from '@arx-ai/arx-agent'
 import type { Agent } from '@arx-ai/arx-agent'
 import SessionStore from '@arx-ai/arx-session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@arx-ai/arx-session'
-import { createApiRemoteAgentResolver } from '@arx-ai/arx-api-remotes'
+import { ApiRemoteAgentHandles, createApiRemoteAgentResolver } from '@arx-ai/arx-api-remotes'
 import { TypertLookupFailure } from '@arx-ai/arx-typert-protocol'
 import TypertRegistry from '@arx-ai/arx-typert-registry'
 
@@ -149,6 +149,102 @@ describe('API Remote Agent resolver races', () => {
     const resolution = provider.resolve(sessionId)
     await expect(resolution).rejects.toBeInstanceOf(TypertLookupFailure)
     await expect(resolution).rejects.toMatchObject({ failure: { code: 'agent-busy' } })
+    await ctx.fiber.dispose()
+  })
+})
+
+describe('API Remote agent handles', () => {
+  function handleFor(ctx: Context, id: string, events: string[]) {
+    const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid(id), { meta: { cwd: '/proj' } }))
+    return { agent, dispose: vi.fn(() => { events.push(`dispose ${id}`); return Promise.resolve() }) }
+  }
+
+  it('drains the continuable forest of a held agent, then disposes it once', async () => {
+    const ctx = await createContext()
+    const events: string[] = []
+    const drainContinuableDescendants = vi.fn((parents: readonly Agent[]) => {
+      events.push(`drain ${parents.map(parent => parent.id).join(',')}`)
+      return Promise.resolve()
+    })
+    ctx.provide('subagents', { drainContinuableDescendants } as never)
+    const handles = new ApiRemoteAgentHandles(ctx)
+    const handle = handleFor(ctx, 'archived', events)
+
+    expect(handles.retain(handle)).toBe(handle.agent)
+    await handles.dispose(sid('archived'))
+    await handles.dispose(sid('archived'))
+    await handles.dispose(sid('never-held'))
+    expect(events).toEqual(['drain archived', 'dispose archived'])
+    await ctx.fiber.dispose()
+  })
+
+  it('disposes the agent when its continuable teardown fails, and logs the failure', async () => {
+    const ctx = await createContext()
+    const events: string[] = []
+    ctx.provide('subagents', { drainContinuableDescendants: () => Promise.reject(new Error('child stuck')) } as never)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const handles = new ApiRemoteAgentHandles(ctx)
+    handles.retain(handleFor(ctx, 'archived', events))
+
+    await handles.dispose(sid('archived'))
+    expect(events).toEqual(['dispose archived'])
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "session 'archived' continuable subagent teardown failed: Error: child stuck",
+    )
+    await ctx.fiber.dispose()
+  })
+
+  it('releases a handle whose exact agent another owner disposed', async () => {
+    const ctx = await createContext()
+    const events: string[] = []
+    const handles = new ApiRemoteAgentHandles(ctx)
+    const held = handleFor(ctx, 'kept', events)
+    handles.retain(held)
+
+    // A different agent instance on the held id leaves the handle in place.
+    ctx.emit('agent/disposed', { agent: stubAgent(ctx.extend(), held.agent.session) })
+    ctx.emit('agent/disposed', { agent: handles.retain(handleFor(ctx, 'released-again', events)) })
+    await handles.dispose(sid('released-again'))
+    await handles.dispose(sid('kept'))
+    expect(events).toEqual(['dispose kept'])
+    await ctx.fiber.dispose()
+  })
+
+  it('holds the handle of an agent the resolver resumes', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('resumed-and-archived')
+    const meta = header(sessionId)
+    provideSession(ctx, meta, () => Promise.resolve({ meta, events: [] }))
+    const dispose = vi.fn(() => Promise.resolve())
+    vi.spyOn(ctx.agents, 'resume').mockImplementation(() => Promise.resolve({
+      agent: stubAgent(ctx.extend(), ctx.sessions.create(sessionId, { meta: { cwd: '/proj' } })),
+      dispose,
+    }))
+    const handles = new ApiRemoteAgentHandles(ctx)
+
+    const result = await createApiRemoteAgentResolver(ctx, { handles })(sessionId)
+    expect(result).toHaveProperty('agent')
+    await handles.dispose(sessionId)
+    expect(dispose).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+  })
+
+  it('serves a live archived agent but never cold-resumes an archived session', async () => {
+    const ctx = await createContext()
+    const coldId = sid('archived-cold')
+    const liveId = sid('archived-live')
+    const meta = header(coldId)
+    provideSession(ctx, meta, () => Promise.resolve({ meta, events: [] }))
+    const resume = vi.spyOn(ctx.agents, 'resume')
+    const live = stubAgent(ctx.extend(), ctx.sessions.create(liveId, { meta: { cwd: '/proj' } }))
+    ctx.agents.register(live)
+    const resolve = createApiRemoteAgentResolver(ctx, { archived: () => true })
+
+    expect(await resolve(coldId)).toEqual({
+      error: { code: 'session-not-found', message: 'session "archived-cold" is archived', details: { sessionId: coldId } },
+    })
+    expect(resume).not.toHaveBeenCalled()
+    expect(await resolve(liveId)).toEqual({ agent: live })
     await ctx.fiber.dispose()
   })
 })
