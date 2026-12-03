@@ -334,7 +334,7 @@ describe('API Remote agent handles', () => {
     await ctx.fiber.dispose()
   })
 
-  it('holds a resumed handle before its last archive check, so a later archive disposes it', async () => {
+  it('holds a resumed handle before its last archive check, so an archive landing then disposes it', async () => {
     const ctx = await createContext()
     const sessionId = sid('archived-after-check')
     const meta = header(sessionId)
@@ -349,18 +349,19 @@ describe('API Remote agent handles', () => {
       })
     })
     const handles = new ApiRemoteAgentHandles(ctx)
-    let archiveQueued = false
-    // The check after the resume passes; an archive landing right after it disposes through the store.
+    let archiveLanded = false
+    // An archive that lands during the check after the resume: the store must
+    // already hold the handle for its disposal to find it.
     const archived = (): boolean => {
-      if (resumed && !archiveQueued) {
-        archiveQueued = true
-        queueMicrotask(() => { void handles.dispose(sessionId) })
+      if (resumed && !archiveLanded) {
+        archiveLanded = true
+        void handles.dispose(sessionId)
       }
       return false
     }
 
     expect(await createApiRemoteAgentResolver(ctx, { handles, archived })(sessionId)).toHaveProperty('agent')
-    await vi.waitFor(() => { expect(dispose).toHaveBeenCalledOnce() })
+    expect(dispose).toHaveBeenCalledOnce()
     await ctx.fiber.dispose()
   })
 })
