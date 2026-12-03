@@ -44,7 +44,7 @@ spelling even when Windows supplied an 8.3 alias.
 | `root` | Chokidar roots to watch. Defaults to `['.']`. |
 | `ignored` | Picomatch patterns excluded from watch and reload analysis. |
 | `debounce` | Milliseconds to wait before processing a burst of changes. |
-| `configPollInterval` | Milliseconds between polls of each `registerConfig()` path; a change the native watcher misses is reported within one interval. Integer of at least 1. Defaults to `500`. |
+| `configPollInterval` | Milliseconds between polls of each `registerConfig()` path; a change the native watcher misses is reported within one interval. Integer from 1 to 2147483647. Defaults to `500`. |
 | `configHashLimit` | Largest `registerConfig()` file, in bytes, whose SHA-256 digest each poll compares; larger files compare by inode, size, and mtime only, so a rewrite that keeps all three is not reported by the poll. Integer of at least 0. Defaults to `65536`. |
 
 ## Events

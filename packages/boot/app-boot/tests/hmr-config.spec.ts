@@ -99,7 +99,7 @@ describe('HMR exact config paths', () => {
       writeFileSync(filename, 'created')
       const started = Date.now()
       await eventually(() => observed.includes('created'), 'the default exact poll did not report creation')
-      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(Date.now() - started).toBeLessThan(2_500)
     } finally {
       await ctx.fiber.dispose()
       rmSync(root, { recursive: true, force: true })
@@ -130,10 +130,14 @@ describe('HMR exact config paths', () => {
     let refreshes = 0
     const registered = Promise.withResolvers<unknown>()
     try {
+      const started = Promise.withResolvers<undefined>()
       const fork = ctx.plugin((child: Context) => {
         child.get('hmr')!.registerConfig(filename, () => { refreshes += 1 }).then(registered.resolve, registered.resolve)
+        started.resolve(undefined)
       })
-      await new Promise(resolve => setTimeout(resolve, 0))
+      // The registration's next step is a filesystem read, which settles in a
+      // later event-loop turn than these microtasks, so the effect is rejected.
+      await started.promise
       await fork.dispose()
       expect((await registered.promise as { code?: string } | undefined)?.code).toBe('INACTIVE_EFFECT')
       writeFileSync(filename, 'after disposal')
@@ -184,8 +188,33 @@ describe('HMR exact config paths', () => {
     }
   })
 
-  it('rejects a poll interval below one millisecond', () => {
+  it('rejects a poll interval outside 1 ms to the largest Node timer delay', () => {
     expect(() => Hmr.Config({ root: [], ignored: [], debounce: 0, configPollInterval: 0 })).toThrow()
+    expect(() => Hmr.Config({ root: [], ignored: [], debounce: 0, configPollInterval: 2 ** 31 })).toThrow()
+  })
+
+  it('compares a config file above the digest limit by metadata only', { timeout: 20_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
+    const filename = join(dir, 'plugins.yml')
+    writeFileSync(filename, 'four')
+    const ctx = await bootHmr(dir, [], undefined, { ...SILENT_NATIVE_WATCHER, configPollInterval: 20, configHashLimit: 3 })
+    const observed: string[] = []
+    try {
+      await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
+      await eventually(() => observed.includes('four'), 'the initial scan did not report the existing file')
+      const pinned = new Date('2026-01-01T00:00:00Z')
+      const beforePin = observed.length
+      utimesSync(filename, pinned, pinned)
+      await eventually(() => observed.length > beforePin, 'the exact poll did not report the pinned mtime')
+      const beforeRewrite = observed.length
+      writeFileSync(filename, 'five')
+      utimesSync(filename, pinned, pinned)
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(observed.length).toBe(beforeRewrite)
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('observes module changes when its watch base is a filesystem alias', { timeout: 30_000 }, async () => {

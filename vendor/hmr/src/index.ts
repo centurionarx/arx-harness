@@ -4,7 +4,7 @@ import { ModuleLoader, type ModuleJob, type ResolveResult } from '@arx-ai/cordis
 import type { Include } from '@arx-ai/cordis-plugin-include'
 import { FSWatcher, watch, type ChokidarOptions } from 'chokidar'
 import { dirname, relative, resolve } from 'node:path'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { open, realpath, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { handleError } from './error.ts'
 import type {} from '@arx-ai/cordis-plugin-timer'
@@ -79,7 +79,9 @@ interface ConfigFileState {
 }
 
 /**
- * Read the comparable state of an exact config path.
+ * Read the comparable state of an exact config path. The digest read stops
+ * after `hashLimit + 1` bytes, so a file that grows past the limit between the
+ * `stat` and the read compares by metadata only.
  * @param filename - Absolute config path.
  * @param hashLimit - Largest size in bytes whose content is hashed; larger files compare by metadata only.
  * @returns the path's state; a missing path, a missing parent, or a path that is not a regular file is `{ exists: false }`.
@@ -100,7 +102,8 @@ async function readConfigFileState(filename: string, hashLimit: number): Promise
   const state: ConfigFileState = { exists: true, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs }
   if (stats.size <= BigInt(hashLimit)) {
     try {
-      state.digest = createHash('sha256').update(await readFile(filename)).digest('hex')
+      const content = await readAtMost(filename, hashLimit + 1)
+      if (content.length <= hashLimit) state.digest = createHash('sha256').update(content).digest('hex')
     } catch (error) {
       // Removed between stat and read: the caller compares the missing state.
       const code = (error as NodeJS.ErrnoException).code
@@ -128,6 +131,29 @@ function resolveConfigPoll(config: Hmr.Config): ConfigPollSpec {
   return {
     interval: config.configPollInterval === undefined ? 500 : config.configPollInterval,
     hashLimit: config.configHashLimit === undefined ? 65_536 : config.configHashLimit,
+  }
+}
+
+/**
+ * Read the first bytes of a file.
+ * @param filename - File path.
+ * @param limit - Largest number of bytes to read.
+ * @returns up to `limit` bytes from the start of the file.
+ * @throws any open or read failure.
+ */
+async function readAtMost(filename: string, limit: number): Promise<Buffer> {
+  const handle = await open(filename, 'r')
+  try {
+    const buffer = Buffer.alloc(limit)
+    let length = 0
+    while (length < limit) {
+      const { bytesRead } = await handle.read(buffer, length, limit - length, length)
+      if (bytesRead === 0) break
+      length += bytesRead
+    }
+    return buffer.subarray(0, length)
+  } finally {
+    await handle.close()
   }
 }
 
@@ -218,7 +244,7 @@ class Hmr extends Service {
    * @param filename - Config path, resolved against the HMR base directory.
    * @param refresh - Refresh callback run serially on add, change, or unlink; one change can run it more than once.
    * @returns an asynchronous disposer that stops the poll, closes the watcher, and waits for active work.
-   * @throws when HMR is inactive, the path is already registered, or watcher startup fails.
+   * @throws when HMR is inactive, the path is already registered, reading the path's initial state fails (for example `EACCES`), or watcher startup fails.
    */
   async registerConfig(filename: string, refresh: () => Promise<void> | void): Promise<() => Promise<void>> {
     if (!this.watcher) throw new Error('HMR is not active')
@@ -728,7 +754,7 @@ namespace Hmr {
       'data',
     ]),
     debounce: z.natural().role('ms').default(100),
-    configPollInterval: z.number().step(1).min(1).role('ms'),
+    configPollInterval: z.number().step(1).min(1).max(2 ** 31 - 1).role('ms'),
     configHashLimit: z.number().step(1).min(0),
   })
   // [arx-harness] vendored modification: removed `.i18n({ 'en-US': enUS, 'zh-CN': zhCN })`
