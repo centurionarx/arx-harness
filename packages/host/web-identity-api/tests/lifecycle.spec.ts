@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AuthInvalidation, AuthInvalidationReason, RequestAuthority } from '@arx-ai/arx-web-identity'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER, parseAuthState } from '@arx-ai/arx-web-identity/contract'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 type ApiInternals = {
@@ -15,7 +16,7 @@ type ApiInternals = {
   handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>
 }
 describe('identity invalidation and Node response lifecycle', () => {
-  it('settles concurrent checks once, ignores another user, and drains pending checks on composition disposal', { timeout: 30000 }, async () => {
+  it('settles concurrent checks once, ignores another user, and drains pending checks on composition disposal', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 2, apiConfig: { invalidationTimeoutMs: 30000 } })
     const { ctx, users } = fixture, a = users[0]!, b = users[1]!, api = ctx.webIdentityApi as unknown as ApiInternals
     const one = new IncomingMessage(new Socket()), two = new IncomingMessage(new Socket())
@@ -35,7 +36,7 @@ describe('identity invalidation and Node response lifecycle', () => {
     one.destroy()
     two.destroy()
   })
-  it('preserves safe session errors, closed USER routes and a close event after Node response completion', { timeout: 30000 }, async () => {
+  it('preserves safe session errors, closed USER routes and a close event after Node response completion', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1 })
     const { ctx, url, users } = fixture, a = users[0]!, api = ctx.webIdentityApi as unknown as ApiInternals, cookie = AUTH_COOKIE_NAMES.user + '=' + a.token
     const duplicate = await fetch(url! + '/auth/session', { headers: { cookie: cookie + '; ' + cookie } })
@@ -66,7 +67,7 @@ describe('identity invalidation and Node response lifecycle', () => {
     expect(reply.statusCode).toBe(401)
     missing.destroy()
   })
-  it('uses bounded default body policies for authenticated password and administration mutations', { timeout: 30000 }, async () => {
+  it('uses bounded default body policies for authenticated password and administration mutations', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'admin' })
     const { ctx, url, passwords } = fixture, api = ctx.webIdentityApi as unknown as ApiInternals
     delete api.config.maxBodyBytes

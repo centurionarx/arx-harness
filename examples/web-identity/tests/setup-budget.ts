@@ -1,4 +1,7 @@
-/** One Vitest budget for setups that build the identity test fixtures; shared by the Host and Client test programs. */
+/**
+ * One Vitest budget for setups that build the identity, storage and native supervisor test fixtures; the Host and
+ * Client test programs share it.
+ */
 import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../scripts/coverage-partitions.ts'
 
 /**

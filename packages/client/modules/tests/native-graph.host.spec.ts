@@ -15,6 +15,7 @@ import { AUTH_HEADER, parseAuthState } from '@arx-ai/arx-web-identity/contract'
 import { authenticatedGraph, nativeComposition, USER_PROJECT_BASE, USER_RUNTIME_FEATURES, AUTH_STATIC_WORDS } from '../src/authenticated-graph.ts'
 import { APPLICATION_PLUGIN_IDS, assertCompositionManifest, parseBootManifest, type WebBootEntry } from '../src/client/manifest.ts'
 import { PLATFORM_MODULES } from '../../web/src/platform.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 const packages = new Map<string, string>()
 for (const category of readdirSync('packages', { withFileTypes: true })) {
@@ -194,5 +195,5 @@ describe('native renderer scope lifetime over real identity HTTP', () => {
       expect((await fetch(adminUrl + '/')).status).toBe(503)
       expect((await fetch(harness.url + '/', { headers: { Cookie: userCookie } })).status).toBe(200)
     } finally { await harness.close(); await rm(anchor, { recursive: true, force: true }) }
-  })
+  }, HARNESS_SETUP_TIMEOUT_MS)
 })

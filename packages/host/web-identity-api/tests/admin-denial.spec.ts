@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER } from '@arx-ai/arx-web-identity/contract'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 
 afterEach(async () => { await fixture?.close(); fixture = undefined })
 
 describe('administrative owner namespace refusal', () => {
-  it('authenticates the real MASTER and denies owner routes without constructing owner services', { timeout: 30000 }, async () => {
+  it('authenticates the real MASTER and denies owner routes without constructing owner services', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'admin' })
     const { ctx, url, passwords } = fixture
     if (url === undefined) throw new Error('native administration origin required')
@@ -37,7 +38,7 @@ describe('administrative owner namespace refusal', () => {
     expect(ctx.get('apiProxy')).toBeUndefined()
   })
 
-  it('keeps canonical origin, session and mutation fences ahead of the fixed refusal', { timeout: 30000 }, async () => {
+  it('keeps canonical origin, session and mutation fences ahead of the fixed refusal', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'admin', readyUsers: 1 })
     const { ctx, url, passwords, users } = fixture
     if (url === undefined) throw new Error('native administration origin required')

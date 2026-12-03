@@ -13,8 +13,8 @@
     // scripts/client-bundle-purity.spec.ts.
     "types": ["node"]
   },
-  // Files shared with the Node-backed browser fixtures: their pure contract, and the identity setup budget with
-  // the lane-budget parser it reuses.
+  // Files the Host program also compiles: the browser-fixture contract, and the fixture setup budget with the
+  // lane-budget parser and the pnpm helper that parser imports.
   "files": ["examples/web-identity/tests/browser-fixture.contract.ts", "examples/web-identity/tests/setup-budget.ts",
     "scripts/coverage-partitions.ts", "scripts/pnpm-invocation.ts"],
   "include": [

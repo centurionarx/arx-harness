@@ -4,6 +4,7 @@ import type { MockInstance } from 'vitest'
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import { AUTH_COOKIE_NAMES } from '@arx-ai/arx-web-identity/contract'
 import { identityHarness, nextInvalidation } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 let clock: MockInstance<() => number> | undefined
@@ -35,7 +36,7 @@ async function prepared() {
   return { h, a, b, a2, second, near: (milliseconds: number) => { now = deadline + milliseconds } }
 }
 describe('quiet expiry admission and HTTP publication', () => {
-  it('finishes only the expired SID poll through the real timer before the unchanged poll deadline', { timeout: 30000 }, async () => {
+  it('finishes only the expired SID poll through the real timer before the unchanged poll deadline', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, a2, second, near } = await prepared()
     const polls = [nextInvalidation(h.ctx, a.authority.authSessionId), nextInvalidation(h.ctx, a2.authSessionId)]
     const otherAbort = new AbortController()
@@ -60,7 +61,7 @@ describe('quiet expiry admission and HTTP publication', () => {
     finally { otherAbort.abort(); await abandoned }
     expect(await abandoned).toBe('aborted')
   })
-  it('refuses the current admission as well as later admission after an injected native deadline-query failure', { timeout: 30000 }, async () => {
+  it('refuses the current admission as well as later admission after an injected native deadline-query failure', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, b } = await prepared()
     const original = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, 'prepare')!.value as DatabaseSync['prepare']
     const failure = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
