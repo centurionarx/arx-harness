@@ -9,7 +9,7 @@ runs=0; failed=0
 mkdir -p hmr-vitest-failures
 while [ "$(date +%s)" -lt "$end" ]; do
   runs=$((runs + 1))
-  out=$(pnpm exec vitest run packages/boot/app-boot/tests/hmr-config.spec.ts packages/boot/app-boot/tests/user-patches.spec.ts \
+  out=$(NO_COLOR=1 pnpm exec vitest run packages/boot/app-boot/tests/hmr-config.spec.ts packages/boot/app-boot/tests/user-patches.spec.ts \
     -t 'observes add, change, and unlink outside its module roots|watches add, failure, recovery, and removal through transactional HMR' 2>&1)
   if ! echo "$out" | grep -qE 'Tests +2 passed'; then
     failed=$((failed + 1))

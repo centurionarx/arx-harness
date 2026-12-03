@@ -1,0 +1,64 @@
+# Experiment for PR "experiment: HMR exact config poll on macOS" (not for merge).
+# Runs only on pushes to its own branch, so it adds no job to pull requests or master.
+name: Experiment (HMR exact config poll)
+on:
+  push:
+    branches: [experiment/hmr-config-poll]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: hmr exact config poll (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 75
+    env:
+      NO_COLOR: '1'
+      HMR_PROBE_OUT: ${{ github.workspace }}/hmr-probe.jsonl
+      PROBE: packages/boot/app-boot/tests/hmr-first-event.probe.spec.ts
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+      - name: Build library faces
+        run: pnpm run build:lib
+      - name: Real registerConfig, native watcher only vs exact poll, idle
+        run: |
+          HMR_PROBE_SECONDS=150 HMR_PROBE_INTERVAL=1000000000 HMR_PROBE_CONCURRENCY=4 HMR_PROBE_LABEL=native-idle pnpm exec vitest run $PROBE -t "first write"
+          HMR_PROBE_SECONDS=150 HMR_PROBE_INTERVAL=500 HMR_PROBE_CONCURRENCY=4 HMR_PROBE_LABEL=poll500-idle pnpm exec vitest run $PROBE -t "first write"
+      - name: Real registerConfig, native watcher only vs exact poll, CPU load
+        run: |
+          for i in $(seq 6); do (while :; do :; done) & done
+          HMR_PROBE_SECONDS=300 HMR_PROBE_INTERVAL=1000000000 HMR_PROBE_CONCURRENCY=4 HMR_PROBE_LABEL=native-load pnpm exec vitest run $PROBE -t "first write"
+          HMR_PROBE_SECONDS=300 HMR_PROBE_INTERVAL=500 HMR_PROBE_CONCURRENCY=4 HMR_PROBE_LABEL=poll500-load pnpm exec vitest run $PROBE -t "first write"
+          kill $(jobs -p) || true
+      - name: Idle CPU, 1 and 2 configs and a missing parent
+        run: |
+          for iv in 1000000000 500 250; do
+            for sc in "flat 1" "flat 2" "missing 1"; do
+              set -- $sc
+              HMR_PROBE_MODE=cpu HMR_PROBE_SECONDS=60 HMR_PROBE_INTERVAL=$iv HMR_PROBE_SCENARIO=$1 HMR_PROBE_CONFIGS=$2 HMR_PROBE_LABEL=cpu pnpm exec vitest run $PROBE -t "idle CPU"
+            done
+          done
+      - name: Repeat the two Vitest cases under CPU load
+        env:
+          ARX_COVERAGE_TEST_TIMEOUT_MS: '30000'
+        run: |
+          for i in $(seq 6); do (while :; do :; done) & done
+          .github/experiments/hmr-vitest-loop.sh vitest-load 12
+          kill $(jobs -p) || true
+      - name: Summary
+        if: always()
+        run: cat hmr-probe.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: hmr-config-poll
+          path: |
+            hmr-probe.jsonl
+            hmr-vitest-failures/
+          if-no-files-found: warn

@@ -4,7 +4,8 @@ import { ModuleLoader, type ModuleJob, type ResolveResult } from '@arx-ai/cordis
 import type { Include } from '@arx-ai/cordis-plugin-include'
 import { FSWatcher, watch, type ChokidarOptions } from 'chokidar'
 import { dirname, relative, resolve } from 'node:path'
-import { realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { handleError } from './error.ts'
 import type {} from '@arx-ai/cordis-plugin-timer'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -59,6 +60,65 @@ interface ConfigRefresh {
 
 interface ConfigRegistration {
   watcher: FSWatcher
+}
+
+/**
+ * Observable state of one exact config path. Two states are equal only when
+ * presence, inode, size, nanosecond mtime, and (for files up to the hash limit)
+ * a SHA-256 content digest all match, so two writes inside one timestamp tick
+ * or an atomic replace by rename still compare unequal.
+ */
+interface ConfigFileState {
+  exists: boolean
+  ino?: bigint
+  size?: bigint
+  mtimeNs?: bigint
+  digest?: string
+}
+
+/**
+ * Read the comparable state of an exact config path.
+ * @param filename - Absolute config path.
+ * @param hashLimit - Largest size in bytes whose content is hashed; larger files compare by metadata only.
+ * @returns the path's state; a missing path or missing parent is `{ exists: false }`.
+ * @throws any `stat` or read failure other than `ENOENT` and `ENOTDIR`.
+ */
+async function readConfigFileState(filename: string, hashLimit: number): Promise<ConfigFileState> {
+  let stats
+  try {
+    stats = await stat(filename, { bigint: true })
+  } catch (error) {
+    // A missing file or missing parent is a state the poll compares, not a failure.
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { exists: false }
+    throw error
+  }
+  const state: ConfigFileState = { exists: true, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs }
+  if (stats.isFile() && stats.size <= BigInt(hashLimit)) {
+    try {
+      state.digest = createHash('sha256').update(await readFile(filename)).digest('hex')
+    } catch (error) {
+      // Removed between stat and read: the next poll compares the missing state.
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { exists: false }
+      throw error
+    }
+  }
+  return state
+}
+
+/**
+ * Compare two exact config path states.
+ * @param left - Earlier state.
+ * @param right - Later state.
+ * @returns whether no observable field differs.
+ */
+function sameConfigFileState(left: ConfigFileState, right: ConfigFileState): boolean {
+  return left.exists === right.exists
+    && left.ino === right.ino
+    && left.size === right.size
+    && left.mtimeNs === right.mtimeNs
+    && left.digest === right.digest
 }
 
 async function findWatchRoot(filename: string): Promise<{ filename: string; root: string; depth: number }> {
@@ -125,10 +185,15 @@ class Hmr extends Service {
   }
 
   /**
-   * Watch one exact config path outside the configured module roots.
+   * Watch one exact config path outside the configured module roots. Every
+   * add, change, or unlink made after this method resolves reaches `refresh`
+   * on every platform: a native watcher reports changes with low latency, and
+   * a poll of the exact path every `configPollInterval` milliseconds compares
+   * against a state read before the watcher opens, so a change the native
+   * watcher misses while it starts is reported by the next poll.
    * @param filename - Config path, resolved against the HMR base directory.
-   * @param refresh - Refresh callback run serially on add, change, or unlink.
-   * @returns an asynchronous disposer once the exact watch is ready.
+   * @param refresh - Refresh callback run serially on add, change, or unlink; one change can run it more than once.
+   * @returns an asynchronous disposer that stops the poll, closes the watcher, and waits for active work.
    * @throws when HMR is inactive, the path is already registered, or watcher startup fails.
    */
   async registerConfig(filename: string, refresh: () => Promise<void> | void): Promise<() => Promise<void>> {
@@ -136,6 +201,11 @@ class Hmr extends Service {
     filename = resolve(this.baseDir, filename)
     const target = await findWatchRoot(filename)
     const watchFilename = target.filename
+    const { configPollInterval, configHashLimit } = this.config
+    // The baseline is read before the watcher opens and awaited before this
+    // method resolves, so every later write differs from it whether or not the
+    // native watcher is live yet (see vendor/README.md).
+    let baseline = await readConfigFileState(watchFilename, configHashLimit)
     if (this.configs.has(watchFilename)) throw new Error(`config path already registered: ${filename}`)
 
     const { root, depth } = target
@@ -174,7 +244,32 @@ class Hmr extends Service {
 
     try {
       await ready.promise
+      let closed = false
+      let timer: NodeJS.Timeout | undefined
+      let polling: Promise<void> | undefined
+      const poll = async () => {
+        try {
+          const next = await readConfigFileState(watchFilename, configHashLimit)
+          if (closed || sameConfigFileState(baseline, next)) return
+          baseline = next
+          this.refreshConfig(registration, filename, refresh)
+        } catch (error) {
+          this.ctx.logger.warn(error)
+        }
+      }
+      const schedule = () => {
+        timer = setTimeout(() => {
+          polling = poll().finally(() => {
+            polling = undefined
+            if (!closed) schedule()
+          })
+        }, configPollInterval)
+      }
+      schedule()
       return this.ctx.effect(() => async () => {
+        closed = true
+        clearTimeout(timer)
+        await polling
         if (this.configs.get(watchFilename) === registration) this.configs.delete(watchFilename)
         await watcher.close()
         await this.configRefreshes.get(registration)?.running
@@ -555,6 +650,8 @@ namespace Hmr {
     root: string[]
     debounce: number
     ignored: string[]
+    configPollInterval: number
+    configHashLimit: number
   }
 
   export const Config: z<Config> = z.object({
@@ -567,6 +664,8 @@ namespace Hmr {
       'data',
     ]),
     debounce: z.natural().role('ms').default(100),
+    configPollInterval: z.number().step(1).min(1).role('ms').default(500),
+    configHashLimit: z.number().step(1).min(0).default(65536),
   })
   // [arx-harness] vendored modification: removed `.i18n({ 'en-US': enUS, 'zh-CN': zhCN })`
   // and the corresponding `./locales/*.yml` imports, to avoid a runtime YAML import hook
