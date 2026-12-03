@@ -213,7 +213,8 @@ insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly Workspac
  * warning and keeps running; the archive is still written. A subagent child
  * session is only hidden, because its parent owns its lifecycle, the same
  * fence `sessions.cancel` applies. Background subagents of the archived
- * session and its scheduled reminders are not stopped.
+ * session and its scheduled reminders end only when the agent's creator
+ * disposes it, as the API Proxy does after this call.
  * @param sessionId - The session to archive.
  * @returns resolution after durability.
  */

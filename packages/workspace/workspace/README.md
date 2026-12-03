@@ -38,6 +38,6 @@ Independent of live requests: the package never touches a request prefix, so it 
 
 ## Known Limitations and Deferred Work
 
-- Archiving cancels a session's turn but does not dispose its agent, so a continuable background subagent or a scheduled reminder of an archived session can deliver a follow-up that starts a new turn there ([note](../../../.agents/notes/implemented/bug-fix/2026-12-01-archiving-a-session-stops-its-work.md)).
+- The registry cancels an archived session's turn and kills its jobs but cannot dispose its agent, because only the agent's creator holds that capability. Its continuable background subagents and scheduled reminders end only when that creator disposes the agent, as the API Proxy does for `workspace.archiveSession` ([note](../../../.agents/notes/implemented/bug-fix/2026-12-01-archiving-a-session-stops-its-work.md)).
 - Session deletion and destructive folder removal are separate, absent capabilities; Workspace registration deletion never substitutes for either ([decision](../../../.agents/notes/implemented/feature/2026-07-27-workspace-registration-deletion.md)).
 - The header index refreshes at startup and when attach must resolve an uncached persisted id; deletion or cwd damage performed by another process is observed after the next refresh or restart.
