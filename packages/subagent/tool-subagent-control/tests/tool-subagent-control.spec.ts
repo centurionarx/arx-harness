@@ -53,7 +53,11 @@ const testToolSignal = new AbortController().signal
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
 const CASE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 0 ? LANE_TIMEOUT_MS : 5_000
-/** Part of the case budget no wait may spend, so a timed-out wait reports its assertion before the case times out. */
+/**
+ * Part of the case budget no wait may spend, so a timed-out wait reports its
+ * assertion before the case times out when the event loop runs between the
+ * two deadlines; one block that outlasts both may fire the case timer first.
+ */
 const WAIT_MARGIN_MS = Math.floor(CASE_TIMEOUT_MS / 10)
 
 let caseStartedAt = 0
