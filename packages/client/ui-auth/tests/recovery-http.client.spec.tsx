@@ -8,10 +8,11 @@ import { NATIVE_RECOVERY_SCRIPT } from '../../modules/src/client/recovery-script
 import { verifiedComposition } from '../../web/src/composition.ts'
 import { applicationFixture } from './composition.client.ts'
 import { browserFixture, httpBridge } from './http-fixture.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof browserFixture>>
 let bridge: ReturnType<typeof httpBridge>
 const dispose: Array<() => void | Promise<void>> = []
-beforeAll(async () => { fixture = await browserFixture('user'); await fixture.command('set-modules', { index: 0, grants: ['storage'] }) })
+beforeAll(async () => { fixture = await browserFixture('user'); await fixture.command('set-modules', { index: 0, grants: ['storage'] }) }, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(async () => { await fixture.close() })
 afterEach(async () => {
   window.dispatchEvent(new Event('pagehide'))

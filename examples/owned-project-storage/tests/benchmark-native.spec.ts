@@ -12,6 +12,7 @@ import { oneTurnLog } from '../../../packages/session/session-persistence/tests/
 import { nativeSupervisorFixture } from '../../../packages/host/isolated-project-runtime/tests/native-supervisor.ts'
 import * as BrokerHttp from '../../../packages/host/isolated-project-runtime/src/broker-http.ts'
 import { nativeToolRunner } from '../benchmark-native-tools.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../web-identity/tests/setup-budget.ts'
 
 let h: Awaited<ReturnType<typeof storageHarness>>
 let candidate: Awaited<ReturnType<typeof nativeSupervisorFixture>>
@@ -38,7 +39,7 @@ beforeAll(async () => {
         volumePath: provision.volumePath, sessionId: header.id, runtime: h.ctx.isolatedProjectRuntime }))
     }
   }
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(async () => { await baseline?.close(); await h?.close(); await candidate?.close() })
 it.each(['read-file', 'write-file'] as const)('executes %s through the real SDK/Replay/tool-fs in both arms for both USERs',
   async (operation) => {
