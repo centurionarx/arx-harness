@@ -69,9 +69,9 @@ export class ApiRemoteAgentHandles {
    * the subagent continuation manager rather than to the agent's scope; a
    * drain failure is logged and disposal proceeds. Disposal then stops the
    * loop and the jobs and schedules the agent's scope owns, and removes the
-   * session from the live store. A disposal that rejects while the agent is
-   * still live puts the handle back, so a later call can retry. Resolves
-   * without effect when no handle is held for the id.
+   * session from the live store. The handle leaves this store before
+   * disposal starts, so a rejected disposal reaches the caller and is not
+   * retried. Resolves without effect when no handle is held for the id.
    * @param sessionId - the session whose agent is torn down.
    * @returns resolution once the agent is disposed.
    */
@@ -87,14 +87,7 @@ export class ApiRemoteAgentHandles {
         this.#ctx.logger.warn(`session '${sessionId}' continuable subagent teardown failed: ${String(error)}`)
       }
     }
-    try {
-      await handle.dispose()
-    } catch (error: unknown) {
-      if (this.#ctx.agents.get(sessionId) === handle.agent && !this.#handles.has(sessionId)) {
-        this.#handles.set(sessionId, handle)
-      }
-      throw error
-    }
+    await handle.dispose()
   }
 }
 
@@ -136,35 +129,43 @@ export class ApiRemoteArchivedSession extends ApiRemoteSessionNotFound {
   /**
    * Construct the archived-session refusal.
    * @param sessionId - the archived identity.
+   * @param options - the failure of disposing an agent resumed during the archive, as `cause`.
    */
-  constructor(readonly sessionId: SessionId) {
-    super(`session "${sessionId}" is archived`)
+  constructor(readonly sessionId: SessionId, options?: ErrorOptions) {
+    super(`session "${sessionId}" is archived`, options)
   }
 }
 
 /**
- * Resume one cold session unless it is archived. The archive is checked before
- * the resume and again after it, because an archive that lands while the
- * resume is in flight finds no agent to stop; such a resumed agent is disposed
- * before the refusal.
+ * Resume one cold session, then refuse it if it was archived meanwhile.
+ * Callers refuse an already archived session before they start; this check
+ * covers an archive that lands while the resume is in flight, which finds no
+ * agent to stop. The resumed handle is held before the check, so an archive
+ * that lands after it finds the handle in `handles`; a session archived by the
+ * check has its agent disposed before the refusal.
  * @param sessionId - the identity to resume.
  * @param archived - the Host's archive-set membership test, when the Host has one.
  * @param resume - performs the resume and returns the owner handle.
- * @returns the owner handle of the resumed agent.
- * @throws {@link ApiRemoteArchivedSession} when the session is archived before or during the resume.
+ * @param handles - the Host's handle store, which keeps the resumed handle; without it the handle is dropped.
+ * @returns the resumed agent.
+ * @throws {@link ApiRemoteArchivedSession} when the session was archived during the resume,
+ *   with a failed disposal as its `cause`.
  */
 export async function resumeApiRemoteSession(
   sessionId: SessionId,
   archived: ((sessionId: SessionId) => boolean) | undefined,
   resume: () => Promise<AgentHandle>,
-): Promise<AgentHandle> {
-  if (archived?.(sessionId) === true) throw new ApiRemoteArchivedSession(sessionId)
+  handles?: ApiRemoteAgentHandles,
+): Promise<Agent> {
   const handle = await resume()
-  if (archived?.(sessionId) === true) {
-    await handle.dispose()
-    throw new ApiRemoteArchivedSession(sessionId)
+  const agent = handles === undefined ? handle.agent : handles.retain(handle)
+  if (archived?.(sessionId) !== true) return agent
+  try {
+    await (handles === undefined ? handle.dispose() : handles.dispose(sessionId))
+  } catch (error: unknown) {
+    throw new ApiRemoteArchivedSession(sessionId, { cause: error })
   }
-  return handle
+  throw new ApiRemoteArchivedSession(sessionId)
 }
 
 /** Session identity whose lifecycle belongs to subagent routing. */
@@ -289,12 +290,11 @@ export function createApiRemoteAgentResolver(
             && hasApiRemoteSubagentOwner(ctx, publishedSession, publishedAgent)) {
             throw new ApiRemoteSubagentSessionOwnership(sessionId)
           }
-          const handle = await resumeApiRemoteSession(sessionId, options.archived, () => ctx.agents.resume({
+          return await resumeApiRemoteSession(sessionId, options.archived, () => ctx.agents.resume({
             resumeSessionId: sessionId,
             ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions() },
             ...setup === undefined ? {} : { setup },
-          }))
-          return options.handles === undefined ? handle.agent : options.handles.retain(handle)
+          }), options.handles)
         } finally {
           resumes.delete(sessionId)
         }

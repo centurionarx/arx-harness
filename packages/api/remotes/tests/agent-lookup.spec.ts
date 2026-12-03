@@ -270,24 +270,7 @@ describe('API Remote agent handles', () => {
     await ctx.fiber.dispose()
   })
 
-  it('keeps the handle of a live agent whose disposal failed, so a later dispose retries', async () => {
-    const ctx = await createContext()
-    const handles = new ApiRemoteAgentHandles(ctx)
-    const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid('stuck'), { meta: { cwd: '/proj' } }))
-    ctx.agents.register(agent)
-    const dispose = vi.fn()
-      .mockRejectedValueOnce(new Error('loop stuck'))
-      .mockResolvedValueOnce(undefined)
-    handles.retain({ agent, dispose })
-
-    await expect(handles.dispose(sid('stuck'))).rejects.toThrow('loop stuck')
-    await handles.dispose(sid('stuck'))
-    await handles.dispose(sid('stuck'))
-    expect(dispose).toHaveBeenCalledTimes(2)
-    await ctx.fiber.dispose()
-  })
-
-  it('drops the handle of a failed disposal whose agent already left the registry', async () => {
+  it('reports a rejected disposal once and does not retry it', async () => {
     const ctx = await createContext()
     const handles = new ApiRemoteAgentHandles(ctx)
     const agent = stubAgent(ctx.extend(), ctx.sessions.create(sid('gone'), { meta: { cwd: '/proj' } }))
@@ -297,6 +280,26 @@ describe('API Remote agent handles', () => {
     await expect(handles.dispose(sid('gone'))).rejects.toThrow('late failure')
     await handles.dispose(sid('gone'))
     expect(dispose).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps the archived refusal when disposing the agent resumed during the archive fails', async () => {
+    const ctx = await createContext()
+    const sessionId = sid('archived-dispose-fails')
+    const meta = header(sessionId)
+    provideSession(ctx, meta, () => Promise.resolve({ meta, events: [] }))
+    let archived = false
+    vi.spyOn(ctx.agents, 'resume').mockImplementation(() => {
+      archived = true
+      return Promise.resolve({
+        agent: stubAgent(ctx.extend(), ctx.sessions.create(sessionId, { meta: { cwd: '/proj' } })),
+        dispose: () => Promise.reject(new Error('loop stuck')),
+      })
+    })
+
+    expect(await createApiRemoteAgentResolver(ctx, { archived: () => archived })(sessionId)).toEqual({
+      error: { code: 'session-not-found', message: 'session "archived-dispose-fails" is archived', details: { sessionId } },
+    })
     await ctx.fiber.dispose()
   })
 })

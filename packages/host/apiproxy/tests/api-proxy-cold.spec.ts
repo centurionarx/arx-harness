@@ -403,6 +403,25 @@ describe('Remote Agent and Session lookup policy', () => {
     expect(resume).not.toHaveBeenCalled()
   })
 
+  it('refuses an explicit-id create of an archived session that has no log', async () => {
+    const ctx = new Context()
+    const sessionId = sid('session-archived-blank')
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [sessionId] } as never)
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(UserQuestionService)
+    ctx.provide('sessionPersistence', { list: () => Promise.resolve([]), locate: () => undefined } as never)
+    const create = vi.spyOn(ctx.agents, 'create')
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+
+    expect((await api.sessions.create(request({ sessionId, cwd: '/proj' }))).result).toEqual({
+      ok: false,
+      error: { code: 'session-not-found', message: `session "${sessionId}" is archived`, details: { sessionId } },
+    })
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('preserves the subagent ownership fence for cold and live Remote lookups', async () => {
     const ctx = new Context()
     provideEmptyArchive(ctx)

@@ -108,6 +108,7 @@ import { UserQuestionError } from '@arx-ai/arx-user-questions'
 import { DirectoryPickerError } from '@arx-ai/arx-host-directory-picker'
 import {
   ApiRemoteAgentHandles,
+  ApiRemoteArchivedSession as ArchivedSession,
   ApiRemoteSessionNotFound as SessionNotFound,
   ApiRemoteSubagentSessionOwnership as SubagentSessionOwnership,
   API_REMOTE_FORWARDED_EVENTS,
@@ -1674,6 +1675,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           throw new SubagentSessionOwnership(sessionId)
         }
         if (live !== undefined) return live
+        // An archived identity gets no new or resumed agent, whether or not it has a log.
+        if (isArchived(sessionId)) throw new ArchivedSession(sessionId)
 
         const persistence = checkPersistedIdentity ? ctx.get('sessionPersistence') : undefined
         const stored = persistence === undefined
@@ -1699,11 +1702,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           // rebuilding it differently would replay tool calls the model can no
           // longer make.
           const setup = (await composeAgent(storedPreset)).setup
-          return agentHandles.retain(await resumeApiRemoteSession(sessionId, isArchived, () => ctx.agents.resume({
+          return await resumeApiRemoteSession(sessionId, isArchived, () => ctx.agents.resume({
             resumeSessionId: sessionId,
             agentOptions: agentOptions(),
             setup,
-          })))
+          }), agentHandles)
         }
 
         try {
