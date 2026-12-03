@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 let clock: MockInstance<() => number> | undefined
@@ -35,7 +36,7 @@ async function prepared() {
   return { h, a, b, a2, second, near: (milliseconds: number) => { now = deadline + milliseconds } }
 }
 describe('native quiet authentication expiry', () => {
-  it('durably revokes only the due SID without new traffic and waits for its real public listener', { timeout: 30000 }, async () => {
+  it('durably revokes only the due SID without new traffic and waits for its real public listener', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, b, a2, second, near } = await prepared()
     const observed: string[] = [], barrier = new Promise<void>((resolve) => { release = resolve })
     const userRevision = a.authority.revision
@@ -67,7 +68,7 @@ describe('native quiet authentication expiry', () => {
     await closing
     fixture = undefined
   })
-  it('fails admission closed after a real expiry listener rejects, without revoking a different SID', { timeout: 30000 }, async () => {
+  it('fails admission closed after a real expiry listener rejects, without revoking a different SID', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, b, near } = await prepared()
     let entered = false
     h.ctx.on('web-identity/session-expired', () => { entered = true; throw new Error('fixture quiescence rejected') })
@@ -79,7 +80,7 @@ describe('native quiet authentication expiry', () => {
     expect(stored(a.authority).revoked).toBe(1)
     expect(stored(b.authority).revoked).toBe(0)
   })
-  it('rechecks durable deadlines after a backwards wall-clock adjustment rather than expiring early', { timeout: 30000 }, async () => {
+  it('rechecks durable deadlines after a backwards wall-clock adjustment rather than expiring early', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, near } = await prepared()
     const observed: string[] = []
     h.ctx.on('web-identity/session-expired', (_userId, sid) => { observed.push(sid) })

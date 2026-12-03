@@ -7,12 +7,13 @@ import { parseCreatedProject, parseProjectsPage } from '@arx-ai/arx-project-stor
 import { BrowserAuthClient, readAuthSession } from '../src/browser.ts'
 import { applicationFixture } from './composition.client.ts'
 import { browserFixture, httpBridge } from './http-fixture.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let prepared: Awaited<ReturnType<typeof browserFixture>>
 beforeEach(async () => {
   const name = expect.getState().currentTestName ?? ''
   prepared = await browserFixture(name.includes('MASTER trees') || name.includes('first password') || name.includes('active admin recovery') ? 'admin' : 'user',
     name.includes('first password'))
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 const disposers: Array<() => void | Promise<void>> = []
 afterEach(async () => {
   for (const dispose of disposers.splice(0).reverse()) await dispose()

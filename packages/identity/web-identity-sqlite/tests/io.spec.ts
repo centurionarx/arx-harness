@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return { ...actual, lstat: vi.fn(actual.lstat) }
@@ -8,7 +9,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 describe('native identity database filesystem faults', () => {
-  it('preserves a real access failure instead of treating it as an absent database eligible for initialization', { timeout: 30000 }, async () => {
+  it('preserves a real access failure instead of treating it as an absent database eligible for initialization', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ bootstrap: false, delivery: false })
     const { paths } = fixture
     await fixture.close(false)

@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { identityHarness, nextInvalidation } from '../../../../examples/web-identity/tests/harness.ts'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER, parseModuleCatalog, parseAdminUserList } from '@arx-ai/arx-web-identity/contract'
 import IdentityApi from '../src/index.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 describe('closed native administration and HTTP failure budgets', () => {
-  it('executes every advertised admin action while rejecting uncontrolled account fields', { timeout: 30000 }, async () => {
+  it('executes every advertised admin action while rejecting uncontrolled account fields', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'admin' })
     const { ctx, url, deliveries, passwords } = fixture
     const login = await ctx.webIdentity.login('arxadmin', passwords.master, 'admin')
@@ -55,7 +56,7 @@ describe('closed native administration and HTTP failure budgets', () => {
     for (const body of ['{invalid', '[]'])
       expect((await fetch(url! + '/auth/password/reset', { method: 'POST', headers: { origin: url!, [AUTH_HEADER]: '1', 'Content-Type': 'application/json' }, body })).status).toBe(400)
   })
-  it('enforces configuration and bounded maps using the actual authority and Node carrier', { timeout: 30000 }, async () => {
+  it('enforces configuration and bounded maps using the actual authority and Node carrier', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'user', readyUsers: 1 })
     const { ctx, url, users } = fixture, a = users[0]!
     const api = ctx.webIdentityApi as IdentityApi

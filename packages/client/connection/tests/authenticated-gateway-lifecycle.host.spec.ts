@@ -8,7 +8,7 @@ import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER, WebIdentityError } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { supervisorFixture } from '../../../host/isolated-project-runtime/tests/supervisor.ts'
 import { AuthenticatedGateway, authenticationProblem } from '../src/authenticated-gateway.ts'
 import { WebSocketDownlinks } from '../src/websocket-downlink.ts'
@@ -60,7 +60,7 @@ describe('authenticated gateway lifecycle', () => {
       handler: (req, socket, head) => f.gateway.upgrade('mux', req, socket, head) })
     try { expect(await refusal(f.url!.replace('http:', 'ws:') + '/carrier', f.headers)).toBe(503) }
     finally { unregister(); await f.gateway.close() }
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('requires upgrades for each native event stream and refuses the real administrative audience', async () => {
     const f = await fixture()
@@ -72,7 +72,7 @@ describe('authenticated gateway lifecycle', () => {
     const admin = await fixture('admin')
     expect((await admin.gateway.fetch(request(admin.url! + '/api/host.describe', admin.headers))).status).toBe(403)
     await f.gateway.close(); await admin.gateway.close()
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('does not dispatch a request authenticated just before gateway shutdown', async () => {
     const f = await fixture()
@@ -91,7 +91,7 @@ describe('authenticated gateway lifecycle', () => {
     await f.gateway.close()
     release()
     expect((await response).status).toBe(503)
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('refuses an upgrade when shutdown starts after its last authority validation', async () => {
     const supervisor = await supervisorFixture()
@@ -121,7 +121,7 @@ describe('authenticated gateway lifecycle', () => {
       expect(stream).not.toHaveBeenCalled()
       expect(supervisor.operations.size).toBe(0)
     } finally { unregister(); await closing; await gateway.close() }
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('awaits real stream shutdown once and reports an injected post-cleanup disposal failure', async () => {
     const supervisor = await supervisorFixture()
@@ -164,7 +164,7 @@ describe('authenticated gateway lifecycle', () => {
       expect(supervisor.operations.size).toBe(0)
       await expect(gateway.close()).rejects.toThrow('Authenticated downlink disposal failed')
     } finally { socket.terminate(); unregister() }
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('refuses a real authenticated WebSocket when its provider fails unexpectedly', async () => {
     const f = await fixture()
@@ -177,7 +177,7 @@ describe('authenticated gateway lifecycle', () => {
       handler: (req, socket, head) => f.gateway.upgrade('mux', req, socket, head) })
     try { expect(await refusal(f.url!.replace('http:', 'ws:') + '/carrier', f.headers)).toBe(503) }
     finally { unregister(); await f.gateway.close() }
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('does not reflect arbitrary exception text and folds unsupported status codes', async () => {
     const unknown = authenticationProblem(new Error('fixture-secret-must-not-be-reflected'))

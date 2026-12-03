@@ -8,6 +8,7 @@ import Journal from '@arx-ai/arx-identity-authority-journal'
 import Identity from '../src/index.ts'
 import type { Config } from '../src/index.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let ctx: Context | undefined, fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await ctx?.fiber.dispose(); ctx = undefined; await fixture?.close(); fixture = undefined })
 function configuration(paths: Awaited<ReturnType<typeof identityHarness>>['paths']): Config {
@@ -28,7 +29,7 @@ async function load(paths: Awaited<ReturnType<typeof identityHarness>>['paths'],
   }
 }
 describe('identity projection closed configuration and recovery', () => {
-  it('requires an explicit bounded idle policy even for a directly constructed provider', { timeout: 30000 }, async () => {
+  it('requires an explicit bounded idle policy even for a directly constructed provider', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     for (const sessionIdleTtlMs of [0, 999, 86400001, Number.NaN, Number.POSITIVE_INFINITY, 1000.5]) {
       const independent = new Context()
@@ -39,7 +40,7 @@ describe('identity projection closed configuration and recovery', () => {
       finally { await independent.fiber.dispose() }
     }
   })
-  it('validates the configured bootstrap account and creates exactly those identifiers', { timeout: 30000 }, async () => {
+  it('validates the configured bootstrap account and creates exactly those identifiers', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ bootstrap: false })
     for (const bootstrapAccount of [{ username: 'x', email: 'root@fixture.test' }, { username: 'operator', email: 'not-an-email' }]) {
       const independent = new Context()
@@ -65,7 +66,7 @@ describe('identity projection closed configuration and recovery', () => {
     ctx = await load(paths, { bootstrapAccount: { username: 'second-root', email: 'second@fixture.test' } })
     await expect(ctx.webIdentity.bootstrapMaster(password)).rejects.toMatchObject({ code: 'AUTH_BOOTSTRAP_COLLISION' })
   })
-  it('trims the configured bootstrap identifiers, logs in by email key and refuses a missing bootstrapAccount at load', { timeout: 30000 }, async () => {
+  it('trims the configured bootstrap identifiers, logs in by email key and refuses a missing bootstrapAccount at load', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ bootstrap: false })
     const { paths } = fixture
     await fixture.close(false)
@@ -81,7 +82,7 @@ describe('identity projection closed configuration and recovery', () => {
       .toEqual([{ username: 'Operator.Root', username_key: 'operator.root', email: 'Root@Fixture.test', email_key: 'root@fixture.test' }])
     db.close()
   })
-  it('rejects unsafe catalogs, origins, filesystem placement and public storage', { timeout: 30000 }, async () => {
+  it('rejects unsafe catalogs, origins, filesystem placement and public storage', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     const { paths } = fixture
     await fixture.close(false)
@@ -121,7 +122,7 @@ describe('identity projection closed configuration and recovery', () => {
     await rename(saved, paths.database)
     await expect(load(paths, { path: join(paths.state, 'missing.sqlite') })).rejects.toMatchObject({ code: 'AUTH_SCHEMA' })
   })
-  it('rejects a database whose directory is not a directory before reading its access', { timeout: 30000 }, async () => {
+  it('rejects a database whose directory is not a directory before reading its access', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     const { paths } = fixture
     await fixture.close(false)
@@ -130,7 +131,7 @@ describe('identity projection closed configuration and recovery', () => {
     await expect(load(paths, { path: join(file, 'identity.sqlite') }))
       .rejects.toMatchObject({ code: 'AUTH_CONFIGURATION', message: 'Private identity directory required' })
   })
-  it('refuses a database ahead of authority, same-head hash mismatch or changed prefix', { timeout: 30000 }, async () => {
+  it('refuses a database ahead of authority, same-head hash mismatch or changed prefix', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     const { paths } = fixture
     await fixture.close(false)
@@ -150,7 +151,7 @@ describe('identity projection closed configuration and recovery', () => {
     prefix.close()
     await expect(load(paths)).rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE' })
   })
-  it('uses optional constructor defaults without a second auth implementation and refuses stale live projection', { timeout: 30000 }, async () => {
+  it('uses optional constructor defaults without a second auth implementation and refuses stale live projection', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     const { paths, passwords } = fixture
     await fixture.close(false)
@@ -182,7 +183,7 @@ describe('identity projection closed configuration and recovery', () => {
     await provider.logout(fresh)
     await expect(provider.revalidate(fresh)).rejects.toMatchObject({ status: 401 })
   })
-  it('keeps durable intent closed after SQLite lock failure and replays before allowing administration', { timeout: 30000 }, async () => {
+  it('keeps durable intent closed after SQLite lock failure and replays before allowing administration', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()
     const { paths, master, passwords } = fixture
     const blocker = new DatabaseSync(paths.database)

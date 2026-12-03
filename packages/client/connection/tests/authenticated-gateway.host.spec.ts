@@ -7,7 +7,7 @@ import WebSocket from 'ws'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER } from '@arx-ai/arx-web-identity'
-import { storageHarness } from '../../../identity/project-storage/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { supervisorFixture } from '../../../host/isolated-project-runtime/tests/supervisor.ts'
 import * as Connection from '../src/index.ts'
 
@@ -121,7 +121,7 @@ describe('authenticated Connection composed with native providers', () => {
     expect(envelopeField(await accepted.json(), 'result')).toEqual({ ok: true, value: { isolated: true } })
     expect(f.supervisor.accepted).toHaveLength(1)
     expect(hostCalls).toBe(0)
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('keeps an unconfigured isolated endpoint unavailable rather than selecting an operator handler', async () => {
     const f = await setup(false)
@@ -132,7 +132,7 @@ describe('authenticated Connection composed with native providers', () => {
     expect(await response.json()).toEqual({ error: { code: 'RUNTIME_UNAVAILABLE', message: 'Request unavailable' } })
     expect(hostCalls).toBe(0)
     expect(f.supervisor.accepted).toEqual([])
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 
   it('seals both WebSocket handshakes and closes owner streams after awaited revocation', async () => {
     const f = await setup()
@@ -163,5 +163,5 @@ describe('authenticated Connection composed with native providers', () => {
     await closed
     expect(f.supervisor.operations.size).toBe(0)
     expect((await f.post('host.describe')).status).toBe(401)
-  }, 30000)
+  }, HARNESS_SETUP_TIMEOUT_MS)
 })

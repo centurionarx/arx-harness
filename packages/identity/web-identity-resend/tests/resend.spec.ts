@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Adapter from '../src/index.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
 import { ResendIdentityDelivery } from '../src/index.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.unstubAllGlobals(); await fixture?.close(); fixture = undefined })
 const mail = { operationId: 'fixture-operation', to: 'user@fixture.test', purpose: 'reset' as const,
@@ -32,7 +33,7 @@ describe('Resend delivery boundary without real email', () => {
     await expect(sender.send({ ...mail, expiresAt: 0 }, new AbortController().signal)).rejects.toMatchObject({ code: 'AUTH_DELIVERY' })
     expect(fetcher).not.toHaveBeenCalled()
   })
-  it('loads the delivery consumer through real Cordis using only synthetic private key material', { timeout: 30000 }, async () => {
+  it('loads the delivery consumer through real Cordis using only synthetic private key material', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ id: 'fixture-delivery-id' }), { status: 200 }))
     vi.stubGlobal('fetch', fetcher)
     fixture = await identityHarness({ delivery: false })
@@ -54,7 +55,7 @@ describe('Resend delivery boundary without real email', () => {
     expect(body.text).toContain('#invite=')
     expect(body.to).toEqual(['recipient@fixture.test'])
   })
-  it('rejects ambient keys, public permissions, symlinks and malformed private configuration', { timeout: 30000 }, async () => {
+  it('rejects ambient keys, public permissions, symlinks and malformed private configuration', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ delivery: false })
     const { ctx, paths } = fixture, key = join(paths.keyRoot, 'resend-test.key')
     await writeFile(key, 'invalid', { mode: 0o600 })

@@ -2,6 +2,7 @@ import type { Context } from '@arx-ai/cordis'
 import { SessionId } from '@arx-ai/arx-session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 function barrier() {
@@ -10,7 +11,7 @@ function barrier() {
   return { promise, release }
 }
 describe('native writer and lifecycle quiescence', () => {
-  it('lets queued owner work reject and fresh writers progress before restore acknowledges quiescence', { timeout: 30000 }, async () => {
+  it('lets queued owner work reject and fresh writers progress before restore acknowledges quiescence', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1 })
     const { ctx, users } = fixture, a = users[0]!, provider = ctx.webIdentity
     const project = await provider.createProject(a.authority), scope = await provider.createWorkspace(a.authority, project)
@@ -44,7 +45,7 @@ describe('native writer and lifecycle quiescence', () => {
       off()
     }
   })
-  it('drains a started durable commit and rejects queued admissions while provider disposal waits for quiescence', { timeout: 30000 }, async () => {
+  it('drains a started durable commit and rejects queued admissions while provider disposal waits for quiescence', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1 })
     const { ctx, users } = fixture, a = users[0]!, provider = ctx.webIdentity, journal = ctx.identityAuthorityJournal
     const project = await provider.createProject(a.authority), scope = await provider.createWorkspace(a.authority, project)
@@ -102,7 +103,7 @@ describe('native writer and lifecycle quiescence', () => {
 
 describe('caller cancellation before durable owner registration', () => {
   it('rejects cancelled admissions while completing an ownership commit once journal append has started',
-    { timeout: 30000 }, async () => {
+    { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
       fixture = await identityHarness({ readyUsers: 1 })
       const user = fixture.users[0]
       if (user === undefined) throw new Error('ready USER fixture missing')
