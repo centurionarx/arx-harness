@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   guardCreateFailureOnce: undefined as Error | undefined,
   lockWriteFailure: undefined as Error | undefined,
   lockCloseFailure: undefined as Error | undefined,
+  /** Holds the next lock create's close until it resolves, as a scanner that inspects a new file does. */
+  lockCloseGate: undefined as Promise<void> | undefined,
   lockRemoveFailure: undefined as Error | undefined,
   selfStatus: undefined as string | Error | undefined,
   /** Results for the next reads of a `.lock` path, consumed in order before the real file; a function runs at its read. */
@@ -49,6 +51,15 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (flags === 'wx' && name.endsWith('.lock') && failure !== undefined) {
         state.lockWriteFailure = undefined
         handle.writeFile = async () => { throw failure }
+      }
+      const gate = state.lockCloseGate
+      if (flags === 'wx' && name.endsWith('.lock') && gate !== undefined) {
+        state.lockCloseGate = undefined
+        const close = handle.close.bind(handle)
+        handle.close = async () => {
+          await gate
+          await close()
+        }
       }
       const closeFailure = state.lockCloseFailure
       if (flags === 'wx' && name.endsWith('.lock') && closeFailure !== undefined) {
@@ -98,6 +109,7 @@ afterEach(() => {
   state.guardCreateFailureOnce = undefined
   state.lockWriteFailure = undefined
   state.lockCloseFailure = undefined
+  state.lockCloseGate = undefined
   state.lockRemoveFailure = undefined
   state.selfStatus = undefined
   state.lockReads = []
@@ -674,6 +686,24 @@ describe('acquireFileLease', () => {
     await lease.release()
     const next = await acquireFileLease(target)
     await next.release()
+  })
+
+  it('names this process as the holder of a lease it is still creating', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    let finishClose = (): void => {}
+    state.lockCloseGate = new Promise<void>((resolve) => { finishClose = resolve })
+    const creating = acquireFileLease(target)
+    // The record is complete on disk while its creator's close is still pending.
+    while (!(await readFile(`${target}.lock`, 'utf8').catch(() => '')).endsWith('\n')) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: true } })
+    finishClose()
+    const lease = await creating
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
   })
 
   it('names this process as the holder of a lease whose release failed', async () => {

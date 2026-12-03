@@ -661,27 +661,24 @@ describe('SessionLeases', () => {
     await leases.pin(first, join(root, 'first.jsonl'))
     await leases.pin(second, join(root, 'second.jsonl'))
     const slots = (leases as unknown as { slots: Map<SessionId, { lease: FileLease }> }).slots
-    const firstLease = slots.get(first)?.lease
-    const secondLease = slots.get(second)?.lease
-    if (firstLease === undefined || secondLease === undefined) throw new Error('both sessions hold a lease')
-    // The first release finishes only once the second has started. A close that releases in turn never starts the
-    // second, so the test fails at its timeout.
-    let secondStarted = (): void => {}
-    const started = new Promise<void>((resolve) => { secondStarted = resolve })
-    const releaseFirst = firstLease.release.bind(firstLease)
-    firstLease.release = async () => {
-      await started
-      await releaseFirst()
-    }
-    const releaseSecond = secondLease.release.bind(secondLease)
-    secondLease.release = async () => {
-      secondStarted()
-      await releaseSecond()
+    // Each release finishes only once every release has started, so a close that releases one session at a time, in
+    // any order, never finishes and the test fails at its timeout.
+    let allStarted = (): void => {}
+    const started = new Promise<void>((resolve) => { allStarted = resolve })
+    let starts = 0
+    for (const id of [first, second]) {
+      const lease = slots.get(id)?.lease
+      if (lease === undefined) throw new Error(`session "${id}" holds a lease`)
+      const release = lease.release.bind(lease)
+      lease.release = async () => {
+        starts += 1
+        if (starts === 2) allStarted()
+        await started
+        await release()
+      }
     }
 
-    const closing = leases.close()
-    await started
-    await closing
+    await leases.close()
     expect(await readdir(root)).toEqual([])
   })
 
