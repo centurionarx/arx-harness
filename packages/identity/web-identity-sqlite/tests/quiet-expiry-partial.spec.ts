@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 let clock: MockInstance<() => number> | undefined
@@ -36,7 +37,7 @@ async function prepared() {
   return { h, a, b, a2, second, near: (milliseconds: number) => { now = deadline + milliseconds } }
 }
 describe('partial native quiet expiry durability failure', () => {
-  it('quiesces the durable prefix and awaits unavailable-provider disposal before closing', { timeout: 30000 }, async () => {
+  it('quiesces the durable prefix and awaits unavailable-provider disposal before closing', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, b, a2, near } = await prepared()
     const nativeAppend = h.ctx.identityAuthorityJournal.append.bind(h.ctx.identityAuthorityJournal)
     let attempted = 0
@@ -76,7 +77,7 @@ describe('partial native quiet expiry durability failure', () => {
     await closing
     fixture = undefined
   })
-  it('attempts every account disposal and keeps admission closed when one disposal listener rejects', { timeout: 30000 }, async () => {
+  it('attempts every account disposal and keeps admission closed when one disposal listener rejects', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     const { h, a, b, near } = await prepared()
     const disposed: string[] = [], barrier = new Promise<void>((resolve) => { release = resolve })
     h.ctx.on('web-identity/session-expired', () => { throw new Error('fixture expiry listener rejected') })

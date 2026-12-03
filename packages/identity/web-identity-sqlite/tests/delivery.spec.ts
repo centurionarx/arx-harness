@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
 import type { IdentityDelivery, IdentityDeliveryProvider } from '@arx-ai/arx-web-identity'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { vi.restoreAllMocks(); await fixture?.close(); fixture = undefined })
 function rendezvous() {
@@ -12,7 +13,7 @@ function rendezvous() {
   return { provider, entered, release }
 }
 describe('encrypted outbox race and disposal boundaries', () => {
-  it('rechecks cancellation and cipher presence, rejects duplicate providers and stops an aborted courier', { timeout: 30000 }, async () => {
+  it('rechecks cancellation and cipher presence, rejects duplicate providers and stops an aborted courier', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 2 })
     const { ctx, paths, master, users } = fixture, a = users[0]!, b = users[1]!
     await expect(async () => ctx.webIdentity.registerDelivery({ async send() { return { providerId: 'duplicate' } } })).rejects.toMatchObject({ code: 'AUTH_CONFIGURATION' })
@@ -79,7 +80,7 @@ describe('encrypted outbox race and disposal boundaries', () => {
       db.close()
     }
   })
-  it('aborts active external delivery on deadline, caller abort and disposal without resurrecting secret payloads', { timeout: 30000 }, async () => {
+  it('aborts active external delivery on deadline, caller abort and disposal without resurrecting secret payloads', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ readyUsers: 1, identityConfig: { deliveryTimeoutMs: 10 } })
     const { ctx, paths, users } = fixture, a = users[0]!
     fixture.unregisterDelivery()

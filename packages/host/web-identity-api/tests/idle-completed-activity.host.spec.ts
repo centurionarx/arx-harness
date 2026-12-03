@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER } from '@arx-ai/arx-web-identity'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 let release: (() => void) | undefined
@@ -94,7 +95,7 @@ it('renews each exact successful administration route once while GET, invalid an
   expect((await own.send('/admin/unknown', {})).status).toBe(404)
   expect(own.deadlines()).toEqual(renewed)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(head)
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 it('does not renew or publish an admin result when logout precedes completed activity', async () => {
   const own = await adminActivityFixture(), entered = Promise.withResolvers<undefined>(), retained = Promise.withResolvers<undefined>()
@@ -117,7 +118,7 @@ it('does not renew or publish an admin result when logout precedes completed act
   expect(await result.value.json()).toMatchObject({ error: { code: 'AUTH_INVALID' } })
   expect(own.deadlines()).toEqual(own.initial)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(head)
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 function retainedActivity(own: Awaited<ReturnType<typeof adminActivityFixture>>) {
   const entered = Promise.withResolvers<undefined>(), retained = Promise.withResolvers<undefined>()
@@ -152,7 +153,7 @@ it('rechecks admin authority after an awaited durable renewal before returning a
   expect(await result.value.json()).toMatchObject({ error: { code: 'AUTH_INVALID' } })
   expect(own.deadlines()).toEqual(renewed)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(head)
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 type NodeIdentityApi = { handle(request: IncomingMessage, response: ServerResponse): Promise<void> }
 it('rechecks the real Node connection signal after awaited durable activity when the HTTP caller closes', async () => {
@@ -177,7 +178,7 @@ it('rechecks the real Node connection signal after awaited durable activity when
   await completed.promise
   expect(own.deadlines()).toEqual(renewed)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(head)
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)
 
 it('rechecks the API provider lifetime after awaited durable activity before publishing the committed action', async () => {
   const own = await adminActivityFixture(), held = retainedActivity(own), api = own.h.ctx.webIdentityApi
@@ -199,4 +200,4 @@ it('rechecks the API provider lifetime after awaited durable activity before pub
   expect(Object.keys(body)).toEqual(['error'])
   expect(own.deadlines()).toEqual(renewed)
   expect(own.h.ctx.webIdentity.authorityHead).toEqual(head)
-}, 30000)
+}, HARNESS_SETUP_TIMEOUT_MS)

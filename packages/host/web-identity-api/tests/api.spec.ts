@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { identityHarness, nextInvalidation } from '../../../../examples/web-identity/tests/harness.ts'
 import { AUTH_COOKIE_NAMES, AUTH_HEADER, CSRF_HEADER, parseAuthState, parseAuthInvalidation } from '@arx-ai/arx-web-identity/contract'
 import { identityProblem } from '../src/index.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof identityHarness>> | undefined
 afterEach(async () => { await fixture?.close(); fixture = undefined })
 describe('native identity HTTP real composition', () => {
   it('keeps failures safe', () => { expect(identityProblem(new Error('fixture-private-value'))).toEqual({ status: 500, body: { error: { code: 'AUTH_INTERNAL', message: 'Identity request unavailable' } } }) })
-  it('enforces first password, origin/CSRF, audience, closed admin and independent invalidation', { timeout: 30000 }, async () => {
+  it('enforces first password, origin/CSRF, audience, closed admin and independent invalidation', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness({ api: 'admin', bootstrap: false })
     const { ctx, url, deliveries } = fixture
     const temporary = 'Temporary-fixture-' + 't'.repeat(20), changed = 'Changed-fixture-' + 'c'.repeat(20)

@@ -8,12 +8,13 @@ import { waitFor } from '@testing-library/react'
 import { AUTH_HEADER, parseAuthState } from '@arx-ai/arx-web-identity/contract'
 import { BrowserAuthClient, readAuthSession, authComposition, type AuthBoundary, type AuthRevocationHandoff } from '../src/browser.ts'
 import { browserFixture, httpBridge } from './http-fixture.client.ts'
+import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 let fixture: Awaited<ReturnType<typeof browserFixture>>
 const cleanup: Array<() => void | Promise<void>> = []
 beforeAll(async () => {
   fixture = await browserFixture('user')
   await fixture.command('set-modules', { index: 0, grants: ['storage'] })
-})
+}, HARNESS_SETUP_TIMEOUT_MS)
 afterAll(async () => { await fixture.close() })
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
