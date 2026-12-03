@@ -35,7 +35,7 @@ import {
 } from './zstd.ts'
 import { readRawPage as readBoundedRawPage } from './raw-page.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
-import { SessionLeaseError, SessionLeases } from './lease.ts'
+import { SessionLeaseError, SessionLeases, type LeftLog } from './lease.ts'
 
 export type { JsonlCompression } from './format.ts'
 export { SessionLeaseError } from './lease.ts'
@@ -98,6 +98,12 @@ export interface Config {
 /** Run a new log's publication under its writer lease, after its directory exists. */
 type LeasedPublication = (publish: () => Promise<void>) => Promise<void>
 
+/** The read that produced a torn marker: the log revision and the complete events before the torn tail. */
+interface TornRead {
+  readonly revision: PersistenceRevision
+  readonly storedLength: number
+}
+
 /** Opaque coordinator token for replacing bytes recovered from a torn frame. */
 interface JsonlTornMarker {
   truncateTo: number
@@ -143,9 +149,10 @@ function isENOENT(error: unknown): boolean {
  * `ctx.sessionPersistence` and (via the coordinator) installs the write-path
  * listeners. Its torn-tail marker carries the byte offset and any events
  * recovered from an incomplete final Zstandard frame. Every write and
- * preparation holds the session's writer lease (`<log>.lock`); disposal
- * releases it once the disposed Session's final events are durable, and
- * {@link close} releases every lease.
+ * preparation holds the session's writer lease (`<log>.lock`). A preparation
+ * or a live Session keeps it, disposal releases it once the disposed Session's
+ * final events are durable, a write that nothing else needs releases it when
+ * it ends, and {@link close} releases every lease.
  */
 export class JsonlSessionPersistence extends SessionPersistence implements PersistenceBackend<JsonlTornMarker> {
   override readonly supportsRawArtifacts = true
@@ -177,8 +184,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private coordinator: PersistenceCoordinator<JsonlTornMarker>
   private rootEncodingCheck: Promise<void> | undefined
   private readonly leases: SessionLeases
-  /** The log revision each torn marker was read from; a repair applies only to that revision. */
-  private readonly tornRevisions = new WeakMap<JsonlTornMarker, PersistenceRevision>()
+  /** The read each torn marker came from; a repair applies only to that log revision. */
+  private readonly tornReads = new WeakMap<JsonlTornMarker, TornRead>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
@@ -196,13 +203,29 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       preparedSessionCacheSize,
       writeBatchMaxDelayMs,
     })
-    this.leases = new SessionLeases(id => this.ctx.sessions.get(id) !== undefined)
+    this.leases = new SessionLeases({
+      isLive: id => this.ctx.sessions.get(id) !== undefined,
+      revision: async path => fileRevision(await stat(path, { bigint: true })),
+      exists: path => this.exists(path),
+      end: async (path) => {
+        const stored = await this.readPrefix(path)
+        return stored.tornMarker === undefined ? { revision: stored.revision, nextSeq: stored.events.length } : undefined
+      },
+    })
     ctx.on('session/disposed', (session) => {
       const path = logPath(this.root, session.header.cwd, session.id, this.compression)
       this.leases.retire(session.id, path, session.events.length).catch((error: unknown) => {
         this.ctx.logger.warn(`${this.name}: releasing the writer lease of session "${session.id}" failed: ${String(error)}`)
       })
     })
+    // A hot reload loads this backend while Sessions are live: take their
+    // leases before another writer can, rather than at their next write.
+    for (const session of ctx.sessions.list()) {
+      const path = logPath(this.root, session.header.cwd, session.id, this.compression)
+      this.leases.adopt(session.id, path).catch((error: unknown) => {
+        this.ctx.logger.warn(`${this.name}: taking the writer lease of live session "${session.id}" failed: ${String(error)}`)
+      })
+    }
   }
 
   // Each backend keeps the typed service API beside its storage hooks;
@@ -495,7 +518,12 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     await this.assertStoredIdentity(path, prefix.meta, expectedId, signal)
     signal?.throwIfAborted()
-    if (prefix.tornMarker !== undefined) this.tornRevisions.set(prefix.tornMarker, revision)
+    if (prefix.tornMarker !== undefined) {
+      this.tornReads.set(prefix.tornMarker, {
+        revision,
+        storedLength: prefix.events.length - prefix.tornMarker.recoveredEvents.length,
+      })
+    }
     return { ...prefix, revision }
   }
 
@@ -582,7 +610,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   async appendBatch(meta: SessionHeader, events: readonly SessionEvent[], isMaterialized: boolean): Promise<void> {
     await this.ensureRootEncoding()
     if (isMaterialized) {
-      await this.leasedWrite(meta, path => this.assertContinues(meta.id, path, events), async () => {
+      await this.leasedWrite(meta, (path, left) => this.assertContinues(meta.id, path, events, left), async () => {
         await this.appendLines(meta, events)
         return seqAfter(events, undefined)
       })
@@ -604,13 +632,14 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     closers: readonly SessionEvent[],
   ): Promise<void> {
     const repairedEvents = [...(tornMarker?.recoveredEvents ?? []), ...closers]
-    const verify = (path: string): Promise<void> => tornMarker === undefined
-      ? this.assertContinues(meta.id, path, closers)
-      : this.assertTornRevision(meta.id, path, tornMarker)
+    const torn = tornMarker === undefined ? undefined : this.tornReads.get(tornMarker)
+    const verify = (path: string, left: LeftLog | undefined): Promise<void> => tornMarker === undefined
+      ? this.assertContinues(meta.id, path, closers, left)
+      : this.assertTornRevision(meta.id, path, torn)
     await this.leasedWrite(meta, verify, async () => {
       if (tornMarker !== undefined) await this.repair(meta, tornMarker.truncateTo)
       if (repairedEvents.length > 0) await this.appendLines(meta, repairedEvents)
-      return seqAfter(repairedEvents, undefined)
+      return seqAfter(repairedEvents, torn?.storedLength)
     })
   }
 
@@ -625,24 +654,33 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   /**
    * Run one write of `meta`'s log under its writer lease. When the write
    * acquires the lease, `verify` first checks that the log still ends where
-   * this backend's cursor continues it.
+   * this backend's cursor continues it, given the log's end as the last
+   * releasing write of this backend left it.
    */
-  private leasedWrite(meta: SessionHeader, verify: (path: string) => Promise<void>,
+  private leasedWrite(meta: SessionHeader, verify: (path: string, left: LeftLog | undefined) => Promise<void>,
     write: () => Promise<number | undefined>): Promise<void> {
     const path = logPath(this.root, meta.cwd, meta.id, this.compression)
-    return this.leases.write(meta.id, path, () => verify(path), write)
+    return this.leases.write(meta.id, path, left => verify(path, left), write)
   }
 
-  /** Reject a batch whose first seq is not the stored length of a log without a torn tail. */
-  private async assertContinues(id: SessionId, path: string, events: readonly SessionEvent[]): Promise<void> {
+  /**
+   * Reject a batch whose first seq is not the stored length of a log without a
+   * torn tail. A log whose revision still equals the one this backend's last
+   * releasing write left, and which that write ended where the batch
+   * continues, passes without being read again.
+   */
+  private async assertContinues(id: SessionId, path: string, events: readonly SessionEvent[],
+    left: LeftLog | undefined): Promise<void> {
+    if (left !== undefined && events.every((event, index) => event.seq === left.nextSeq + index)
+      && left.revision === fileRevision(await stat(path, { bigint: true }))) return
     const stored = await this.readPrefix(path, id)
     if (stored.tornMarker === undefined && events.every((event, index) => event.seq === stored.events.length + index)) return
     throw this.changedLog(id, path)
   }
 
   /** Reject a torn-tail repair when the log changed after the read that produced its marker. */
-  private async assertTornRevision(id: SessionId, path: string, marker: JsonlTornMarker): Promise<void> {
-    if (this.tornRevisions.get(marker) === fileRevision(await stat(path, { bigint: true }))) return
+  private async assertTornRevision(id: SessionId, path: string, torn: TornRead | undefined): Promise<void> {
+    if (torn?.revision === fileRevision(await stat(path, { bigint: true }))) return
     throw this.changedLog(id, path)
   }
 

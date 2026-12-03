@@ -643,6 +643,18 @@ describe('acquireFileLease', () => {
     await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
   })
 
+  it('leaves a lock record that another writer created after the lease lost its own', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const other = await lockRecord({ pid: NO_SUCH_PID })
+    await rm(`${target}.lock`)
+    await writeFile(`${target}.lock`, other)
+
+    await lease.release()
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(other)
+  })
+
   it('refuses at once a lock that a live writer in another process holds', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')

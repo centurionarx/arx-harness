@@ -14,7 +14,7 @@ import { resolveExampleLaunch } from '@arx-ai/arx-loader-smoke'
 import JsonlSessionPersistence, { SessionLeaseError } from '@arx-ai/arx-session-persistence-jsonl'
 import { meta, oneTurnLog } from '../../session-persistence/tests/contract.ts'
 import { logPath } from '../src/format.ts'
-import { SessionLeases } from '../src/lease.ts'
+import { SessionLeases, type SessionLeaseHooks } from '../src/lease.ts'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 const writerScript = fileURLToPath(new URL('./fixtures/session-writer.ts', import.meta.url))
@@ -221,14 +221,14 @@ function publish(ctx: Context, session: Session): () => void {
 }
 
 describe('JSONL writer lease in one process', () => {
-  it('refuses a second backend while the first holds the session and admits it after the first closes', async () => {
+  it('refuses a second backend while the first holds the session and admits it once released', async () => {
     const root = await scratch()
     const id = SessionId('owned')
+    await seedPlain(root, id)
     const first = await mount(root)
     const second = await mount(root)
     try {
-      await first.sessionPersistence.create(meta(id, WORK))
-      await first.sessionPersistence.append(id, oneTurnLog())
+      const preparation = await first.sessionPersistence.prepare(id)
       const lockPath = `${plainLog(root, id)}.lock`
       expect(await exists(lockPath)).toBe(true)
 
@@ -238,8 +238,8 @@ describe('JSONL writer lease in one process', () => {
       expect((refused as Error).message).toMatch(new RegExp(`^session "owned" is open for writing in another process: .*held by process ${String(process.pid)}`))
       await expect(second.sessionPersistence.prepare(id)).rejects.toMatchObject({ kind: 'held' })
 
-      await first.fiber.dispose()
-      expect(await exists(lockPath)).toBe(false)
+      preparation[Symbol.dispose]()
+      await waitForRemoval(lockPath)
       await second.sessionPersistence.append(id, nextTurn(6))
       expect((await second.sessionPersistence.load(id)).events.map(event => event.seq)).toEqual(seqs(8))
     } finally {
@@ -247,6 +247,35 @@ describe('JSONL writer lease in one process', () => {
       await first.fiber.dispose()
     }
     expect(await readdir(join(plainLog(root, id), '..'))).toEqual(['session.jsonl'])
+  })
+
+  it('releases the lease after each write that no Session needs and checks the log cheaply when it takes it again', async () => {
+    const root = await scratch()
+    const id = SessionId('ownerless')
+    const lockPath = `${plainLog(root, id)}.lock`
+    const writer = await mount(root)
+    const other = await mount(root)
+    try {
+      await writer.sessionPersistence.create(meta(id, WORK))
+      await writer.sessionPersistence.append(id, oneTurnLog())
+      expect(await exists(lockPath)).toBe(false)
+      const backend = writer.sessionPersistence as JsonlSessionPersistence
+      const reads = vi.spyOn(backend as unknown as { readPrefix: () => Promise<unknown> }, 'readPrefix')
+      await writer.sessionPersistence.append(id, nextTurn(6))
+      expect(reads).not.toHaveBeenCalled()
+
+      await other.sessionPersistence.append(id, nextTurn(8))
+      await expect(writer.sessionPersistence.append(id, nextTurn(8))).rejects.toMatchObject({ kind: 'changed' })
+      expect(reads).toHaveBeenCalledOnce()
+
+      expect((await writer.sessionPersistence.load(id)).events).toHaveLength(10)
+      await writer.sessionPersistence.append(id, nextTurn(10))
+      expect(reads).toHaveBeenCalledTimes(3)
+      expect(await exists(lockPath)).toBe(false)
+    } finally {
+      await other.fiber.dispose()
+      await writer.fiber.dispose()
+    }
   })
 
   it('refuses a write whose cursor another writer made stale and leaves the lease free', async () => {
@@ -419,23 +448,81 @@ describe('JSONL writer lease in one process', () => {
     }
   })
 
-  it('closes cleanly after a reloaded backend adopts and disposes a Session it never wrote', async () => {
+  it('takes the lease of a live Session when a reloaded backend loads and releases it once the Session is disposed', async () => {
     const root = await scratch()
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     const first = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
     const session = ctx.sessions.prepare(SessionId('reloaded'), { meta: { cwd: WORK } })
     const detach = publish(ctx, session)
+    const lockPath = `${plainLog(root, 'reloaded')}.lock`
+    const other = await mount(root)
     try {
       session.append('turn/start', { turn: 1 })
       await ctx.sessions.flush(session)
       await first.dispose()
+
+      // The reloaded backend adopts the live Session and truncates this torn tail.
+      await appendFile(plainLog(root, 'reloaded'), '{"type":"turn/end","seq":1,"ti')
       const second = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      while (!await exists(lockPath)) await new Promise(resolve => setTimeout(resolve, 5))
+      await expect(other.sessionPersistence.prepare(session.id)).rejects.toMatchObject({ kind: 'held' })
       await ctx.sessions.flush(session)
       detach()
+      await waitForRemoval(lockPath)
       await second.dispose()
       expect(await readdir(join(plainLog(root, 'reloaded'), '..'))).toEqual(['session.jsonl'])
+      expect((await other.sessionPersistence.inspect(session.id)).events.map(event => event.type))
+        .toEqual(['turn/start', 'turn/end'])
     } finally {
+      await other.fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('releases the lease a reloaded backend took once its Session is disposed without another write', async () => {
+    const root = await scratch()
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const first = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    const session = ctx.sessions.prepare(SessionId('idle-reload'), { meta: { cwd: WORK } })
+    const detach = publish(ctx, session)
+    const lockPath = `${plainLog(root, 'idle-reload')}.lock`
+    try {
+      session.append('turn/start', { turn: 1 })
+      await ctx.sessions.flush(session)
+      await first.dispose()
+      await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      while (!await exists(lockPath)) await new Promise(resolve => setTimeout(resolve, 5))
+      detach()
+      await waitForRemoval(lockPath)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reports a live Session whose lease another writer took while its backend reloaded', async () => {
+    const root = await scratch()
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const first = await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    const session = ctx.sessions.prepare(SessionId('taken'), { meta: { cwd: WORK } })
+    const detach = publish(ctx, session)
+    const other = await mount(root)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      session.append('turn/start', { turn: 1 })
+      await ctx.sessions.flush(session)
+      await first.dispose()
+      const preparation = await other.sessionPersistence.prepare(session.id)
+      await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      await vi.waitFor(() => { expect(warn).toHaveBeenCalled() })
+      expect(String(warn.mock.calls[0]?.[0]))
+        .toMatch(/^session-persistence-jsonl: taking the writer lease of live session "taken" failed: SessionLeaseError: /)
+      preparation[Symbol.dispose]()
+      detach()
+    } finally {
+      await other.fiber.dispose()
       await ctx.fiber.dispose()
     }
   })
@@ -473,9 +560,22 @@ describe('JSONL writer lease in one process', () => {
 })
 
 describe('SessionLeases', () => {
+  const hooks = (live: (id: SessionId) => boolean = () => false): SessionLeaseHooks => ({
+    isLive: live,
+    revision: async path => String((await stat(path)).size),
+    exists,
+    end: async path => ({ revision: String((await stat(path)).size), nextSeq: 1 }),
+  })
+
+  /** Replace a lease file with a directory, which a lease cannot read or remove. */
+  async function block(lockPath: string): Promise<void> {
+    await rm(lockPath)
+    await mkdir(join(lockPath, 'blocker'), { recursive: true })
+  }
+
   it('rethrows an acquisition failure that is not contention', async () => {
     const root = await scratch()
-    const leases = new SessionLeases(() => false)
+    const leases = new SessionLeases(hooks())
     const write = vi.fn(async () => 1)
     await expect(leases.write(SessionId('nowhere'), join(root, 'missing', 'session.jsonl'), async () => {}, write))
       .rejects.toMatchObject({ code: 'ENOENT' })
@@ -484,14 +584,78 @@ describe('SessionLeases', () => {
 
   it('reports every lease that close cannot release', async () => {
     const root = await scratch()
-    const leases = new SessionLeases(() => false)
+    const leases = new SessionLeases(hooks())
     const log = join(root, 'session.jsonl')
-    await leases.write(SessionId('stuck'), log, async () => {}, async () => 1)
-    await rm(`${log}.lock`)
-    await mkdir(join(`${log}.lock`, 'blocker'), { recursive: true })
+    await leases.pin(SessionId('stuck'), log)
+    await block(`${log}.lock`)
 
     const failure = await leases.close().catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(AggregateError)
     expect((failure as AggregateError).errors).toHaveLength(1)
+  })
+
+  it('keeps the lease of a live Session after a failed write and releases one nothing needs', async () => {
+    const root = await scratch()
+    const live = new Set<SessionId>([SessionId('live')])
+    const leases = new SessionLeases(hooks(id => live.has(id)))
+    const liveLog = join(root, 'live.jsonl')
+    const idleLog = join(root, 'idle.jsonl')
+    const failure = new Error('injected write failure')
+    const failing = async (): Promise<number> => { throw failure }
+
+    await expect(leases.write(SessionId('live'), liveLog, async () => {}, failing)).rejects.toBe(failure)
+    expect(await exists(`${liveLog}.lock`)).toBe(true)
+    await expect(leases.write(SessionId('idle'), idleLog, async () => {}, failing)).rejects.toBe(failure)
+    expect(await exists(`${idleLog}.lock`)).toBe(false)
+
+    await leases.write(SessionId('idle'), idleLog, async () => {}, async () => {
+      await block(`${idleLog}.lock`)
+      throw failure
+    }).then(() => { throw new Error('expected the write to fail') }, (error: unknown) => {
+      expect(error).toBeInstanceOf(AggregateError)
+      expect((error as AggregateError).errors[0]).toBe(failure)
+    })
+    live.clear()
+    await leases.close()
+  })
+
+  it('takes the lease of an already live Session at once and verifies the log at its first write', async () => {
+    const root = await scratch()
+    const id = SessionId('adopted')
+    const log = join(root, 'session.jsonl')
+    const leases = new SessionLeases(hooks(() => true))
+    await leases.adopt(SessionId('unwritten'), join(root, 'unwritten.jsonl'))
+    expect(await exists(join(root, 'unwritten.jsonl.lock'))).toBe(false)
+
+    await writeFile(log, 'x')
+    await leases.adopt(id, log)
+    expect(await exists(`${log}.lock`)).toBe(true)
+    await leases.adopt(id, log)
+    const verify = vi.fn(async () => {})
+    await leases.write(id, log, verify, async () => 1)
+    await leases.write(id, log, verify, async () => 2)
+    expect(verify).toHaveBeenCalledOnce()
+
+    const otherLog = join(root, 'other.jsonl')
+    await writeFile(otherLog, 'x')
+    await leases.adopt(SessionId('other'), otherLog)
+    await expect(leases.write(SessionId('other'), otherLog, async () => { throw new Error('changed') }, async () => 1))
+      .rejects.toThrow('changed')
+    expect(await exists(`${otherLog}.lock`)).toBe(false)
+    await leases.close()
+  })
+
+  it('records no log end for a write that does not know where the log ends', async () => {
+    const root = await scratch()
+    const id = SessionId('truncated')
+    const log = join(root, 'session.jsonl')
+    await writeFile(log, 'x')
+    const leases = new SessionLeases(hooks())
+    await leases.write(id, log, async () => {}, async () => undefined)
+    const verify = vi.fn(async () => {})
+    await leases.write(id, log, verify, async () => 1)
+    expect(verify).toHaveBeenCalledWith(undefined)
+    await leases.write(id, log, verify, async () => 2)
+    expect(verify).toHaveBeenLastCalledWith({ revision: '1', nextSeq: 1 })
   })
 })

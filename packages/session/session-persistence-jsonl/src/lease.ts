@@ -1,11 +1,8 @@
 /**
- * Cross-process writer leases for JSONL session logs. One backend instance
- * holds a session's lease from a preparation or its first write until no
- * preparation needs it and the Session it serves is disposed with its final
- * events durable. Writes through the public API with no published Session
- * keep the lease until the backend closes. A disposed Session that this
- * instance never wrote, as after a hot reload, keeps a small release record
- * until the id is written or prepared again.
+ * Cross-process writer leases for JSONL session logs. A backend instance
+ * holds a session's lease while a preparation or a published Session in this
+ * process needs it, until a disposed Session's final events are durable, and
+ * otherwise only for the duration of one write.
  * @module @arx-ai/arx-session-persistence-jsonl/lease
  */
 
@@ -40,6 +37,14 @@ export class SessionLeaseError extends Error {
   }
 }
 
+/** The end of a log as this backend left it when a write released the lease. */
+export interface LeftLog {
+  /** The log's file revision right after the write. */
+  readonly revision: string
+  /** The seq that continues the log. */
+  readonly nextSeq: number
+}
+
 /** The lease state of one session id and the facts that decide its release. */
 interface LeaseSlot {
   /** The session's log; its lease file is this path plus `.lock`. */
@@ -51,18 +56,34 @@ interface LeaseSlot {
   nextSeq: number | undefined
   /** The stored length at which a disposed Session's events are all durable. */
   releaseAt: number | undefined
-  /** Queued operations; a slot is forgotten only when none waits on it and it holds nothing to release. */
+  /** The log as the last write that released the lease left it. */
+  left: LeftLog | undefined
+  /** Whether the held lease was taken without a cursor, so the next write must verify the log. */
+  unverified: boolean
+  /** Queued operations; a slot is forgotten only when none waits on it and it records nothing. */
   pending: number
   /** Serializes acquisition, writes, and release for this id. */
   chain: Promise<void>
+}
+
+/** Facts a backend supplies about its sessions and its log files. */
+export interface SessionLeaseHooks {
+  /** Whether a published Session for `id` exists in this application. */
+  isLive(id: SessionId): boolean
+  /** The current file revision of the log at `logPath`. */
+  revision(logPath: string): Promise<string>
+  /** Whether the log at `logPath` exists. */
+  exists(logPath: string): Promise<boolean>
+  /** Where the log at `logPath` ends, or undefined when it has a torn tail. */
+  end(logPath: string): Promise<LeftLog | undefined>
 }
 
 /** Per-session writer leases of one backend instance. */
 export class SessionLeases {
   private readonly slots = new Map<SessionId, LeaseSlot>()
 
-  /** @param isLive - whether a published Session for an id exists in this process. */
-  constructor(private readonly isLive: (id: SessionId) => boolean) {}
+  /** @param hooks - session liveness and log revisions. */
+  constructor(private readonly hooks: SessionLeaseHooks) {}
 
   /**
    * Hold the lease for one preparation, acquiring it when not held. Reads that
@@ -76,6 +97,27 @@ export class SessionLeases {
       if (slot.lease === undefined) slot.lease = await this.acquire(id, logPath)
       slot.pins += 1
       slot.releaseAt = undefined
+    })
+  }
+
+  /**
+   * Take the lease of a Session that is already live when this backend loads,
+   * as after a hot reload, so no other writer takes it before this backend's
+   * first write, and read where the log ends under it. The first write
+   * verifies the log against that end, because the coordinator's cursor may
+   * come from a read before the lease. A log that does not exist yet is left
+   * to its materialization.
+   * @param id - the live Session's id.
+   * @param logPath - its log.
+   * @returns once the lease is held, or at once for an absent log.
+   */
+  async adopt(id: SessionId, logPath: string): Promise<void> {
+    await this.run(id, logPath, async (slot) => {
+      if (slot.lease !== undefined || !await this.hooks.exists(logPath)) return
+      slot.lease = await this.acquire(id, logPath)
+      slot.unverified = true
+      slot.left = await this.hooks.end(logPath)
+      slot.nextSeq = slot.left?.nextSeq
     })
   }
 
@@ -106,30 +148,54 @@ export class SessionLeases {
   /**
    * Run one write under the session's lease. A write that acquires the lease
    * first runs `verify`, which rejects when the stored log does not end where
-   * the write continues it; the lease is then released again.
+   * the write continues it; the lease is then released again. After the write,
+   * the lease is released when no preparation or published Session needs it,
+   * recording the log's end for the next acquisition, or when a disposed
+   * Session's final events are durable. A failed write releases a lease
+   * nothing else needs; the next writer verifies the log.
    * @param id - the session written.
    * @param logPath - its stored log.
-   * @param verify - the check of the stored log before the first write of a lease.
+   * @param verify - the check of the stored log before the first write of a
+   *   lease, given the log's end as the last releasing write left it.
    * @param write - the durable write; resolves to the seq after its last event, when known.
    * @returns once the write is durable.
    */
-  write(id: SessionId, logPath: string, verify: () => Promise<void>,
+  write(id: SessionId, logPath: string, verify: (left: LeftLog | undefined) => Promise<void>,
     write: () => Promise<number | undefined>): Promise<void> {
     return this.run(id, logPath, async (slot) => {
-      if (slot.lease === undefined) {
-        const lease = await this.acquire(id, logPath)
-        slot.lease = lease
+      if (slot.lease === undefined || slot.unverified) {
+        slot.lease ??= await this.acquire(id, logPath)
         try {
-          await verify()
+          await verify(slot.left)
         } catch (error) {
-          slot.lease = undefined
-          await lease.release()
+          slot.left = undefined
+          await this.release(slot)
           throw error
         }
+        slot.unverified = false
       }
+      slot.left = undefined
       slot.nextSeq = undefined
-      slot.nextSeq = await write()
-      if (slot.releaseAt !== undefined) await this.releaseIfIdle(id, slot)
+      try {
+        slot.nextSeq = await write()
+      } catch (error) {
+        if (slot.pins > 0 || this.hooks.isLive(id)) throw error
+        // A disposed Session whose final write failed does not write again.
+        slot.releaseAt = undefined
+        try {
+          await this.release(slot)
+        } catch (releaseError) {
+          throw new AggregateError([error, releaseError], `failed to release the writer lease of session "${id}" after a failed write`)
+        }
+        throw error
+      }
+      if (slot.releaseAt !== undefined) {
+        await this.releaseIfIdle(id, slot)
+      } else if (slot.pins === 0 && !this.hooks.isLive(id)) {
+        const { nextSeq } = slot
+        if (nextSeq !== undefined) slot.left = { revision: await this.hooks.revision(logPath), nextSeq }
+        await this.release(slot)
+      }
     })
   }
 
@@ -160,9 +226,7 @@ export class SessionLeases {
     for (const [id, { logPath }] of [...this.slots]) {
       try {
         await this.run(id, logPath, async (slot) => {
-          const { lease } = slot
-          slot.lease = undefined
-          await lease?.release()
+          if (slot.lease !== undefined) await this.release(slot)
         })
       } catch (error) {
         failures.push(error)
@@ -173,15 +237,20 @@ export class SessionLeases {
 
   /** Release a held lease that no preparation, published Session, or pending final write needs. */
   private async releaseIfIdle(id: SessionId, slot: LeaseSlot): Promise<void> {
-    if (slot.lease === undefined || slot.pins > 0 || this.isLive(id)) return
+    if (slot.lease === undefined || slot.pins > 0 || this.hooks.isLive(id)) return
     if (slot.releaseAt !== undefined && slot.nextSeq !== slot.releaseAt) return
-    const { lease } = slot
-    slot.lease = undefined
     slot.releaseAt = undefined
+    await this.release(slot)
+  }
+
+  private async release(slot: LeaseSlot): Promise<void> {
+    const lease = slot.lease as FileLease
+    slot.lease = undefined
+    slot.unverified = false
     await lease.release()
   }
 
-  /** Acquire the lease file next to `logPath`, refusing a live holder. */
+  /** Acquire the lease file next to the log, refusing a live holder. */
   private async acquire(id: SessionId, logPath: string): Promise<FileLease> {
     try {
       return await acquireFileLease(logPath)
@@ -197,7 +266,10 @@ export class SessionLeases {
   private run<T>(id: SessionId, logPath: string, operation: (slot: LeaseSlot) => Promise<T>): Promise<T> {
     let slot = this.slots.get(id)
     if (slot === undefined) {
-      slot = { logPath, lease: undefined, pins: 0, nextSeq: undefined, releaseAt: undefined, pending: 0, chain: Promise.resolve() }
+      slot = {
+        logPath, lease: undefined, pins: 0, nextSeq: undefined, releaseAt: undefined, left: undefined,
+        unverified: false, pending: 0, chain: Promise.resolve(),
+      }
       this.slots.set(id, slot)
     }
     const owned = slot
@@ -205,7 +277,8 @@ export class SessionLeases {
     const result = owned.chain.then(() => operation(owned))
     const settle = (): void => {
       owned.pending -= 1
-      if (owned.pending === 0 && owned.lease === undefined && owned.pins === 0 && owned.releaseAt === undefined) {
+      if (owned.pending === 0 && owned.lease === undefined && owned.pins === 0
+        && owned.releaseAt === undefined && owned.left === undefined) {
         this.slots.delete(id)
       }
     }

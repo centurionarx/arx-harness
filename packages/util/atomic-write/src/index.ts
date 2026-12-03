@@ -287,8 +287,9 @@ async function ownerIsGone(record: string): Promise<boolean> {
  * Exclusively create `path` holding a fresh record of this process. A record
  * whose write fails is removed, so a full disk cannot leave an empty record
  * that no contender could ever judge.
+ * @returns the record written.
  */
-async function createRecord(path: string): Promise<void> {
+async function createRecord(path: string): Promise<string> {
   const record = `${JSON.stringify({ ...await localIdentity(), nonce: randomBytes(8).toString('hex') })}\n`
   const handle = await open(path, 'wx', 0o600)
   let failure: { error: unknown } | undefined
@@ -303,7 +304,7 @@ async function createRecord(path: string): Promise<void> {
     // Network filesystems report a full disk or quota at close, after the write returned.
     failure ??= { error }
   }
-  if (failure === undefined) return
+  if (failure === undefined) return record
   try {
     await rm(path, { force: true })
   } catch {
@@ -420,21 +421,22 @@ export class FileLockHeldError extends Error {
  * Create the lock record at `lockPath`. A record whose owner is provably gone
  * is removed and the create retried at once; a takeover that cannot read or
  * remove a record backs off like contention. With `failOnLiveOwner`, a record
- * that remains readable throws {@link FileLockHeldError}, and only a record
- * that vanished or, on Windows, is pending deletion backs off. Contention
- * backs off exponentially until `waitMs` elapses; a contender whose last
- * create failed with `EPERM` then rethrows it, so a permission failure
- * surfaces with its code, and any other contender fails with a timed-out
- * error that carries the last takeover failure as `cause`.
+ * that remains readable throws {@link FileLockHeldError} at once when no
+ * takeover failed, and at the deadline otherwise; a record that vanished or,
+ * on Windows, is pending deletion backs off. Contention backs off
+ * exponentially until `waitMs` elapses; a contender whose last create failed
+ * with `EPERM` then rethrows it, so a permission failure surfaces with its
+ * code, and any other contender fails with a timed-out error that carries the
+ * last takeover failure as `cause`.
+ * @returns the record written.
  */
-async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boolean): Promise<void> {
+async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boolean): Promise<string> {
   const deadline = Date.now() + waitMs
   let delay = LOCK_RETRY_INITIAL_MS
   let lastTakeoverError: { error: unknown } | undefined
   for (;;) {
     try {
-      await createRecord(lockPath)
-      return
+      return await createRecord(lockPath)
     } catch (error) {
       if (!await isLockContention(error, lockPath)) throw error
       try {
@@ -446,7 +448,8 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
       }
       if (failOnLiveOwner) {
         const record = await readRecord(lockPath)
-        if (record !== undefined) {
+        // A takeover can fail briefly, as while a scanner holds the record open.
+        if (record !== undefined && (lastTakeoverError === undefined || Date.now() >= deadline)) {
           const owner = parseOwner(record)
           throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host },
             lastTakeoverError && { cause: lastTakeoverError.error })
@@ -503,8 +506,9 @@ export async function withFileLock<T>(
 /** The writer lock that {@link acquireFileLease} took, held until released. */
 export interface FileLease {
   /**
-   * Remove the lock record. Call it once: the lock path is free afterwards,
-   * and a second call would remove a lock another writer took since.
+   * Remove the lock record when it is still the one this lease wrote. A
+   * record that another writer created after the lock was removed by other
+   * means stays.
    */
   release(): Promise<void>
 }
@@ -516,14 +520,20 @@ export interface FileLease {
  * lock whose owner is provably gone, so the next contender takes over the
  * lease of a crashed holder. A lock whose owner is not provably gone throws
  * {@link FileLockHeldError} at once instead of waiting, because a lease stays
- * held for as long as its owner works. Only a record that vanished or is
- * pending deletion is retried, for at most {@link DEFAULT_LOCK_WAIT_MS}. The
- * parent directory must exist.
+ * held for as long as its owner works. A record that vanished or is pending
+ * deletion, and a dead owner's record whose takeover failed, are retried for
+ * at most {@link DEFAULT_LOCK_WAIT_MS}; the latter then throws
+ * {@link FileLockHeldError} with the takeover failure as `cause`. The parent
+ * directory must exist.
  * @param filename - the file whose writers this lease excludes.
  * @returns the held lease.
  */
 export async function acquireFileLease(filename: string): Promise<FileLease> {
   const lockPath = `${filename}.lock`
-  await takeLock(lockPath, DEFAULT_LOCK_WAIT_MS, true)
-  return { release: () => rm(lockPath, { force: true }) }
+  const record = await takeLock(lockPath, DEFAULT_LOCK_WAIT_MS, true)
+  return {
+    release: async () => {
+      if (await readRecord(lockPath) === record) await rm(lockPath, { force: true })
+    },
+  }
 }
