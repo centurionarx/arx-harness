@@ -43,8 +43,8 @@ async function once() {
   const events = []
   const t = { start: performance.now() }
   let close
-  if (mode === 'chokidar') {
-    const watcher = chokidarWatch(dir, { depth: 0, ignoreInitial: false })
+  if (mode === 'chokidar' || mode === 'chokidar-poll') {
+    const watcher = chokidarWatch(dir, { depth: 0, ignoreInitial: false, usePolling: mode === 'chokidar-poll' })
     const onEvent = kind => path => { if (path === filename) events.push({ kind, at: performance.now() }) }
     watcher.on('add', onEvent('add')).on('change', onEvent('change')).on('unlink', onEvent('unlink'))
     await new Promise((resolve, reject) => { watcher.once('ready', resolve); watcher.once('error', reject) })
