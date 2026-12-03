@@ -1494,20 +1494,21 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await ctx.sessionPersistence.create(m)
     await ctx.sessionPersistence.append(m.id, oneTurnLog())
     await writeFile(rawLogPath(root, '/d', m.id), '\n{"partial crash', { flag: 'a' })
+    // The writing backend keeps the session's writer lease until it closes.
+    await ctx.fiber.dispose()
 
     // A FRESH backend with no in-memory state: append directly (no prior load)
     // → append must adopt from disk, and the adopt's load schedules a repair
     // that the same append then performs before writing.
-    const ctx2 = new Context()
-    await ctx2.plugin(SessionStore)
-    await ctx2.plugin(JsonlSessionPersistence, { root, compression: 'none' })
-    await ctx2.sessionPersistence.append(m.id, [
+    ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    await ctx.sessionPersistence.append(m.id, [
       { type: 'turn/start', seq: 6, time: 9, data: { turn: 2 } },
       { type: 'turn/end', seq: 7, time: 10, data: { turn: 2, reason: { kind: 'completed' } } },
     ] as SessionEvent[])
-    const loaded = await ctx2.sessionPersistence.load(m.id)
+    const loaded = await ctx.sessionPersistence.load(m.id)
     expect(loaded.events.map(e => e.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
-    await ctx2.fiber.dispose()
   })
 
   it('a header-only log (open turn, no turn/end) preserves the open turn on load and closes it', async () => {

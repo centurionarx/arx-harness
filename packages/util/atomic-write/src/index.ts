@@ -385,6 +385,84 @@ export interface FileLockOptions {
   waitMs?: number
 }
 
+/** The process named in a writer lock that a live owner holds. */
+export interface FileLockHolder {
+  pid: number
+  host: string
+}
+
+/**
+ * {@link acquireFileLease} found the lock held by a process that is not
+ * provably gone. `holder` is undefined when the record cannot be parsed, as
+ * while its creator is still writing it.
+ */
+export class FileLockHeldError extends Error {
+  /** The lock file that holds the record. */
+  readonly lockPath: string
+  /** The recorded owner, when the record parses. */
+  readonly holder: FileLockHolder | undefined
+
+  /**
+   * @param lockPath - the lock file that holds the record.
+   * @param holder - the recorded owner, when the record parses.
+   * @param options - the failed takeover, when one failed.
+   */
+  constructor(lockPath: string, holder: FileLockHolder | undefined, options?: ErrorOptions) {
+    const owner = holder === undefined ? 'a process whose record is unreadable' : `process ${holder.pid} on host "${holder.host}"`
+    super(`atomic-write: the writer lock at ${lockPath} is held by ${owner}`, options)
+    this.name = 'FileLockHeldError'
+    this.lockPath = lockPath
+    this.holder = holder
+  }
+}
+
+/**
+ * Create the lock record at `lockPath`. A record whose owner is provably gone
+ * is removed and the create retried at once; a takeover that cannot read or
+ * remove a record backs off like contention. With `failOnLiveOwner`, a record
+ * that remains readable throws {@link FileLockHeldError}, and only a record
+ * that vanished or, on Windows, is pending deletion backs off. Contention
+ * backs off exponentially until `waitMs` elapses; a contender whose last
+ * create failed with `EPERM` then rethrows it, so a permission failure
+ * surfaces with its code, and any other contender fails with a timed-out
+ * error that carries the last takeover failure as `cause`.
+ */
+async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boolean): Promise<void> {
+  const deadline = Date.now() + waitMs
+  let delay = LOCK_RETRY_INITIAL_MS
+  let lastTakeoverError: { error: unknown } | undefined
+  for (;;) {
+    try {
+      await createRecord(lockPath)
+      return
+    } catch (error) {
+      if (!await isLockContention(error, lockPath)) throw error
+      try {
+        if (await removeIfOwnerGone(lockPath)) continue
+        lastTakeoverError = undefined
+      } catch (takeoverError) {
+        // A record that cannot be read or removed now (another user's lock, a busy or stale file) may be later.
+        lastTakeoverError = { error: takeoverError }
+      }
+      if (failOnLiveOwner) {
+        const record = await readRecord(lockPath)
+        if (record !== undefined) {
+          const owner = parseOwner(record)
+          throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host },
+            lastTakeoverError && { cause: lastTakeoverError.error })
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw (error as NodeJS.ErrnoException).code === 'EPERM'
+          ? error
+          : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, lastTakeoverError && { cause: lastTakeoverError.error })
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, delay))
+    delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
+  }
+}
+
 /**
  * Hold the cross-process writer lock for `filename` around one operation. The
  * lock is a `wx`-created sibling (`<filename>.lock`) holding its owner's pid,
@@ -414,34 +492,38 @@ export async function withFileLock<T>(
   options?: FileLockOptions,
 ): Promise<T> {
   const lockPath = `${filename}.lock`
-  const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
-  let delay = LOCK_RETRY_INITIAL_MS
-  let lastTakeoverError: { error: unknown } | undefined
-  for (;;) {
-    try {
-      await createRecord(lockPath)
-      break
-    } catch (error) {
-      if (!await isLockContention(error, lockPath)) throw error
-      try {
-        if (await removeIfOwnerGone(lockPath)) continue
-        lastTakeoverError = undefined
-      } catch (takeoverError) {
-        // A record that cannot be read or removed now (another user's lock, a busy or stale file) may be later.
-        lastTakeoverError = { error: takeoverError }
-      }
-      if (Date.now() >= deadline) {
-        throw (error as NodeJS.ErrnoException).code === 'EPERM'
-          ? error
-          : new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, lastTakeoverError && { cause: lastTakeoverError.error })
-      }
-    }
-    await new Promise(resolve => setTimeout(resolve, delay))
-    delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
-  }
+  await takeLock(lockPath, options?.waitMs ?? DEFAULT_LOCK_WAIT_MS, false)
   try {
     return await operation()
   } finally {
     await rm(lockPath, { force: true })
   }
+}
+
+/** The writer lock that {@link acquireFileLease} took, held until released. */
+export interface FileLease {
+  /**
+   * Remove the lock record. Call it once: the lock path is free afterwards,
+   * and a second call would remove a lock another writer took since.
+   */
+  release(): Promise<void>
+}
+
+/**
+ * Take the cross-process writer lock for `filename` and hold it across
+ * operations until {@link FileLease.release}. It is the lock
+ * {@link withFileLock} takes, with the same record and the same takeover of a
+ * lock whose owner is provably gone, so the next contender takes over the
+ * lease of a crashed holder. A lock whose owner is not provably gone throws
+ * {@link FileLockHeldError} at once instead of waiting, because a lease stays
+ * held for as long as its owner works. Only a record that vanished or is
+ * pending deletion is retried, for at most {@link DEFAULT_LOCK_WAIT_MS}. The
+ * parent directory must exist.
+ * @param filename - the file whose writers this lease excludes.
+ * @returns the held lease.
+ */
+export async function acquireFileLease(filename: string): Promise<FileLease> {
+  const lockPath = `${filename}.lock`
+  await takeLock(lockPath, DEFAULT_LOCK_WAIT_MS, true)
+  return { release: () => rm(lockPath, { force: true }) }
 }

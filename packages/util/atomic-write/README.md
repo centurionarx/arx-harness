@@ -1,11 +1,11 @@
 # arx-atomic-write
 
-Atomic file replacement with pre-publication flushing, shared by the settings, credentials, and preset-metadata stores, plus the [private access check](#private-access-check) the identity packages run at startup. Windows private writes use lazily loaded Koffi bindings to create protected current-user-only files before writing content.
+Atomic file replacement with pre-publication flushing, shared by the settings, credentials, and preset-metadata stores, the cross-process writer lock and lease that the settings, credentials, and JSONL session stores use, plus the [private access check](#private-access-check) the identity packages run at startup. Windows private writes use lazily loaded Koffi bindings to create protected current-user-only files before writing content.
 
 ## Surface
 
 ```ts
-import { withFileLock, writeFileAtomic } from '@arx-ai/arx-atomic-write'
+import { acquireFileLease, withFileLock, writeFileAtomic } from '@arx-ai/arx-atomic-write'
 
 declare const text: string
 declare const render: (previous: string) => string
@@ -16,6 +16,10 @@ await writeFileAtomic('/home/u/.arx/settings.yaml', text, { mode: 0o600 })
 await withFileLock('/home/u/.arx/settings.yaml', async () => {
   await writeFileAtomic('/home/u/.arx/settings.yaml', render(text), { mode: 0o600 })
 })
+
+// Own the writes of one file across operations until released.
+const lease = await acquireFileLease('/home/u/.arx/sessions/session.jsonl')
+await lease.release()
 ```
 
 `writeFileAtomic` commits one already-rendered string. The contract, in the order failures would exploit it:
@@ -27,6 +31,8 @@ await withFileLock('/home/u/.arx/settings.yaml', async () => {
 - Once replacement commits, a later directory flush or close failure cannot mean rollback. The operation resolves so callers publish the committed value, and emits `ATOMIC_WRITE_DURABILITY_UNCONFIRMED` without content. Pre-commit failures reject; failed staging cleanup additionally emits `ATOMIC_WRITE_CLEANUP_FAILED`.
 
 `withFileLock` serializes the writers of one file across processes, for the read-render-commit cycles a bare atomic commit cannot make safe on its own. The lock is a `wx`-created `<filename>.lock` sibling, so readers never contend; waiters back off exponentially and fail with a timeout rather than block forever. `EEXIST` identifies contention directly. `EPERM` does so on Windows, which reports a lock pending deletion that way, and elsewhere only when a fresh `lstat` confirms that the lock path exists. At the deadline, a waiter whose last create failed with `EPERM` rethrows that error, so a permission failure still surfaces with its code; any other waiter fails with the timeout. The lock records its owner's pid, host name, platform, and boot time, and on Linux the kernel boot id, the PID and time namespaces, and the process start time. A contender removes a lock only when that owner provably no longer exists: the record comes from this host, platform, and boot (on Linux, the same boot id and namespaces, all known; elsewhere, a boot time within a minute), and its pid is absent or, on Linux, a zombie or a later process. A Linux process whose /proc belongs to another PID namespace, as its `NSpid` shows, judges no lock gone. A takeover that cannot read or remove a record backs off like contention, and the timed-out error carries its last failure as `cause`. A record whose write or close fails is removed, so a full disk cannot leave an empty one. Age never counts, because it cannot distinguish a crashed owner from a paused live writer. Contenders that find the same dead owner race to create one guard named after its record, and only the winner re-reads the record and removes it, so a lock a live writer created in the meantime survives ([dead lock owner note](../../../.agents/notes/implemented/bug-fix/2026-11-30-dead-writer-lock-owner-is-taken-over.md)).
+
+`acquireFileLease` takes the same lock, with the same record and the same takeover of a provably gone owner, and holds it across operations until `release()`. A lock whose owner is not provably gone throws `FileLockHeldError` at once, carrying the lock path and, when the record parses, the holder's pid and host; a failed takeover is its `cause`. A lease stays held for as long as its owner works, so waiting would not be expected to end. Only a record that vanished or is pending deletion is retried, within the default wait. `release()` removes the lock and must be called once.
 
 How long a contender waits is a property of the operation the holder runs, so it is stated per call through `waitMs`. The default is sized for file work alone; a holder whose cycle includes a network round trip — a credential mutation that refreshes an expired token — states a longer one, because leaving the default would fail every other writer of that file for the duration. The retry cadence stays fixed: it governs how often a contender asks, which no caller has a reason to vary.
 
