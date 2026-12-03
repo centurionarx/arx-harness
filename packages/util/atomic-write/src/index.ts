@@ -423,9 +423,9 @@ export class FileLockHeldError extends Error {
  * remove a record backs off like contention. With `failOnLiveOwner`, a
  * readable record of an owner that is not provably gone throws
  * {@link FileLockHeldError} at once; a dead owner's record whose takeover
- * failed or lost to another contender's guard backs off and throws at the
- * deadline, and a record that vanished or, on Windows, is pending deletion
- * backs off. Contention backs off
+ * failed or lost to another contender's guard, and a record that cannot be
+ * read, back off and throw it at the deadline; a record that vanished or, on
+ * Windows, is pending deletion backs off. Contention backs off
  * exponentially until `waitMs` elapses; a contender whose last create failed
  * with `EPERM` then rethrows it, so a permission failure surfaces with its
  * code, and any other contender fails with a timed-out error that carries the
@@ -449,12 +449,20 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
         lastTakeoverError = { error: takeoverError }
       }
       if (failOnLiveOwner) {
-        const record = await readRecord(lockPath)
+        let record: string | undefined
+        let unreadable = false
+        try {
+          record = await readRecord(lockPath)
+        } catch (readError) {
+          // A record unreadable now, as during a Windows sharing violation, may be readable later.
+          lastTakeoverError = { error: readError }
+          unreadable = true
+        }
         // A dead owner's record outlives a takeover that failed, as while a scanner holds it open,
         // or that another contender's guard holds; both settle, so only a live owner fails at once.
-        if (record !== undefined
-          && ((lastTakeoverError === undefined && !await ownerIsGone(record)) || Date.now() >= deadline)) {
-          const owner = parseOwner(record)
+        const liveOwner = record !== undefined && lastTakeoverError === undefined && !await ownerIsGone(record)
+        if (liveOwner || ((record !== undefined || unreadable) && Date.now() >= deadline)) {
+          const owner = record === undefined ? undefined : parseOwner(record)
           throw new FileLockHeldError(lockPath, owner && { pid: owner.pid, host: owner.host },
             lastTakeoverError && { cause: lastTakeoverError.error })
         }
@@ -525,11 +533,11 @@ export interface FileLease {
  * lease of a crashed holder. A lock whose owner is not provably gone throws
  * {@link FileLockHeldError} at once instead of waiting, because a lease stays
  * held for as long as its owner works. A record that vanished or is pending
- * deletion, and a dead owner's record whose takeover failed or lost to
- * another contender, are retried for at most {@link DEFAULT_LOCK_WAIT_MS}; the
- * latter then throws {@link FileLockHeldError}, with the last takeover
- * failure as `cause` when the last attempt failed. The parent directory must
- * exist.
+ * deletion, a dead owner's record whose takeover failed or lost to another
+ * contender, and a record that cannot be read are retried for at most
+ * {@link DEFAULT_LOCK_WAIT_MS}; the latter two then throw
+ * {@link FileLockHeldError}, with the last failure as `cause` when the last
+ * attempt failed. The parent directory must exist.
  * @param filename - the file whose writers this lease excludes.
  * @returns the held lease.
  */

@@ -247,6 +247,8 @@ export class SessionLeases {
    */
   private async endFailedWrite(id: SessionId, slot: LeaseSlot, error: unknown): Promise<never> {
     slot.unverified = true
+    // Where the log ends is no longer known, so a disposed Session's release does not wait for it.
+    slot.nextSeq = undefined
     if (slot.pins > 0 || this.hooks.isLive(id)) throw error
     try {
       await this.release(slot)

@@ -794,6 +794,21 @@ describe('SessionLeases', () => {
     await leases.close()
   })
 
+  it('releases a disposed Session whose first write after a reload was refused', async () => {
+    const root = await scratch()
+    const id = SessionId('refused-after-reload')
+    const log = join(root, 'session.jsonl')
+    await writeFile(log, 'x')
+    let live = true
+    const leases = new SessionLeases(hooks(() => live))
+    await leases.adopt(id, log)
+    await expect(leases.write(id, log, async () => { throw new Error('changed') }, async () => 2)).rejects.toThrow('changed')
+    expect(await exists(`${log}.lock`)).toBe(true)
+    live = false
+    await leases.retire(id, 3)
+    expect(await exists(`${log}.lock`)).toBe(false)
+  })
+
   it('records no log end for a write that does not know where the log ends', async () => {
     const root = await scratch()
     const id = SessionId('truncated')

@@ -751,6 +751,21 @@ describe('acquireFileLease', () => {
     await lease.release()
   })
 
+  it('waits out a lock record it cannot read and then names it held with the read failure as the cause', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, 'holder\n')
+    const failure = Object.assign(new Error('EBUSY: injected sharing violation'), { code: 'EBUSY' })
+    state.lockReads = Array.from({ length: 1000 }, () => failure)
+    const startedAt = Date.now()
+
+    const rejection = await acquireFileLease(target).catch((error: unknown) => error)
+    expect(rejection).toBeInstanceOf(FileLockHeldError)
+    expect(rejection).toMatchObject({ holder: undefined })
+    expect((rejection as Error).cause).toBe(failure)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
+  })
+
   it('names the failed takeover of a dead owner as the cause of the refusal', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
