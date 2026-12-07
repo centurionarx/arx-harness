@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-The Windows native coverage lane failed [persistence.spec.ts](../../../../packages/experimental/agent-team/tests/persistence.spec.ts) in two ways after its case budget rose to a 40-second floor.
+The Windows native coverage lane failed [persistence.spec.ts](../../../../packages/experimental/agent-team/tests/persistence.spec.ts) in two ways while its cases had a 40-second floor.
 
 The SQLite case that reconciles a persisted child ran for 55.5 seconds and ended at the 40-second budget. The spec opened SQLite with `journalMode: 'delete'` under the provider's fixed `synchronous=FULL`, which costs several fsyncs per commit. On Linux that case issues 92 fsyncs and the busiest case issues 128. A preloaded library that delays every `fsync` and `fdatasync` by a fixed time shows that each case runs its fsyncs serially: at 150 ms per fsync the two cases took 14.5 and 20.1 seconds, and at 600 ms the reconcile case took 55.8 seconds, the duration the runner reported. The runner therefore spent about 0.6 seconds per fsync, and no fixed floor that ignores the fsync count stays sufficient.
 
@@ -12,18 +12,18 @@ In the same run, the JSONL case that replays queued mail failed with `expected [
 
 ## Decision
 
-The SQLite backend uses the provider's default `journalMode: 'wal'`. The spec tests Team recovery, not the rollback journal, and WAL commits with fewer fsyncs: the reconcile case drops from 92 to 38 and the busiest case from 128 to 47. At 0.6 seconds per fsync the busiest case takes about 28 seconds, so the 40-second floor stays and its comment records the count, the measured rate, and the projection.
+The SQLite backend uses the provider's default `journalMode: 'wal'`. The spec tests Team recovery, not the rollback journal, and WAL commits with fewer fsyncs: the reconcile case drops from 92 to 38 and the busiest case from 128 to 47. At 0.6 seconds per fsync the busiest case takes about 28 seconds. The floor is 60 seconds, about twice that projection, because the rate comes from one observed runner; its comment records the count, the rate, and the projection.
 
-Every poll in the spec goes through one `settled` helper whose deadline is the case budget, the larger of `ARX_COVERAGE_TEST_TIMEOUT_MS` and the floor. This follows [one lane budget covers a case, its polling, and its hooks](2026-09-05-one-budget-covers-a-case-its-polling-and-its-hooks.md): each awaited state follows durable writes, so its wait scales with the same fsync latency as the case.
+Every poll in the spec goes through one `settled` helper whose deadline is half the case budget, which is the larger of `ARX_COVERAGE_TEST_TIMEOUT_MS` and the floor. One wait covers a few of the case's writes, and a deadline before the case's keeps the assertion diff in the failure report. This follows [one lane budget covers a case, its polling, and its hooks](2026-09-05-one-budget-covers-a-case-its-polling-and-its-hooks.md): each awaited state follows durable writes, so its wait scales with the same fsync latency as the case.
 
 ## Alternatives considered
 
 - **Raise the floor for the rollback journal.** At 0.6 seconds per fsync the busiest case needs about 77 seconds, and the next slower runner needs more. The cost would grow with every durable write a future case adds, while the journal mode is not what the spec verifies.
 - **Raise only the failing `vi.waitFor` deadline.** Fixes the observed JSONL assertion but leaves the other one-second and 5-second polls at literals that the same latency can exceed.
-- **Retry the case.** Hides the deadline error instead of matching the budget to the measured cost, and the repository forbids automatic retries for this purpose.
+- **Retry the case.** Hides the deadline error instead of matching the budget to the measured cost; [deterministic and stress testing](2026-06-11-deterministic-and-stress-testing.md) treats a flake as a bug to fix, never a retry.
 
 ## Consequences
 
-With 600 ms injected into every fsync, all twelve cases pass and the slowest takes 27.9 seconds. Before the change the same condition failed five of the twelve, four SQLite cases between 43 and 77 seconds among them, and reproduced both errors the runner reported. An idle Linux host runs each case in under a second.
+With 600 ms injected into every fsync, all twelve cases pass and the slowest takes about 28 seconds; under the rollback journal and the fixed one-second poll, the same condition fails five of the twelve, four SQLite cases between 43 and 77 seconds among them, with both errors the runner reported. An idle Linux host runs each case in under a second.
 
-A poll that never settles now reports the case timeout instead of the assertion diff, because the poll and the case share one deadline. The rollback-journal path of the SQLite provider stays covered by that provider's own tests, not by this spec.
+A poll that never settles reports its assertion diff after half the case budget, 30 seconds on a lane that does not raise it. Team recovery is exercised only under WAL; [the provider's spec](../../../../packages/session/session-persistence-sqlite/tests/sqlite.spec.ts) opens every journal mode but checks only the selected pragma.

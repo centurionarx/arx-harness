@@ -26,12 +26,12 @@ const SIGNAL = new AbortController().signal
  * injected into every fsync, each case took that delay times its count. Under
  * the provider's default `journalMode: 'wal'` and `synchronous=FULL`, the
  * busiest SQLite case issues 47 fsyncs on Linux and the others at most 38. The
- * slowest Windows runner observed spent about 0.6 s per fsync (55.5 s for a
- * 92-fsync rollback-journal case), which projects about 28 s for the busiest
- * case. An idle host settles every case in under a second.
+ * slowest Windows runner observed spent about 0.6 s per fsync, which projects
+ * about 28 s for the busiest case. The floor is about twice that projection. An
+ * idle host settles every case in under a second.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 40_000)
+const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 60_000)
 const roots: string[] = []
 const contexts = new Set<Context>()
 
@@ -50,13 +50,15 @@ function durable(agent: Agent): {
 }
 
 /**
- * Poll an assertion for the case's whole budget. Each awaited state follows
+ * Poll an assertion for half the case budget. Each awaited state follows
  * durable writes, such as a delivery receipt that flushes the target and then
- * the Lead, so its wait scales with fsync latency exactly as the case does.
+ * the Lead, so its wait scales with fsync latency as the case does; one wait
+ * covers a fraction of the case's writes, and ending before the case keeps the
+ * assertion diff in the failure report.
  * @param assertion - throws until the awaited durable state holds.
  */
 async function settled(assertion: () => void): Promise<void> {
-  await vi.waitFor(assertion, { timeout: PERSISTENCE_TEST_TIMEOUT_MS })
+  await vi.waitFor(assertion, { timeout: PERSISTENCE_TEST_TIMEOUT_MS / 2 })
 }
 
 async function disposeContext(ctx: Context): Promise<void> {
