@@ -36,7 +36,7 @@ describe('CI workflow', () => {
     }
   })
 
-  it('keeps required Wine and native Windows jobs, native failover, and a master-only standby', () => {
+  it('keeps required Wine and native Windows jobs, native failover, and a dispatch-only standby', () => {
     const workflow = loadWorkflow('.github/workflows/ci.yml')
     const masterWorkflow = loadWorkflow('.github/workflows/ci-master.yml')
     if (!isRecord(workflow.jobs)
@@ -109,8 +109,8 @@ describe('CI workflow', () => {
     expect(wineAptCache.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
     expect(wineAptCache['runs-on']).toBe('ubuntu-latest')
 
-    // serial-windows: master-only standby, self-hosted, non-blocking, lives in ci-master.
-    expect(serialWindows.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
+    // serial-windows: dispatch-only standby drill, self-hosted, non-blocking, lives in ci-master.
+    expect(serialWindows.if).toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'")
     expect(serialWindows['runs-on']).toEqual(['self-hosted', 'arx-win-ci', 'windows'])
     expect(serialWindows.name).toBe('serial / windows (self-hosted standby)')
 
@@ -140,7 +140,7 @@ describe('CI workflow', () => {
     expect(aggregate['runs-on']).toContain('vm-backup')
   })
 
-  it('exempts push from cancellation in ci-master, so one master merge does not cancel the running drill', () => {
+  it('exempts push from cancellation in ci-master and gives each dispatched suite its own group', () => {
     const workflow = loadWorkflow('.github/workflows/ci-master.yml')
     const prWorkflow = loadWorkflow('.github/workflows/ci.yml')
     if (!isRecord(workflow.jobs) || !isRecord(workflow.concurrency)) {
@@ -152,12 +152,17 @@ describe('CI workflow', () => {
 
     // Cancellation applies to the whole superseded RUN, so this has to be
     // decided at workflow level and gated on the event: a job-level group
-    // cannot exempt its job from its run being cancelled. Only push is exempt —
-    // a drill takes longer than the interval between master merges. The negated
-    // form is load-bearing: `== 'pull_request'` would also stop cancelling
+    // cannot exempt its job from its run being cancelled. Only push is exempt,
+    // so a burst of merges does not cancel the cache seeder. The negated form
+    // is load-bearing: `== 'pull_request'` would also stop cancelling
     // workflow_dispatch, and a re-dispatched runner benchmark holds up to 12
-    // larger runners for 15 minutes in this same group on master.
+    // larger runners for 15 minutes in its group on master.
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name != 'push' }}")
+    // Each dispatched suite has its own group, so a benchmark neither cancels a
+    // drill nor queues behind one, and a master push never waits behind a drill.
+    expect(workflow.concurrency.group).toBe(
+      "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.suite || 'push' }}",
+    )
 
     // The PR-only ci.yml still cancels a superseded run on a new push, so a
     // fresh head does not stack a second full 9-job run behind a stale one.
@@ -182,16 +187,21 @@ describe('CI workflow', () => {
       const job = workflow.jobs[name]
       if (!isRecord(job)) throw new TypeError(`${name} must be defined`)
       expect(job.concurrency).toBeUndefined()
-      // Both stay master-push-only; that is what makes the push carve-out safe.
-      expect(job.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
     }
+    // Both drills run only when dispatched: on push they waited for runners that were not online.
+    expect(workflowJob(workflow, 'serial-linux-selfhosted').if)
+      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill'")
+    expect(workflowJob(workflow, 'serial-windows').if)
+      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'")
 
     // What bounds the cost of exempting push: a master push may only carry the
-    // cache seeder and the two drills. Any job reachable on push would start
-    // accumulating uncancelled runs, so the set is pinned here.
+    // cache seeder. Any job reachable on push would start accumulating
+    // uncancelled runs, so the set is pinned here.
     const NOT_PUSH_REACHABLE = new Set([
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'larger-runner-benchmark'",
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'consolidated-runner-benchmark'",
+      "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill'",
+      "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'",
     ])
     const pushReachable = Object.entries(workflow.jobs)
       .filter(([, job]) => {
@@ -203,12 +213,12 @@ describe('CI workflow', () => {
       })
       .map(([name]) => name)
       .sort()
-    expect(pushReachable).toEqual(['serial-linux-selfhosted', 'serial-windows', 'wine-apt-cache'])
+    expect(pushReachable).toEqual(['wine-apt-cache'])
 
     // Why workflow_dispatch must keep cancelling: each benchmark fans out to a
-    // dozen larger runners at once, in this same group on master. If it stopped
-    // cancelling, a re-dispatch would queue ahead of a drill instead of
-    // replacing the stale measurement.
+    // dozen larger runners at once, in its suite's group on master. If it
+    // stopped cancelling, a re-dispatch would queue behind the stale run
+    // instead of replacing the stale measurement.
     for (const name of ['larger-runner-benchmark', 'consolidated-runner-benchmark']) {
       const job = workflow.jobs[name]
       if (!isRecord(job) || !isRecord(job.strategy)) {
