@@ -706,6 +706,36 @@ describe('acquireFileLease', () => {
     expect(await readdir(dir)).toEqual([])
   })
 
+  it('counts only leases as this process\'s, not a writer lock it holds', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    let finish = (): void => {}
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const holding = withFileLock(target, () => gate)
+    while (!(await readFile(`${target}.lock`, 'utf8').catch(() => '')).endsWith('\n')) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: false } })
+    finish()
+    await holding
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('forgets the record of a failed lease create whose cleanup also failed', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.lockCloseFailure = Object.assign(new Error('EDQUOT: injected quota failure'), { code: 'EDQUOT' })
+    state.lockRemoveFailure = Object.assign(new Error('EIO: injected removal failure'), { code: 'EIO' })
+    vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ code: 'EDQUOT' })
+    state.lockRemoveFailure = undefined
+
+    // The complete record left behind belongs to no lease, so the next contender names no lease of this process.
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: false } })
+    await rm(`${target}.lock`)
+  })
+
   it('names this process as the holder of a lease whose release failed', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
