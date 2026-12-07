@@ -25,6 +25,8 @@ const watcherHarness = vi.hoisted(() => ({
   closeErrors: 0,
   deferredReady: 0,
   ancestorPolls: [] as string[],
+  pollGates: [] as FakeStatGate[],
+  pollFaults: [] as Error[],
   statGates: [] as FakeStatGate[],
 }))
 
@@ -32,9 +34,20 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
-    stat(...args: Parameters<typeof actual.stat>) {
-      watcherHarness.ancestorPolls.push(String(args[0]))
-      actual.stat(...args)
+    stat(path: string, callback: (error: Error | null, info?: unknown) => void) {
+      watcherHarness.ancestorPolls.push(path)
+      const gate = watcherHarness.pollGates.shift()
+      const fault = watcherHarness.pollFaults.shift()
+      const run = (): void => {
+        if (fault === undefined) actual.stat(path, callback)
+        else callback(fault)
+      }
+      if (gate === undefined) {
+        run()
+        return
+      }
+      gate.started.resolve(undefined)
+      void gate.release.promise.then(run)
     },
   }
 })
@@ -103,6 +116,8 @@ beforeEach(() => {
   watcherHarness.closeErrors = 0
   watcherHarness.deferredReady = 0
   watcherHarness.ancestorPolls.length = 0
+  watcherHarness.pollGates.length = 0
+  watcherHarness.pollFaults.length = 0
   watcherHarness.statGates.length = 0
 })
 
@@ -337,27 +352,92 @@ describe('skill-filesystem watcher failures', () => {
     await fiber.dispose()
   })
 
-  it('observes a missing root created before its first ancestor poll', async () => {
+  it('observes a missing root created before its first ancestor poll completes', async () => {
     const home = await tempDir('skill-watch-missing-before-poll')
+    const gate = { started: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
+    watcherHarness.pollGates.push(gate)
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const fiber = await ctx.plugin(SkillFileSystem, {
       arxHome: join(home, '.arx'),
       agentsHome: join(home, '.agents'),
       watch: true,
-      watchPollIntervalMs: 50,
+      watchPollIntervalMs: 10,
       watchStabilityThresholdMs: 20,
     })
 
     expect(await ctx.skills.list()).toEqual([])
-    // No poll has run yet: the probe that chose ancestor observation is the only baseline.
-    expect(watcherHarness.ancestorPolls).toEqual([])
+    await gate.started.promise
     await writeSkill(join(home, '.agents/skills'), 'early-skill')
+    gate.release.resolve(undefined)
     await vi.waitFor(async () => {
       expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['early-skill'])
     })
     await fiber.dispose()
   })
+
+  it('skips overlapping ticks and adds no invalidation from a poll that settles after disposal', async () => {
+    const home = await tempDir('skill-watch-poll-after-close')
+    const gate = { started: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
+    watcherHarness.pollGates.push(gate)
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      arxHome: join(home, '.arx'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchPollIntervalMs: 10,
+    })
+    let invalidations = 0
+    ctx.on('skills/change', () => { invalidations += 1 })
+
+    expect(await ctx.skills.list()).toEqual([])
+    await gate.started.promise
+    const heldPath = watcherHarness.ancestorPolls[0]
+    const pollsOfHeld = (): number => watcherHarness.ancestorPolls.filter(polled => polled === heldPath).length
+    // Ticks of the other ancestor keep running while the held probe has not settled.
+    await vi.waitFor(() => { expect(watcherHarness.ancestorPolls.length).toBeGreaterThanOrEqual(4) })
+    expect(pollsOfHeld()).toBe(1)
+    // Only the held probe can observe this directory, and it settles after close.
+    await mkdir(heldPath!)
+    expect(invalidations).toBe(0)
+    await fiber.dispose()
+    const afterDispose = invalidations
+    gate.release.resolve(undefined)
+    await settle()
+
+    expect(invalidations).toBe(afterDispose)
+  })
+
+  it('treats an unreadable segment as a change and retries observation', async () => {
+    const home = await tempDir('skill-watch-unreadable')
+    const fault = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    watcherHarness.pollFaults.push(fault)
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      arxHome: join(home, '.arx'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchPollIntervalMs: 10,
+    })
+    expect(await ctx.skills.list()).toEqual([])
+    const faultedPath = await vi.waitFor(() => {
+      const polled = watcherHarness.ancestorPolls[0]
+      expect(polled).toBeDefined()
+      return polled!
+    })
+
+    await vi.waitFor(() => {
+      expect(watcherHarness.ancestorPolls.filter(polled => polled === faultedPath).length).toBeGreaterThanOrEqual(3)
+    })
+    await writeSkill(join(home, '.agents/skills'), 'after-fault')
+    await vi.waitFor(async () => {
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['after-fault'])
+    })
+    await fiber.dispose()
+  })
+
 
   it('settles an opening watcher when plugin disposal races its ready event', async () => {
     const home = await tempDir('skill-watch-opening-dispose')

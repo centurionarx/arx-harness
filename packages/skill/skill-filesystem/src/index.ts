@@ -451,18 +451,18 @@ class SkillWatchManager {
   }
 
   private openAncestorWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'ancestor' }>): WatchHandle {
-    // The probe that selected this mode found `nextPath` absent, and that probe is the baseline.
-    // `fs.watchFile` reads its own baseline later on the libuv thread pool and reports nothing
-    // for a path created before that read, so a creation in between would never invalidate.
+    // The probe that selected this mode found no directory at `nextPath`; that probe, not a
+    // later host poll, is the baseline, so a directory created before the first poll is a change.
+    // See .agents/notes/implemented/bug-fix/2026-12-07-missing-skill-root-polls-from-its-probe-baseline.md.
     let previous: AncestorPathState = 'absent'
     let probing = false
+    let closed = false
     const timer = setInterval(() => {
-      /* v8 ignore next -- Only a stat slower than the poll interval overlaps the next tick. */
       if (probing) return
       probing = true
       void probeAncestorPath(mode.nextPath).then((current) => {
         probing = false
-        if (current === previous) return
+        if (closed || current === previous) return
         previous = current
         void this.handleAncestorWatchEvent(state, mode)
       })
@@ -471,6 +471,7 @@ class SkillWatchManager {
     return {
       mode,
       close() {
+        closed = true
         clearInterval(timer)
       },
     }
@@ -670,7 +671,6 @@ function probeAncestorPath(path: string): Promise<AncestorPathState> {
         resolve(info.isDirectory() ? 'directory' : 'other')
         return
       }
-      /* v8 ignore next -- Non-absence stat failures need a platform permission or I/O fault. */
       resolve(isAbsentPathError(error) ? 'absent' : 'unreadable')
     })
   })
