@@ -1,5 +1,4 @@
 import { EventEmitter } from 'node:events'
-import type { Stats } from 'node:fs'
 import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -14,10 +13,6 @@ interface FakeWatcherControl {
   path: string
 }
 
-interface FakeWatchFileControl {
-  path: string
-  listener(current: Stats, previous: Stats): void
-}
 
 interface FakeStatGate {
   started: PromiseWithResolvers<undefined>
@@ -29,7 +24,7 @@ const watcherHarness = vi.hoisted(() => ({
   startupErrors: [] as Error[],
   closeErrors: 0,
   deferredReady: 0,
-  watchFiles: [] as FakeWatchFileControl[],
+  ancestorPolls: [] as string[],
   statGates: [] as FakeStatGate[],
 }))
 
@@ -37,12 +32,9 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
-    watchFile(path: string, _options: unknown, listener: FakeWatchFileControl['listener']) {
-      watcherHarness.watchFiles.push({ path, listener })
-    },
-    unwatchFile(path: string, listener: FakeWatchFileControl['listener']) {
-      const index = watcherHarness.watchFiles.findIndex(control => control.path === path && control.listener === listener)
-      if (index !== -1) watcherHarness.watchFiles.splice(index, 1)
+    stat(...args: Parameters<typeof actual.stat>) {
+      watcherHarness.ancestorPolls.push(String(args[0]))
+      actual.stat(...args)
     },
   }
 })
@@ -110,7 +102,7 @@ beforeEach(() => {
   watcherHarness.startupErrors.length = 0
   watcherHarness.closeErrors = 0
   watcherHarness.deferredReady = 0
-  watcherHarness.watchFiles.length = 0
+  watcherHarness.ancestorPolls.length = 0
   watcherHarness.statGates.length = 0
 })
 
@@ -173,17 +165,22 @@ describe('skill-filesystem watcher failures', () => {
       watchPollIntervalMs: 10,
     })
     expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
-    expect(watcherHarness.watchFiles).toHaveLength(2)
+    const canonicalHome = await realpath(home)
+    const nextPaths = [join(canonicalHome, '.arx'), join(canonicalHome, '.agents')]
     let invalidations = 0
     ctx.on('skills/change', () => { invalidations += 1 })
+    const pollsOf = (path: string): number => watcherHarness.ancestorPolls.filter(polled => polled === path).length
 
-    for (const control of watcherHarness.watchFiles) {
-      control.listener({} as Stats, {} as Stats)
-    }
-    await settle()
+    await vi.waitFor(() => {
+      for (const path of nextPaths) expect(pollsOf(path)).toBeGreaterThanOrEqual(3)
+    })
+    // A regular file is not a directory to descend into, so the observed mode stays the same.
+    await writeFile(join(home, '.agents'), 'not a directory')
+    const pollsBefore = pollsOf(join(canonicalHome, '.agents'))
+    await vi.waitFor(() => { expect(pollsOf(join(canonicalHome, '.agents'))).toBeGreaterThanOrEqual(pollsBefore + 3) })
 
     expect(invalidations).toBe(0)
-    expect(watcherHarness.watchFiles).toHaveLength(2)
+    expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
     await fiber.dispose()
   })
 
@@ -303,7 +300,7 @@ describe('skill-filesystem watcher failures', () => {
     original.emitter.emit('unlinkDir', original.path)
     await vi.waitFor(() => { expect(original.closeCalls).toBeGreaterThan(0) })
     await vi.waitFor(() => {
-      expect(watcherHarness.watchFiles.some(control => control.path === original.path)).toBe(true)
+      expect(watcherHarness.ancestorPolls).toContain(original.path)
     })
 
     await fiber.dispose()
@@ -332,14 +329,33 @@ describe('skill-filesystem watcher failures', () => {
     await settle()
     expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
 
-    const missingRoot = watcherHarness.watchFiles.find(control => control.path === original.path)
-    expect(missingRoot).toBeDefined()
     await writeSkill(root, 'recreated-skill')
-    missingRoot!.listener({} as Stats, {} as Stats)
     await vi.waitFor(() => { expect(watcherHarness.watchers).toHaveLength(2) })
     await settle()
 
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['recreated-skill'])
+    await fiber.dispose()
+  })
+
+  it('observes a missing root created before its first ancestor poll', async () => {
+    const home = await tempDir('skill-watch-missing-before-poll')
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      arxHome: join(home, '.arx'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchPollIntervalMs: 50,
+      watchStabilityThresholdMs: 20,
+    })
+
+    expect(await ctx.skills.list()).toEqual([])
+    // No poll has run yet: the probe that chose ancestor observation is the only baseline.
+    expect(watcherHarness.ancestorPolls).toEqual([])
+    await writeSkill(join(home, '.agents/skills'), 'early-skill')
+    await vi.waitFor(async () => {
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['early-skill'])
+    })
     await fiber.dispose()
   })
 
