@@ -28,7 +28,15 @@ async function composed(workspaces: readonly Workspace[] = []): Promise<Context>
   await ctx.plugin(SystemPrompt, { persona: '' })
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(UserQuestionService)
-  ctx.provide('workspaceRegistry', { list: () => workspaces } as never)
+  const archivedSessionIds: SessionId[] = []
+  ctx.provide('workspaceRegistry', {
+    list: () => workspaces,
+    archivedSessionIds,
+    archiveSession: (sessionId: SessionId) => {
+      archivedSessionIds.push(sessionId)
+      return Promise.resolve()
+    },
+  } as never)
   ctx.agents.setFactory({
     createAgent: async (ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> => {
       const session = ctx.sessions.create(options.sessionId, {
@@ -99,6 +107,31 @@ describe('sessions.fork', () => {
     ])
     expect(child?.header.parentSession).toBe(source.id)
     expect(child?.header.cwd).toBe('/proj')
+    await ctx.fiber.dispose()
+  })
+
+  it('disposes the agent of a forked child that is archived', async () => {
+    const ctx = await composed()
+    const source = liveAgent(ctx, 'session-fork-archived', 1)
+    const disposals: SessionId[] = []
+    const create = ctx.agents.create.bind(ctx.agents)
+    vi.spyOn(ctx.agents, 'create').mockImplementation(async (options) => {
+      const handle = await create(options)
+      return {
+        agent: handle.agent,
+        dispose: () => {
+          disposals.push(handle.agent.id)
+          return Promise.resolve()
+        },
+      }
+    })
+    const proxy = api(ctx)
+    const forked = await proxy.sessions.fork(request({ sessionId: source.id }))
+    if (!forked.result.ok) throw new Error('fork failed')
+    const childId = forked.result.value.sessionId
+
+    expect((await proxy.workspace.archiveSession(request({ sessionId: childId }))).result.ok).toBe(true)
+    expect(disposals).toEqual([childId])
     await ctx.fiber.dispose()
   })
 

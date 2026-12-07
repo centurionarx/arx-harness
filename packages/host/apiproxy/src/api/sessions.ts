@@ -254,7 +254,8 @@ export interface SessionsApi {
    * Creates a real session and its idle agent. At most one of `workspaceId` /
    * `cwd` is accepted; an omitted project uses the Host cwd. A caller may
    * preallocate `sessionId`: retries with the same id and cwd return the same
-   * session, while a different cwd fails with `session-conflict`. Workspace
+   * session, while a different cwd fails with `session-conflict`, and an
+   * archived id fails with `session-not-found` without a new agent. Workspace
    * creation attaches the session after publication; an attach failure
    * returns `workspace-attach-failed` with the published session id.
    *

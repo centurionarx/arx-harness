@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { Context, Service } from '@arx-ai/cordis'
+import type {} from '@arx-ai/arx-agent'
+import type {} from '@arx-ai/arx-jobs'
 import type { SessionHeader, SessionId } from '@arx-ai/arx-session'
 import type {} from '@arx-ai/arx-session-persistence'
 import type { DomainGlobal, KvTable } from '@arx-ai/arx-storage-domain'
@@ -238,6 +240,16 @@ export class WorkspaceRegistry extends Service {
    * Archive one session durably. The session must exist (live or in session
    * persistence); its workspace accounting — or lack of one — is irrelevant.
    * An already archived id resolves without writing.
+   *
+   * Every call first requests the stop of a live session's work before the
+   * archive is written: its active turn is cancelled with the user cause, its
+   * queued messages are dropped, and its running jobs are killed. The turn
+   * ends asynchronously, so its cancelled `turn/end` can follow the published
+   * archive. A job whose kill throws is
+   * logged as a warning and keeps running; the archive is still written. A
+   * subagent child session is only hidden, because its parent agent owns its
+   * lifecycle. Background subagents of the archived session and its
+   * scheduled reminders end only when the agent's creator disposes it.
    * @param sessionId - The session to archive.
    * @returns resolution after durability.
    */
@@ -245,13 +257,43 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       // The chain slot serializes against every other registry write, so this
       // check-then-write pair cannot interleave with another archive.
-      if (this.requireState().archivedSessionIds.includes(sessionId)) return
-      if (!(await this.sessionKnown(sessionId))) {
+      const archived = this.requireState().archivedSessionIds.includes(sessionId)
+      if (!archived && !(await this.sessionKnown(sessionId))) {
         throw new WorkspaceUnknownSessionError(sessionId)
       }
+      this.stopSessionWork(sessionId)
+      if (archived) return
       const state = this.requireState()
       await this.setState({ ...state, archivedSessionIds: [...state.archivedSessionIds, sessionId] })
     })
+  }
+
+  /**
+   * Cancel a live session's active turn and queued messages, then kill its
+   * running jobs. A session without a live agent has neither, and a subagent
+   * child session is left to its parent.
+   */
+  private stopSessionWork(sessionId: SessionId): void {
+    const agents = this.ctx.get('agents')
+    const agent = agents?.get(sessionId)
+    if (agents === undefined || agent === undefined) return
+    const { header } = agent.session
+    if (header.origin === 'subagent') return
+    const parent = header.parentSession === undefined ? undefined : agents.get(header.parentSession)
+    if (parent !== undefined && agents.isOwnedBy(sessionId, parent)) return
+    agent.cancel({ kind: 'user' })
+    const jobs = this.ctx.get('jobs')
+    if (jobs === undefined) return
+    for (const job of jobs.list(agent)) {
+      if (job.ownerSession !== sessionId || job.status !== 'running') continue
+      try {
+        jobs.kill(job.id, agent, 'session archived')
+      } catch (error) {
+        // A producer that cannot signal its work leaves that job running; the
+        // archive the caller asked for still applies.
+        this.ctx.logger.warn(`archived session '${sessionId}' could not kill job '${job.id}': ${String(error)}`)
+      }
+    }
   }
 
   /**

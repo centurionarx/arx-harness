@@ -73,6 +73,11 @@ const REASONING: LlmModelReasoningInfo = {
   defaultEffort: ReasoningEffortId('high'),
 }
 
+/** The Host's workspace registry as generic resume reads it: an empty archive set. */
+function provideEmptyArchive(ctx: Context): void {
+  ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
+}
+
 async function harness(logged?: {
   provider: string
   model: string
@@ -83,6 +88,7 @@ async function harness(logged?: {
   sessionId: SessionId
 }> {
   const ctx = new Context()
+  provideEmptyArchive(ctx)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt, { persona: '' })
   await ctx.plugin(LlmRuntime)
@@ -653,6 +659,7 @@ describe('session model selection survives an ApiProxy restart', () => {
   /** Boot one ApiProxy generation over a shared store, resuming what an earlier generation left. */
   async function boot(store: Map<SessionId, StoredSession>): Promise<{ ctx: Context; api: ReturnType<typeof createApiProxy> }> {
     const ctx = new Context()
+    provideEmptyArchive(ctx)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SystemPrompt, { persona: '' })
     await ctx.plugin(LlmRuntime)
