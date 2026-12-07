@@ -22,6 +22,6 @@ The ancestor observation polls the next segment itself with `fs.stat` every `wat
 
 ## Consequences
 
-The watcher spec observes ancestor polls through `node:fs` `stat` and can hold or fail one poll. A root written while the first poll is held is observed; an overlapping tick is skipped; an unreadable segment counts as a change. Per-file coverage of the package is 100%. A poll that settles after its handle closed is discarded; the spec proves this only after disposal, where the provider's `closing` guard also applies, and not for a handle closed by a rewatch. A reproduction that starts `fs.watchFile` 50 ms late loses the creation with that primitive and passes with the provider's own poll.
+The watcher spec observes ancestor polls through `node:fs` `stat` and can hold or fail one poll. A root written while the first poll is held is observed; an overlapping tick is skipped; an unreadable segment counts as a change. Per-file coverage of the package is 100%. A poll that settles after its handle closed is discarded, including when a rewatch replaced the handle while the poll was held. A reproduction that starts `fs.watchFile` 50 ms late loses the creation with that primitive and passes with the provider's own poll.
 
 A file at the next segment, rather than a directory, changes class once and leaves the mode unchanged, so it causes no invalidation, as before.

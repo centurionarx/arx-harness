@@ -409,6 +409,41 @@ describe('skill-filesystem watcher failures', () => {
     expect(invalidations).toBe(afterDispose)
   })
 
+  it('discards a held poll whose observation a rewatch replaced', async () => {
+    const home = await tempDir('skill-watch-poll-after-rewatch')
+    const canonicalHome = await realpath(home)
+    const gate = { started: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
+    watcherHarness.pollGates.push({ path: join(canonicalHome, '.agents'), gate })
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      arxHome: join(home, '.arx'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchPollIntervalMs: 10,
+    })
+    let invalidations = 0
+    ctx.on('skills/change', () => { invalidations += 1 })
+
+    expect(await ctx.skills.list()).toEqual([])
+    await gate.started.promise
+    await mkdir(join(home, '.agents'))
+    // The unheld `.arx` poll invalidates the catalog, so the next list re-probes `.agents`
+    // and replaces its observation while the old poll is still held.
+    await mkdir(join(home, '.arx'))
+    await vi.waitFor(() => { expect(invalidations).toBeGreaterThan(0) })
+    expect(await ctx.skills.list()).toEqual([])
+    await vi.waitFor(() => {
+      expect(watcherHarness.ancestorPolls).toContain(join(canonicalHome, '.agents/skills'))
+    })
+    const beforeRelease = invalidations
+    gate.release.resolve(undefined)
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect(invalidations).toBe(beforeRelease)
+    await fiber.dispose()
+  })
+
   it('treats an unreadable segment as a change and retries observation', async () => {
     const home = await tempDir('skill-watch-unreadable')
     const fault = Object.assign(new Error('permission denied'), { code: 'EACCES' })
