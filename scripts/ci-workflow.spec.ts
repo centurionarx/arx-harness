@@ -179,6 +179,17 @@ describe('CI workflow', () => {
       throw new TypeError('both CI workflows must define on')
     }
     expect(Object.keys(workflow.on).sort()).toEqual(['push', 'workflow_dispatch'])
+    // Each dispatch-only job is reachable only while its suite is a choice option.
+    const dispatch = workflow.on.workflow_dispatch
+    if (!isRecord(dispatch) || !isRecord(dispatch.inputs) || !isRecord(dispatch.inputs.suite)) {
+      throw new TypeError('ci-master workflow_dispatch must define a suite input')
+    }
+    expect(dispatch.inputs.suite.options).toEqual([
+      'larger-runner-benchmark',
+      'consolidated-runner-benchmark',
+      'self-hosted-linux-drill',
+      'self-hosted-windows-drill',
+    ])
     expect(Object.keys(prWorkflow.on)).toEqual(['pull_request'])
 
     // Neither drill may carry a job-level group: it would not exempt the job

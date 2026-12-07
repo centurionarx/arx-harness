@@ -17,7 +17,8 @@ on:
           - self-hosted-windows-drill
 
 # A master push carries only the Wine apt cache seeder, and push is exempt from
-# cancellation so a burst of merges does not cancel a seeding run. Each
+# cancellation so a newer merge does not cancel a seeding run in progress (a
+# newer pending push run still displaces an older pending one). Each
 # workflow_dispatch suite has its own group and keeps cancelling: a
 # re-dispatched runner benchmark holds up to 12 larger runners for 15 minutes,
 # and a re-dispatched self-hosted drill replaces the stale one, while neither
