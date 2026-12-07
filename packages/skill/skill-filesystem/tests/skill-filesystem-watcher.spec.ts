@@ -13,7 +13,6 @@ interface FakeWatcherControl {
   path: string
 }
 
-
 interface FakeStatGate {
   started: PromiseWithResolvers<undefined>
   release: PromiseWithResolvers<undefined>
@@ -25,7 +24,7 @@ const watcherHarness = vi.hoisted(() => ({
   closeErrors: 0,
   deferredReady: 0,
   ancestorPolls: [] as string[],
-  pollGates: [] as FakeStatGate[],
+  pollGates: [] as { path: string; gate: FakeStatGate }[],
   pollFaults: [] as Error[],
   statGates: [] as FakeStatGate[],
 }))
@@ -36,7 +35,8 @@ vi.mock('node:fs', async (importOriginal) => {
     ...actual,
     stat(path: string, callback: (error: Error | null, info?: unknown) => void) {
       watcherHarness.ancestorPolls.push(path)
-      const gate = watcherHarness.pollGates.shift()
+      const held = watcherHarness.pollGates.findIndex(entry => entry.path === path)
+      const gate = held === -1 ? undefined : watcherHarness.pollGates.splice(held, 1)[0]?.gate
       const fault = watcherHarness.pollFaults.shift()
       const run = (): void => {
         if (fault === undefined) actual.stat(path, callback)
@@ -355,7 +355,7 @@ describe('skill-filesystem watcher failures', () => {
   it('observes a missing root created before its first ancestor poll completes', async () => {
     const home = await tempDir('skill-watch-missing-before-poll')
     const gate = { started: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
-    watcherHarness.pollGates.push(gate)
+    watcherHarness.pollGates.push({ path: join(await realpath(home), '.agents'), gate })
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const fiber = await ctx.plugin(SkillFileSystem, {
@@ -379,7 +379,8 @@ describe('skill-filesystem watcher failures', () => {
   it('skips overlapping ticks and adds no invalidation from a poll that settles after disposal', async () => {
     const home = await tempDir('skill-watch-poll-after-close')
     const gate = { started: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
-    watcherHarness.pollGates.push(gate)
+    const heldPath = join(await realpath(home), '.agents')
+    watcherHarness.pollGates.push({ path: heldPath, gate })
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const fiber = await ctx.plugin(SkillFileSystem, {
@@ -393,13 +394,12 @@ describe('skill-filesystem watcher failures', () => {
 
     expect(await ctx.skills.list()).toEqual([])
     await gate.started.promise
-    const heldPath = watcherHarness.ancestorPolls[0]
     const pollsOfHeld = (): number => watcherHarness.ancestorPolls.filter(polled => polled === heldPath).length
     // Ticks of the other ancestor keep running while the held probe has not settled.
     await vi.waitFor(() => { expect(watcherHarness.ancestorPolls.length).toBeGreaterThanOrEqual(4) })
     expect(pollsOfHeld()).toBe(1)
     // Only the held probe can observe this directory, and it settles after close.
-    await mkdir(heldPath!)
+    await mkdir(heldPath)
     expect(invalidations).toBe(0)
     await fiber.dispose()
     const afterDispose = invalidations
@@ -437,7 +437,6 @@ describe('skill-filesystem watcher failures', () => {
     })
     await fiber.dispose()
   })
-
 
   it('settles an opening watcher when plugin disposal races its ready event', async () => {
     const home = await tempDir('skill-watch-opening-dispose')
