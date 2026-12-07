@@ -197,14 +197,18 @@ describe('HMR exact config paths', () => {
     const dir = mkdtempSync(join(tmpdir(), 'arx-hmr-config-poll-'))
     const filename = join(dir, 'plugins.yml')
     const ctx = await bootHmr(dir, [], undefined, {
-      ...SILENT_NATIVE_WATCHER, configPollInterval: 20, configHashLimit: Number.MAX_SAFE_INTEGER,
+      ...SILENT_NATIVE_WATCHER, configPollInterval: 200, configHashLimit: Number.MAX_SAFE_INTEGER,
     })
     const observed: string[] = []
+    const pinned = new Date('2026-01-01T00:00:00Z')
     writeFileSync(filename, 'small')
+    utimesSync(filename, pinned, pinned)
     try {
       await ctx.hmr.registerConfig(filename, recordContent(filename, observed))
-      writeFileSync(filename, 'still small')
-      await eventually(() => observed.includes('still small'), 'the exact poll did not report a change under the largest digest limit')
+      // Same inode, size, and mtime as the registration's baseline: only the digest differs.
+      writeFileSync(filename, 'SMALL')
+      utimesSync(filename, pinned, pinned)
+      await eventually(() => observed.includes('SMALL'), 'the exact poll did not report a same-stat rewrite under the largest digest limit')
     } finally {
       await ctx.fiber.dispose()
       rmSync(dir, { recursive: true, force: true })
