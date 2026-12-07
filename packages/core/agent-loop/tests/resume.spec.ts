@@ -1,7 +1,7 @@
 import { createUserMessage } from '@arx-ai/arx-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import LlmRuntime from '@arx-ai/arx-llm'
@@ -610,6 +610,11 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     a1.inject(createUserMessage({ content: [{ type: 'text', text: 'background job 42 finished' }], source: { kind: 'plugin', plugin: 'tool-bash' } }))
     await a1.whenIdle()
     await ctx1.sessions.flush(a1.session)
+    // Lifecycle 2 resumes the log as lifecycle 1 left it while still running, as
+    // after a crash; the running backend keeps the session's writer lease.
+    const resumedRoot = await mkdtemp(join(tmpdir(), 'arx-resume-'))
+    dirs.push(resumedRoot)
+    await cp(root, resumedRoot, { recursive: true, filter: source => !source.endsWith('.lock') })
 
     // Lifecycle 2: resume; the injected context is still pending and becomes
     // model-visible when the next turn admits it.
@@ -621,7 +626,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx2.plugin(ToolRuntime)
     await ctx2.plugin(AgentRegistry)
     await ctx2.plugin(AgentLoop, { agents: [] })
-    await ctx2.plugin(JsonlSessionPersistence, { root })
+    await ctx2.plugin(JsonlSessionPersistence, { root: resumedRoot })
     ctx2.llm.registerAdapter(['mock'], adapter2)
     const loaded = await ctx2.sessionPersistence.load(SessionId('inject-sess'))
     expect(loaded.events.some(event => event.type === 'agent/inbox/spliced')).toBe(true)

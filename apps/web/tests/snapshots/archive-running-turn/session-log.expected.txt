@@ -1,0 +1,10 @@
+turn/start
+step/start
+user/message user
+user/message plugin
+tool/call call_00_archive_job bash
+tool/result call_00_archive_job ok: started background job {{jobId}}
+tool/call call_01_archive_wait bash
+tool/result call_01_archive_wait error: Error: tool call aborted
+step/end
+turn/end {"kind":"aborted","reason":{"kind":"user"}}

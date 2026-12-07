@@ -205,6 +205,16 @@ insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly Workspac
  * Archive one session durably. The session must exist (live or in session
  * persistence); its workspace accounting — or lack of one — is irrelevant.
  * An already archived id resolves without writing.
+ *
+ * Every call first requests the stop of a live session's work before the
+ * archive is written: its active turn is cancelled with the user cause, its
+ * queued messages are dropped, and its running jobs are killed. The turn
+ * ends asynchronously, so its cancelled `turn/end` can follow the published
+ * archive. A job whose kill throws is
+ * logged as a warning and keeps running; the archive is still written. A
+ * subagent child session is only hidden, because its parent agent owns its
+ * lifecycle. Background subagents of the archived session and its
+ * scheduled reminders end only when the agent's creator disposes it.
  * @param sessionId - The session to archive.
  * @returns resolution after durability.
  */

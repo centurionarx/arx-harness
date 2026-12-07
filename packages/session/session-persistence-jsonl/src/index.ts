@@ -2,7 +2,9 @@
  * JSONL durable session-persistence backend. It stores a header and contiguous
  * events in one append-only file per session, and delegates orchestration to
  * {@link PersistenceCoordinator}. Its side-effect-free locator returns the
- * absolute per-session log target before materialization.
+ * absolute per-session log target before materialization. A cross-process
+ * writer lease next to each log lets one backend instance write a session at a
+ * time; another writer is refused with {@link SessionLeaseError}.
  * @module @arx-ai/arx-session-persistence-jsonl
  */
 
@@ -21,7 +23,8 @@ import {
   type SessionInspection, type SessionPersistenceRevision as PersistenceRevision, type SessionRawArtifact,
   type StoredPrefix, type SessionRawArtifactPage, type SessionRawArtifactPageRequest,
 } from '@arx-ai/arx-session-persistence'
-import type { SessionEvent, SessionId, SessionHeader, SessionPreparation } from '@arx-ai/arx-session'
+import { SessionPreparation } from '@arx-ai/arx-session'
+import type { SessionEvent, SessionId, SessionHeader } from '@arx-ai/arx-session'
 import {
   encodeSegment, eventLines, logPath, logSuffix, parseHeaderMeta, projectDir, scanLog, sessionDir,
   SessionLogScanner, toHeaderLine,
@@ -32,8 +35,11 @@ import {
 } from './zstd.ts'
 import { readRawPage as readBoundedRawPage } from './raw-page.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
+import { SessionLeaseError, SessionLeases, type LeftLog } from './lease.ts'
 
 export type { JsonlCompression } from './format.ts'
+export { SessionLeaseError } from './lease.ts'
+export type { SessionLeaseErrorKind } from './lease.ts'
 
 const DEFAULT_PACK_CHUNKS = true
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
@@ -89,6 +95,15 @@ export interface Config {
   rawPageWindowLogMax?: number
 }
 
+/** Run a new log's publication under its writer lease, after its directory exists. */
+type LeasedPublication = (publish: () => Promise<void>) => Promise<void>
+
+/** The read that produced a torn marker: the log revision and the complete events before the torn tail. */
+interface TornRead {
+  readonly revision: PersistenceRevision
+  readonly storedLength: number
+}
+
 /** Opaque coordinator token for replacing bytes recovered from a torn frame. */
 interface JsonlTornMarker {
   truncateTo: number
@@ -114,6 +129,16 @@ function fileRevision(identity: FileRevisionIdentity): PersistenceRevision {
   ].join(':'))
 }
 
+/**
+ * The seq after the last event of a batch, or `initial` for an empty batch.
+ * @param events - a contiguous batch.
+ * @param initial - the value for an empty batch.
+ * @returns the seq that continues the batch.
+ */
+function seqAfter(events: readonly SessionEvent[], initial: number | undefined): number | undefined {
+  return events.reduce<number | undefined>((_, event) => event.seq + 1, initial)
+}
+
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
 function isENOENT(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
@@ -123,7 +148,11 @@ function isENOENT(error: unknown): boolean {
  * The JSONL persistence backend. Load as a plugin; it registers as
  * `ctx.sessionPersistence` and (via the coordinator) installs the write-path
  * listeners. Its torn-tail marker carries the byte offset and any events
- * recovered from an incomplete final Zstandard frame.
+ * recovered from an incomplete final Zstandard frame. Every write and
+ * preparation holds the session's writer lease (`<log>.lock`). A preparation
+ * or a live Session keeps it, disposal releases it once the disposed Session's
+ * final events are durable, a write that nothing else needs releases it when
+ * it ends, and {@link close} releases every lease.
  */
 export class JsonlSessionPersistence extends SessionPersistence implements PersistenceBackend<JsonlTornMarker> {
   override readonly supportsRawArtifacts = true
@@ -154,6 +183,9 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private compression: JsonlCompression
   private coordinator: PersistenceCoordinator<JsonlTornMarker>
   private rootEncodingCheck: Promise<void> | undefined
+  private readonly leases: SessionLeases
+  /** The read each torn marker came from; a repair applies only to that log revision. */
+  private readonly tornReads = new WeakMap<JsonlTornMarker, TornRead>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
@@ -171,6 +203,29 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       preparedSessionCacheSize,
       writeBatchMaxDelayMs,
     })
+    this.leases = new SessionLeases({
+      isLive: id => this.ctx.sessions.get(id) !== undefined,
+      revision: path => this.openedRevision(path),
+      exists: path => this.exists(path),
+      end: async (path) => {
+        const stored = await this.readPrefix(path)
+        return stored.tornMarker === undefined ? { revision: stored.revision, nextSeq: stored.events.length } : undefined
+      },
+      warn: (message) => { this.ctx.logger.warn(`${this.name}: ${message}`) },
+    })
+    ctx.on('session/disposed', (session) => {
+      this.leases.retire(session.id, session.events.length).catch((error: unknown) => {
+        this.ctx.logger.warn(`${this.name}: releasing the writer lease of session "${session.id}" failed: ${String(error)}`)
+      })
+    })
+    // A hot reload loads this backend while Sessions are live: take their
+    // leases before another writer can, rather than at their next write.
+    for (const session of ctx.sessions.list()) {
+      const path = logPath(this.root, session.header.cwd, session.id, this.compression)
+      this.leases.adopt(session.id, path).catch((error: unknown) => {
+        this.ctx.logger.warn(`${this.name}: taking the writer lease of live session "${session.id}" failed: ${String(error)}`)
+      })
+    }
   }
 
   // Each backend keeps the typed service API beside its storage hooks;
@@ -196,10 +251,6 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return this.coordinator.append(id, events)
   }
 
-  override prepare(id: SessionId, signal?: AbortSignal): Promise<SessionPreparation> {
-    return this.coordinator.prepare(id, signal)
-  }
-
   load(id: SessionId): Promise<SessionInspection> {
     return this.coordinator.load(id)
   }
@@ -219,6 +270,49 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   // the coordinator would call this hook recursively.
 
   /* jscpd:ignore-end */
+
+  /**
+   * Prepare a stored session for resume while holding its writer lease, so the
+   * preparation reads a log that no other process writes until this backend
+   * releases the lease. The lease stays held while the preparation is
+   * unreleased and while the Session it publishes is live.
+   * @param id - the stored session to resume.
+   * @param signal - optional cancellation for reading and repair.
+   * @returns the preparation; releasing it releases the lease of an unpublished Session.
+   * @throws {SessionLeaseError} when another live writer holds the lease.
+   */
+  override async prepare(id: SessionId, signal?: AbortSignal): Promise<SessionPreparation> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    const path = await this.findLog(id, signal)
+    // An absent log has no lease to take; the coordinator reports the absence.
+    if (path === undefined) return this.coordinator.prepare(id, signal)
+    await this.leases.pin(id, path)
+    let preparation: SessionPreparation
+    try {
+      preparation = await this.coordinator.prepare(id, signal)
+    } catch (error) {
+      await this.unpin(id)
+      throw error
+    }
+    this.leases.prepared(id, preparation.session.firstLiveSeq)
+    return SessionPreparation.create(preparation.session, {
+      release: () => {
+        preparation[Symbol.dispose]()
+        void this.unpin(id)
+      },
+    })
+  }
+
+  /** End one preparation's hold on the lease, reporting a failed release without masking the caller's outcome. */
+  private async unpin(id: SessionId): Promise<void> {
+    try {
+      await this.leases.unpin(id)
+    } catch (error) {
+      this.ctx.logger.warn(`${this.name}: releasing the writer lease of session "${id}" failed: ${String(error)}`)
+    }
+  }
+
   // --- PersistenceBackend hooks (the file-bytes storage primitives) ---
 
   /** Read a stored prefix by id across all project directories when cwd is unknown. */
@@ -424,6 +518,12 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     await this.assertStoredIdentity(path, prefix.meta, expectedId, signal)
     signal?.throwIfAborted()
+    if (prefix.tornMarker !== undefined) {
+      this.tornReads.set(prefix.tornMarker, {
+        revision,
+        storedLength: prefix.events.length - prefix.tornMarker.recoveredEvents.length,
+      })
+    }
     return { ...prefix, revision }
   }
 
@@ -501,29 +601,106 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     }
   }
 
-  /** Durably append a batch, lazily materializing the file when not yet present. */
+  /**
+   * Durably append a batch under the session's writer lease, lazily
+   * materializing the file when not yet present.
+   * @throws {SessionLeaseError} when another live writer holds the lease, or
+   *   when the stored log no longer ends where this batch continues it.
+   */
   async appendBatch(meta: SessionHeader, events: readonly SessionEvent[], isMaterialized: boolean): Promise<void> {
     await this.ensureRootEncoding()
     if (isMaterialized) {
-      await this.appendLines(meta, events)
+      await this.leasedWrite(meta, (path, left) => this.assertContinues(meta.id, path, events, left), async () => {
+        await this.appendLines(meta, events)
+        return seqAfter(events, undefined)
+      })
     } else {
       await this.materializeArtifact(meta, events)
     }
   }
 
   /**
-   * Make a crash repair durable: truncate a torn tail, restore complete events
-   * decoded from it, then append synthetic closers. Two fsync'd steps — the seam
-   * does not require this to be atomic.
+   * Make a crash repair durable under the session's writer lease: truncate a
+   * torn tail, restore complete events decoded from it, then append synthetic
+   * closers. Two fsync'd steps — the seam does not require this to be atomic.
+   * @throws {SessionLeaseError} when another live writer holds the lease, or
+   *   when the log changed after the read that produced `tornMarker`.
    */
   async commitRepair(
     meta: SessionHeader,
     tornMarker: JsonlTornMarker | undefined,
     closers: readonly SessionEvent[],
   ): Promise<void> {
-    if (tornMarker !== undefined) await this.repair(meta, tornMarker.truncateTo)
     const repairedEvents = [...(tornMarker?.recoveredEvents ?? []), ...closers]
-    if (repairedEvents.length > 0) await this.appendLines(meta, repairedEvents)
+    const torn = tornMarker === undefined ? undefined : this.tornReads.get(tornMarker)
+    const verify = (path: string, left: LeftLog | undefined): Promise<void> => tornMarker === undefined
+      ? this.assertContinues(meta.id, path, closers, left)
+      : this.assertTornRevision(meta.id, path, torn)
+    await this.leasedWrite(meta, verify, async () => {
+      if (tornMarker !== undefined) await this.repair(meta, tornMarker.truncateTo)
+      if (repairedEvents.length > 0) await this.appendLines(meta, repairedEvents)
+      return seqAfter(repairedEvents, torn?.storedLength)
+    })
+  }
+
+  /**
+   * Release every writer lease this backend holds. The coordinator calls this
+   * after its dispose drain, when no write is pending.
+   */
+  async close(): Promise<void> {
+    await this.leases.close()
+  }
+
+  /**
+   * Run one write of `meta`'s log under its writer lease. When the write
+   * acquires the lease, `verify` first checks that the log still ends where
+   * this backend's cursor continues it, given the log's end as the last
+   * releasing write of this backend left it.
+   */
+  private leasedWrite(meta: SessionHeader, verify: (path: string, left: LeftLog | undefined) => Promise<void>,
+    write: () => Promise<number | undefined>): Promise<void> {
+    const path = logPath(this.root, meta.cwd, meta.id, this.compression)
+    return this.leases.write(meta.id, path, left => verify(path, left), write)
+  }
+
+  /**
+   * Reject a batch whose first seq is not the stored length of a log without a
+   * torn tail. A log whose revision still equals the one this backend's last
+   * releasing write left, and which that write ended where the batch
+   * continues, passes without being read again.
+   */
+  private async assertContinues(id: SessionId, path: string, events: readonly SessionEvent[],
+    left: LeftLog | undefined): Promise<void> {
+    if (left !== undefined && events.every((event, index) => event.seq === left.nextSeq + index)
+      && left.revision === await this.openedRevision(path)) return
+    const stored = await this.readPrefix(path, id)
+    if (stored.tornMarker === undefined && events.every((event, index) => event.seq === stored.events.length + index)) return
+    throw this.changedLog(id, path)
+  }
+
+  /**
+   * The log's revision observed through an open handle: an open revalidates
+   * file attributes that a network filesystem may cache for a path `stat`.
+   */
+  private async openedRevision(path: string): Promise<PersistenceRevision> {
+    const handle = await open(path, 'r')
+    try {
+      return fileRevision(await handle.stat({ bigint: true }))
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /** Reject a torn-tail repair when the log changed after the read that produced its marker. */
+  private async assertTornRevision(id: SessionId, path: string, torn: TornRead | undefined): Promise<void> {
+    if (torn?.revision === await this.openedRevision(path)) return
+    throw this.changedLog(id, path)
+  }
+
+  private changedLog(id: SessionId, path: string): SessionLeaseError {
+    return new SessionLeaseError('changed', id, `${path}.lock`,
+      `session "${id}" on disk no longer ends where this process continues it: another writer changed it, `
+      + `or a failed write left bytes behind; load the session again before writing it (log: ${path})`)
   }
 
   /** List valid unique stored sessions' metadata (header line only — no full-log parse). */
@@ -595,18 +772,26 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   // --- materialization / append / repair (file mechanics) ---
 
-  /** Atomically write the header line + first batch (temp-write, fsync, publish). */
+  /**
+   * Atomically write the header line + first batch (temp-write, fsync, publish).
+   * The writer lease is taken once the session directory exists and before
+   * publication, which refuses an existing log, so the new log needs no check.
+   */
   private async materializeArtifact(meta: SessionHeader, events: readonly SessionEvent[]): Promise<void> {
     const project = projectDir(this.root, meta.cwd)
     const dir = sessionDir(this.root, meta.cwd, meta.id)
     const finalPath = logPath(this.root, meta.cwd, meta.id, this.compression)
     await this.rejectOppositeArtifact(meta.cwd, meta.id)
     const content = await this.encodeMaterialization(meta, events)
+    const leased: LeasedPublication = publish => this.leasedWrite(meta, () => Promise.resolve(), async () => {
+      await publish()
+      return seqAfter(events, 0)
+    })
     /* v8 ignore next -- native Windows coverage exercises this platform dispatch; Linux covers the POSIX peer */
     if (process.platform === 'win32') {
-      await this.materializeWin32(project, dir, finalPath, meta.id, content)
+      await this.materializeWin32(project, dir, finalPath, meta.id, content, leased)
     } else {
-      await this.materializePosix(project, dir, finalPath, meta.id, content)
+      await this.materializePosix(project, dir, finalPath, meta.id, content, leased)
     }
   }
 
@@ -617,6 +802,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     finalPath: string,
     id: SessionId,
     content: Buffer | string,
+    leased: LeasedPublication,
   ): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     await this.syncDirPosix(dirname(this.root))
@@ -624,33 +810,35 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     await this.syncDirPosix(this.root)
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await this.syncDirPosix(project)
-    await this.rejectExistingLog(finalPath, id)
-    const tmp = await this.writeSyncedTempFile(finalPath, content)
-    // Publish via link()+unlink(), NOT rename(): link fails with EEXIST if the
-    // final path already exists, so two processes materializing the same id
-    // concurrently cannot clobber each other. rename() would silently overwrite.
-    let linked = false
-    try {
-      await link(tmp, finalPath)
-      linked = true
-    } finally {
-      // Remove an unpublished temp on failure. After publication, defer cleanup
-      // until the directory entry is durable so cleanup cannot reject a live log.
-      /* v8 ignore next -- link failure is the TOCTOU/IO race guarded above; not reachable in test */
-      if (!linked) await rm(tmp, { force: true })
-    }
-    // link() succeeded — the log is published. fsync the directory so the new
-    // entry survives a power loss: the new link is not crash-durable until the
-    // parent directory's metadata is synced.
-    await this.syncDirPosix(dir)
-    // Best-effort temp cleanup: the log is already published and durable, so a
-    // failure to remove the (now-redundant) temp hard link must NOT reject the
-    // append. Swallow only the rm failure; nothing else of consequence runs here.
-    try {
-      await rm(tmp, { force: true })
-    } catch {
-      /* v8 ignore next -- redundant temp link; publish already durable, rm failure is an unreachable IO edge */
-    }
+    await leased(async () => {
+      await this.rejectExistingLog(finalPath, id)
+      const tmp = await this.writeSyncedTempFile(finalPath, content)
+      // Publish via link()+unlink(), NOT rename(): link fails with EEXIST if the
+      // final path already exists, so two processes materializing the same id
+      // concurrently cannot clobber each other. rename() would silently overwrite.
+      let linked = false
+      try {
+        await link(tmp, finalPath)
+        linked = true
+      } finally {
+        // Remove an unpublished temp on failure. After publication, defer cleanup
+        // until the directory entry is durable so cleanup cannot reject a live log.
+        /* v8 ignore next -- link failure is the TOCTOU/IO race guarded above; not reachable in test */
+        if (!linked) await rm(tmp, { force: true })
+      }
+      // link() succeeded — the log is published. fsync the directory so the new
+      // entry survives a power loss: the new link is not crash-durable until the
+      // parent directory's metadata is synced.
+      await this.syncDirPosix(dir)
+      // Best-effort temp cleanup: the log is already published and durable, so a
+      // failure to remove the (now-redundant) temp hard link must NOT reject the
+      // append. Swallow only the rm failure; nothing else of consequence runs here.
+      try {
+        await rm(tmp, { force: true })
+      } catch {
+        /* v8 ignore next -- redundant temp link; publish already durable, rm failure is an unreachable IO edge */
+      }
+    })
   }
   /* v8 ignore stop */
 
@@ -661,18 +849,21 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     finalPath: string,
     id: SessionId,
     content: Buffer | string,
+    leased: LeasedPublication,
   ): Promise<void> {
     await ensureDurableDirectoryWin32(this.root)
     await ensureDurableDirectoryWin32(project)
     await ensureDurableDirectoryWin32(dir)
-    await this.rejectExistingLog(finalPath, id)
-    const tmp = await this.writeSyncedTempFile(finalPath, content)
-    try {
-      await publishNewFileWin32(tmp, finalPath)
-    } catch (error) {
-      await rm(tmp, { force: true })
-      throw error
-    }
+    await leased(async () => {
+      await this.rejectExistingLog(finalPath, id)
+      const tmp = await this.writeSyncedTempFile(finalPath, content)
+      try {
+        await publishNewFileWin32(tmp, finalPath)
+      } catch (error) {
+        await rm(tmp, { force: true })
+        throw error
+      }
+    })
   }
   /* v8 ignore stop */
 
@@ -732,7 +923,9 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   /**
    * Append and fsync event lines. On a partial write or sync failure, restore the
    * previous size before rethrowing because the unchanged cursor will retry the
-   * batch; leaving partial bytes would create duplicate sequence numbers.
+   * batch; leaving partial bytes would create duplicate sequence numbers. The
+   * caller holds the session's writer lease, so the bytes past the previous
+   * size are this write's own.
    */
   private async appendLines(meta: SessionHeader, events: readonly SessionEvent[]): Promise<void> {
     const content = await this.encodeEventBatch(events)

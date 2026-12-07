@@ -568,6 +568,62 @@ describe('Host Workspace increments', () => {
     abort.abort()
   })
 
+  it('cancels the turn, drains continuable subagents, then disposes the agent of a session it archives', async () => {
+    const { api, ctx, root } = await harness()
+    const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-running') }))).workspace
+    const sessionId = SessionId('session-running-when-archived')
+    expectOk(await api.sessions.create(request({ workspaceId: workspace.workspaceId, sessionId })))
+    const agent = ctx.agents.get(sessionId)
+    if (agent === undefined) throw new Error('the created session has no live agent')
+    const events: string[] = []
+    vi.spyOn(agent, 'cancel').mockImplementation(() => { events.push('cancel') })
+    ctx.provide('subagents', {
+      drainContinuableDescendants: (parents: readonly Agent[]) => {
+        events.push(`drain ${parents.map(parent => parent === agent ? 'archived agent' : parent.id).join(',')} live=${ctx.agents.get(sessionId) === agent}`)
+        return Promise.resolve()
+      },
+    } as never)
+
+    expect(expectOk(await api.workspace.archiveSession(request({ sessionId }))).archivedSessionIds).toEqual([sessionId])
+    expect(events).toEqual(['cancel', 'drain archived agent live=true'])
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+    // A later read that needs the agent does not bring the archived session back.
+    expect((await api.sessions.models(request({ sessionId }))).result).toEqual({
+      ok: false,
+      error: { code: 'session-not-found', message: `session "${sessionId}" is archived`, details: { sessionId } },
+    })
+  })
+
+  it('leaves the agent of an archived subagent child session to its parent', async () => {
+    const { api, ctx } = await harness()
+    const sessionId = SessionId('subagent-child-archived')
+    const child = stubAgent(ctx.sessions.create(sessionId, { meta: { cwd: '/proj', origin: 'subagent' } }))
+    ctx.agents.register(child)
+    const cancel = vi.spyOn(child, 'cancel')
+
+    expect(expectOk(await api.workspace.archiveSession(request({ sessionId }))).archivedSessionIds).toEqual([sessionId])
+    expect(cancel).not.toHaveBeenCalled()
+    expect(ctx.agents.get(sessionId)).toBe(child)
+  })
+
+  it('answers the archive and logs a warning when disposing the agent fails', async () => {
+    const { api, ctx, root } = await harness()
+    const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-stuck') }))).workspace
+    const create = ctx.agents.create.bind(ctx.agents)
+    vi.spyOn(ctx.agents, 'create').mockImplementation(async (options) => {
+      const handle = await create(options)
+      return { agent: handle.agent, dispose: () => Promise.reject(new Error('loop stuck')) }
+    })
+    const sessionId = SessionId('session-whose-disposal-fails')
+    expectOk(await api.sessions.create(request({ workspaceId: workspace.workspaceId, sessionId })))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+
+    expect(expectOk(await api.workspace.archiveSession(request({ sessionId }))).archivedSessionIds).toEqual([sessionId])
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      "session 'session-whose-disposal-fails' could not dispose its agent: Error: loop stuck",
+    )
+  })
+
   it('archives a session into the global set, keeps its accounting, and streams the set once', async () => {
     const { api, root } = await harness()
     const workspace = expectOk(await api.workspace.create(request({ path: stageDir(root, 'archive-home') }))).workspace
