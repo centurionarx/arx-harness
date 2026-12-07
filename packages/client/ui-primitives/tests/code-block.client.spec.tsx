@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { CodeBlock } from '../src/markdown/CodeBlock.tsx'
 import { highlightToHtml } from '../src/markdown/highlight.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 
 afterEach(cleanup)
 
@@ -22,8 +23,8 @@ beforeEach(() => {
  * of that floor and its own budget, which no Vitest flag passes to
  * `vi.waitFor`.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const GRAMMAR_LOAD_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 5_000)
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const GRAMMAR_LOAD_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 5_000)
 
 describe('highlightToHtml', () => {
   it('highlights a registered grammar into css-variables token spans', () => {

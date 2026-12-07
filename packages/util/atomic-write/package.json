@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-atomic-write",
   "description": "Atomic file replacement with durable publication and private Windows staging",
-  "version": "1.0.94",
+  "version": "1.0.96",
   "publishConfig": {
     "access": "public"
   },

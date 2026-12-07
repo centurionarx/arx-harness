@@ -17,10 +17,12 @@ const state = vi.hoisted(() => ({
   guardCreateFailureOnce: undefined as Error | undefined,
   lockWriteFailure: undefined as Error | undefined,
   lockCloseFailure: undefined as Error | undefined,
+  /** Holds the next lock create's close until it resolves, as a scanner that inspects a new file does. */
+  lockCloseGate: undefined as Promise<void> | undefined,
   lockRemoveFailure: undefined as Error | undefined,
   selfStatus: undefined as string | Error | undefined,
-  /** Results for the next reads of a `.lock` path, consumed in order before the real file. */
-  lockReads: [] as (string | Error)[],
+  /** Results for the next reads of a `.lock` path, consumed in order before the real file; a function runs at its read. */
+  lockReads: [] as (string | Error | (() => Promise<string>))[],
   /** Replaces the stat line of every other process read from /proc. */
   procStat: undefined as string | Error | undefined,
   selfStatFailure: undefined as Error | undefined,
@@ -50,6 +52,15 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         state.lockWriteFailure = undefined
         handle.writeFile = async () => { throw failure }
       }
+      const gate = state.lockCloseGate
+      if (flags === 'wx' && name.endsWith('.lock') && gate !== undefined) {
+        state.lockCloseGate = undefined
+        const close = handle.close.bind(handle)
+        handle.close = async () => {
+          await gate
+          await close()
+        }
+      }
       const closeFailure = state.lockCloseFailure
       if (flags === 'wx' && name.endsWith('.lock') && closeFailure !== undefined) {
         state.lockCloseFailure = undefined
@@ -67,7 +78,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }) as typeof actual.rm,
     readFile: (async (path: unknown, ...rest: never[]) => {
       const name = String(path)
-      const injected = name.endsWith('.lock') ? state.lockReads.shift() : undefined
+      const next = name.endsWith('.lock') ? state.lockReads.shift() : undefined
+      const injected = typeof next === 'function' ? await next() : next
       if (injected instanceof Error) throw injected
       if (injected !== undefined) return injected
       if (name === '/proc/self/stat' && state.selfStatFailure !== undefined) throw state.selfStatFailure
@@ -97,6 +109,7 @@ afterEach(() => {
   state.guardCreateFailureOnce = undefined
   state.lockWriteFailure = undefined
   state.lockCloseFailure = undefined
+  state.lockCloseGate = undefined
   state.lockRemoveFailure = undefined
   state.selfStatus = undefined
   state.lockReads = []
@@ -663,6 +676,144 @@ describe('acquireFileLease', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(other)
   })
 
+  it('names this process as the holder of a lease it still holds', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    await expect(acquireFileLease(target)).rejects.toMatchObject({
+      name: 'FileLockHeldError', holder: { pid: process.pid, host: hostname(), thisProcess: true },
+    })
+    await lease.release()
+    const next = await acquireFileLease(target)
+    await next.release()
+  })
+
+  it('names this process as the holder of a lease it is still creating', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    let finishClose = (): void => {}
+    state.lockCloseGate = new Promise<void>((resolve) => { finishClose = resolve })
+    const creating = acquireFileLease(target)
+    // The record is complete on disk while its creator's close is still pending.
+    while (!(await readFile(`${target}.lock`, 'utf8').catch(() => '')).endsWith('\n')) {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: true } })
+    finishClose()
+    const lease = await creating
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('names this process as the holder of a lease whose release failed', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const failure = Object.assign(new Error('EACCES: injected removal failure'), { code: 'EACCES' })
+    state.lockRemoveFailure = failure
+    await expect(lease.release()).rejects.toBe(failure)
+    state.lockRemoveFailure = undefined
+
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: true } })
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('takes a lock that a lease of this process released while its owner was judged', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const record = await readFile(`${target}.lock`, 'utf8')
+    // The takeover check reads the record, then the contender reads it again and the lease releases it before the
+    // contender's check of the owner ends.
+    state.lockReads = [record, async () => {
+      await lease.release()
+      return record
+    }]
+
+    const next = await acquireFileLease(target)
+    expect(state.lockReads).toEqual([])
+    expect(await readFile(`${target}.lock`, 'utf8')).not.toBe(record)
+    await next.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('refuses with the record it observed when the lock cannot be read again', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const holder = await holdLockInChild(target)
+    try {
+      const record = await readFile(`${target}.lock`, 'utf8')
+      state.lockReads = [record, record, Object.assign(new Error('EBUSY: injected sharing violation'), { code: 'EBUSY' })]
+
+      await expect(acquireFileLease(target)).rejects.toMatchObject({
+        name: 'FileLockHeldError', holder: { pid: holder.pid, thisProcess: false },
+      })
+      expect(state.lockReads).toEqual([])
+    } finally {
+      await crash(holder)
+    }
+  })
+
+  it('retries a sharing violation while it releases a lease on Windows', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    platform('win32')
+    state.lockReads = [Object.assign(new Error('EBUSY: injected sharing violation'), { code: 'EBUSY' })]
+
+    await lease.release()
+    expect(state.lockReads).toEqual([])
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps the lock when its removal keeps failing with EPERM until the wait ends on Windows', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    platform('win32')
+    const failure = Object.assign(new Error('EPERM: injected removal failure'), { code: 'EPERM' })
+    state.lockRemoveFailure = failure
+    const startedAt = Date.now()
+
+    await expect(lease.release()).rejects.toBe(failure)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
+    state.lockRemoveFailure = undefined
+    expect(await readdir(dir)).toEqual(['document.lock'])
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('rejects an EPERM removal outside Windows at once', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    platform('linux')
+    const failure = Object.assign(new Error('EPERM: injected removal failure'), { code: 'EPERM' })
+    state.lockRemoveFailure = failure
+    const startedAt = Date.now()
+
+    await expect(lease.release()).rejects.toBe(failure)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+    state.lockRemoveFailure = undefined
+    await lease.release()
+  })
+
+  it('rejects a release failure that is not a sharing violation at once', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const failure = Object.assign(new Error('EACCES: injected read failure'), { code: 'EACCES' })
+    state.lockReads = [failure]
+    const startedAt = Date.now()
+
+    await expect(lease.release()).rejects.toBe(failure)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+    await lease.release()
+    expect(await readdir(dir)).toEqual([])
+  })
+
   it('refuses at once a lock that a live writer in another process holds', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
@@ -676,7 +827,7 @@ describe('acquireFileLease', () => {
       expect(rejection).toMatchObject({
         name: 'FileLockHeldError',
         lockPath: `${target}.lock`,
-        holder: { pid: holder.pid, host: hostname() },
+        holder: { pid: holder.pid, host: hostname(), thisProcess: false },
       })
       expect((rejection as Error).message).toBe(`atomic-write: the writer lock at ${target}.lock is held by process ${String(holder.pid)} on host "${hostname()}"`)
       expect(Date.now() - startedAt).toBeLessThan(1_000)

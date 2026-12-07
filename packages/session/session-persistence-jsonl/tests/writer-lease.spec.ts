@@ -1,13 +1,14 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
+import type { FileLease } from '@arx-ai/arx-atomic-write'
 import SessionStore, { SessionId } from '@arx-ai/arx-session'
 import type { Session, SessionEvent } from '@arx-ai/arx-session'
 import { resolveExampleLaunch } from '@arx-ai/arx-loader-smoke'
@@ -235,7 +236,9 @@ describe('JSONL writer lease in one process', () => {
       const refused = await second.sessionPersistence.append(id, nextTurn(6)).catch((error: unknown) => error)
       expect(refused).toBeInstanceOf(SessionLeaseError)
       expect(refused).toMatchObject({ name: 'SessionLeaseError', kind: 'held', sessionId: id, lockPath })
-      expect((refused as Error).message).toMatch(new RegExp(`^session "owned" is open for writing in another process: .*held by process ${String(process.pid)}`))
+      expect((refused as Error).message)
+        .toMatch(new RegExp(`^session "owned" is open for writing by another backend in this process: .*held by process ${
+          String(process.pid)} on host ".*"; close that backend first, or remove the lock file if that backend already closed$`))
       await expect(second.sessionPersistence.prepare(id)).rejects.toMatchObject({ kind: 'held' })
 
       preparation[Symbol.dispose]()
@@ -650,10 +653,40 @@ describe('SessionLeases', () => {
     expect((failure as AggregateError).errors).toHaveLength(1)
   })
 
+  it('releases every lease at close without waiting for another session\'s release', async () => {
+    const root = await scratch()
+    const leases = new SessionLeases(hooks())
+    const first = SessionId('first')
+    const second = SessionId('second')
+    await leases.pin(first, join(root, 'first.jsonl'))
+    await leases.pin(second, join(root, 'second.jsonl'))
+    const slots = (leases as unknown as { slots: Map<SessionId, { lease: FileLease }> }).slots
+    // Each release finishes only once every release has started, so a close that releases one session at a time, in
+    // any order, never finishes and the test fails at its timeout.
+    let allStarted = (): void => {}
+    const started = new Promise<void>((resolve) => { allStarted = resolve })
+    let starts = 0
+    for (const id of [first, second]) {
+      const lease = slots.get(id)?.lease
+      if (lease === undefined) throw new Error(`session "${id}" holds a lease`)
+      const release = lease.release.bind(lease)
+      lease.release = async () => {
+        starts += 1
+        if (starts === 2) allStarted()
+        await started
+        await release()
+      }
+    }
+
+    await leases.close()
+    expect(await readdir(root)).toEqual([])
+  })
+
   it('keeps the lease of a live Session after a failed write and releases one nothing needs', async () => {
     const root = await scratch()
     const live = new Set<SessionId>([SessionId('live')])
-    const leases = new SessionLeases(hooks(id => live.has(id)))
+    const warn = vi.fn()
+    const leases = new SessionLeases(hooks(id => live.has(id), warn))
     const liveLog = join(root, 'live.jsonl')
     const idleLog = join(root, 'idle.jsonl')
     const failure = new Error('injected write failure')
@@ -664,13 +697,13 @@ describe('SessionLeases', () => {
     await expect(leases.write(SessionId('idle'), idleLog, async () => {}, failing)).rejects.toBe(failure)
     expect(await exists(`${idleLog}.lock`)).toBe(false)
 
-    await leases.write(SessionId('idle'), idleLog, async () => {}, async () => {
+    await expect(leases.write(SessionId('idle'), idleLog, async () => {}, async () => {
       await block(`${idleLog}.lock`)
       throw failure
-    }).then(() => { throw new Error('expected the write to fail') }, (error: unknown) => {
-      expect(error).toBeInstanceOf(AggregateError)
-      expect((error as AggregateError).errors[0]).toBe(failure)
-    })
+    })).rejects.toBe(failure)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/^the writer lease of session "idle" could not be released after a refused or failed write: /),
+    )
     await rm(`${idleLog}.lock`, { recursive: true })
     const verify = vi.fn(async () => {})
     await leases.write(SessionId('idle'), idleLog, verify, async () => 1)
@@ -692,13 +725,10 @@ describe('SessionLeases', () => {
     await expect(leases.write(SessionId('live'), liveLog, async () => { throw changed }, write)).rejects.toBe(changed)
     expect(await exists(`${liveLog}.lock`)).toBe(true)
 
-    await leases.write(SessionId('idle'), idleLog, async () => {
+    await expect(leases.write(SessionId('idle'), idleLog, async () => {
       await block(`${idleLog}.lock`)
       throw changed
-    }, write).then(() => { throw new Error('expected the check to refuse the write') }, (error: unknown) => {
-      expect(error).toBeInstanceOf(AggregateError)
-      expect((error as AggregateError).errors[0]).toBe(changed)
-    })
+    }, write)).rejects.toBe(changed)
     await rm(`${idleLog}.lock`, { recursive: true })
     expect(write).not.toHaveBeenCalled()
 
@@ -807,6 +837,36 @@ describe('SessionLeases', () => {
     live = false
     await leases.retire(id, 3)
     expect(await exists(`${log}.lock`)).toBe(false)
+  })
+
+  it('releases at once the unverified lease of a disposed Session that a reloaded backend never wrote', async () => {
+    const root = await scratch()
+    const id = SessionId('never-wrote')
+    const log = join(root, 'session.jsonl')
+    await writeFile(log, 'x')
+    let live = true
+    const leases = new SessionLeases(hooks(() => live))
+    await leases.adopt(id, log)
+    live = false
+    await leases.retire(id, 5)
+    expect(await exists(`${log}.lock`)).toBe(false)
+  })
+
+  it('names a holder in another process when the lock record is foreign or unreadable', async () => {
+    const root = await scratch()
+    const leases = new SessionLeases(hooks())
+    const foreign = join(root, 'foreign.jsonl')
+    // This pid and host, but another boot, as a container that restarted with its hostname and pid 1.
+    await writeFile(`${foreign}.lock`, `${JSON.stringify({
+      pid: process.pid, host: hostname(), platform: process.platform, bootTime: 0, nonce: 'n',
+      bootId: 'another-boot', pidNamespace: null, timeNamespace: null, start: null,
+    })}\n`)
+    await expect(leases.write(SessionId('foreign'), foreign, async () => {}, async () => 1))
+      .rejects.toThrow(/^session "foreign" is open for writing in another process: /)
+    const unreadable = join(root, 'unreadable.jsonl')
+    await writeFile(`${unreadable}.lock`, 'holder\n')
+    await expect(leases.write(SessionId('unreadable'), unreadable, async () => {}, async () => 1))
+      .rejects.toThrow(/^session "unreadable" is open for writing in another process: /)
   })
 
   it('records no log end for a write that does not know where the log ends', async () => {

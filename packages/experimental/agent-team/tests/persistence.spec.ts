@@ -17,6 +17,7 @@ import * as SubagentSpawn from '@arx-ai/arx-subagent-spawn-in-process'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import TeamService, { foldTeam, TeamId, TeamMessageId } from '../src/index.ts'
 import type { TeamMemberSnapshot, TeamMessageSnapshot, TeamTaskSnapshot } from '../src/index.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 
 const SIGNAL = new AbortController().signal
 /**
@@ -30,8 +31,8 @@ const SIGNAL = new AbortController().signal
  * about 28 s for the busiest case. The floor is about twice that projection. An
  * idle host settles every case in under a second.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 60_000)
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 60_000)
 const roots: string[] = []
 const contexts = new Set<Context>()
 
