@@ -21,12 +21,14 @@ import type { TeamMemberSnapshot, TeamMessageSnapshot, TeamTaskSnapshot } from '
 const SIGNAL = new AbortController().signal
 /**
  * The lane's per-test budget when it raised one; an explicit `it` timeout
- * overrides `--testTimeout` rather than deferring to it. The floor follows the
- * SQLite cases' durable-write count: counted on Linux under `synchronous=FULL`
- * and `journalMode: 'delete'`, the busiest case issues about 130 fsyncs and
- * the others about 80. A Windows runner took 12.7 s for one of the 80-sync
- * cases, and that rate projects about 21 s for the busiest. The floor is about
- * twice that projection. An idle host settles every case in under half a second.
+ * overrides `--testTimeout` rather than deferring to it. A case's duration is
+ * its serial fsync count times the host's fsync latency: with a fixed delay
+ * injected into every fsync, each case took that delay times its count. Under
+ * the provider's default `journalMode: 'wal'` and `synchronous=FULL`, the
+ * busiest SQLite case issues 47 fsyncs on Linux and the others at most 38. The
+ * slowest Windows runner observed spent about 0.6 s per fsync (55.5 s for a
+ * 92-fsync rollback-journal case), which projects about 28 s for the busiest
+ * case. An idle host settles every case in under a second.
  */
 const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
 const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 40_000)
@@ -45,6 +47,16 @@ function durable(agent: Agent): {
     tasks: [...state.tasks.values()],
     pendingMessages: [...state.messages.values()].filter(message => !state.delivered.has(message.id)),
   }
+}
+
+/**
+ * Poll an assertion for the case's whole budget. Each awaited state follows
+ * durable writes, such as a delivery receipt that flushes the target and then
+ * the Lead, so its wait scales with fsync latency exactly as the case does.
+ * @param assertion - throws until the awaited durable state holds.
+ */
+async function settled(assertion: () => void): Promise<void> {
+  await vi.waitFor(assertion, { timeout: PERSISTENCE_TEST_TIMEOUT_MS })
 }
 
 async function disposeContext(ctx: Context): Promise<void> {
@@ -91,7 +103,7 @@ const backends: PersistenceMount[] = [
     name: 'SQLite',
     mount: async (ctx, root) => await ctx.plugin(SqliteSessionPersistence, {
       path: join(root, 'sessions.sqlite'),
-      journalMode: 'delete',
+      journalMode: 'wal',
     }),
   },
 ]
@@ -241,7 +253,7 @@ for (const backend of backends) {
         },
         signal: SIGNAL,
       })
-      await vi.waitFor(() => { expect(first.ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
+      await settled(() => { expect(first.ctx.agents.get(childId)).toBeUndefined() })
       expect((await first.ctx.sessionPersistence.inspect(childId)).events
         .some(event => event.type === 'user/message')).toBe(true)
       await first.dispose()
@@ -255,12 +267,12 @@ for (const backend of backends) {
         resumeSessionId: failedRootId,
         agentOptions: { provider: 'mock', model: 'mock' },
       })
-      await vi.waitFor(() => {
+      await settled(() => {
         expect(durable(activeHandle.agent).members[0]?.phase).toBe('active')
         const failedMember = durable(failedHandle.agent).members[0]
         expect(failedMember?.phase).toBe('failed')
         expect(failedMember?.error).toContain('child Session recovery failed')
-      }, { timeout: 5_000 })
+      })
 
       const receipt = await second.ctx.agentTeams.sendMessage(activeHandle.agent, {
         target: 'recoverable',
@@ -269,8 +281,8 @@ for (const backend of backends) {
         signal: SIGNAL,
       })
       expect(receipt.status).toBe('accepted')
-      await vi.waitFor(() => { expect(second.ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
-      await vi.waitFor(() => { expect(durable(activeHandle.agent).pendingMessages).toEqual([]) })
+      await settled(() => { expect(second.ctx.agents.get(childId)).toBeUndefined() })
+      await settled(() => { expect(durable(activeHandle.agent).pendingMessages).toEqual([]) })
 
       await activeHandle.dispose()
       await failedHandle.dispose()
@@ -304,7 +316,7 @@ for (const backend of backends) {
         },
         signal: SIGNAL,
       })
-      await vi.waitFor(() => { expect(first.ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
+      await settled(() => { expect(first.ctx.agents.get(childId)).toBeUndefined() })
       await first.dispose()
 
       const second = await stack(backend, storageRoot, [textResponse('cold resumed answer')])
@@ -322,7 +334,7 @@ for (const backend of backends) {
         resumeSessionId: rootId,
         agentOptions: { provider: 'mock', model: 'mock' },
       })
-      await vi.waitFor(() => { expect(durable(handle.agent).members[0]?.phase).toBe('active') }, { timeout: 5_000 })
+      await settled(() => { expect(durable(handle.agent).members[0]?.phase).toBe('active') })
 
       // The send waits behind the held active-edge commit. Once that commit
       // lands, the send's queued edge is held while the Lead's startup
@@ -336,7 +348,7 @@ for (const backend of backends) {
       let earlyStatus: string | undefined
       void receipt.then((result) => { earlyStatus = result.status })
       reconcile.release()
-      await vi.waitFor(() => { expect(followup).toHaveBeenCalledTimes(1) }, { timeout: 5_000 })
+      await settled(() => { expect(followup).toHaveBeenCalledTimes(1) })
       // The send's own dispatch attempt follows its flush within the same
       // microtask chain, so one macrotask later it has joined the delivery
       // in progress rather than settling on its own.
@@ -347,8 +359,8 @@ for (const backend of backends) {
       releaseDelivery()
       expect((await receipt).status).toBe('accepted')
       expect(followup).toHaveBeenCalledTimes(1)
-      await vi.waitFor(() => { expect(durable(handle.agent).pendingMessages).toEqual([]) }, { timeout: 5_000 })
-      await vi.waitFor(() => { expect(second.ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
+      await settled(() => { expect(durable(handle.agent).pendingMessages).toEqual([]) })
+      await settled(() => { expect(second.ctx.agents.get(childId)).toBeUndefined() })
 
       await handle.dispose()
       await second.dispose()
@@ -386,7 +398,7 @@ for (const backend of backends) {
         resumeSessionId: rootId,
         agentOptions: { provider: 'mock', model: 'mock' },
       })
-      await vi.waitFor(() => {
+      await settled(() => {
         expect(durable(rootHandle.agent).members[0]?.phase).toBe('active')
       })
       expect(second.adapter.requests).toEqual([])
@@ -415,7 +427,7 @@ for (const backend of backends) {
         provider: 'spawn',
         signal: SIGNAL,
       })
-      await vi.waitFor(() => { expect(first.ctx.agents.get(started.member.id)).toBeUndefined() }, { timeout: 5_000 })
+      await settled(() => { expect(first.ctx.agents.get(started.member.id)).toBeUndefined() })
       const quiet = await first.ctx.agentTeams.sendMessage(firstLead, {
         target: 'mail-worker',
         content: [{ type: 'text', text: 'durable quiet context' }],
@@ -431,7 +443,7 @@ for (const backend of backends) {
         resumeSessionId: rootId,
         agentOptions: { provider: 'mock', model: 'mock' },
       })
-      await vi.waitFor(() => {
+      await settled(() => {
         expect(durable(rootHandle.agent).pendingMessages.map(message => message.id))
           .toEqual([quiet.messageId])
       })
@@ -444,8 +456,8 @@ for (const backend of backends) {
         signal: SIGNAL,
       })
       expect(waking.status).toBe('accepted')
-      await vi.waitFor(() => { expect(second.ctx.agents.get(started.member.id)).toBeUndefined() }, { timeout: 5_000 })
-      await vi.waitFor(() => { expect(durable(rootHandle.agent).pendingMessages).toEqual([]) })
+      await settled(() => { expect(second.ctx.agents.get(started.member.id)).toBeUndefined() })
+      await settled(() => { expect(durable(rootHandle.agent).pendingMessages).toEqual([]) })
 
       const child = await second.ctx.sessionPersistence.inspect(started.member.id)
       const peerIds = child.events.flatMap(event => event.type === 'user/message'
@@ -476,7 +488,7 @@ for (const backend of backends) {
         provider: 'spawn',
         signal: SIGNAL,
       })
-      await vi.waitFor(() => { expect(first.ctx.agents.get(started.member.id)).toBeUndefined() }, { timeout: 5_000 })
+      await settled(() => { expect(first.ctx.agents.get(started.member.id)).toBeUndefined() })
 
       const targetHandle = await first.ctx.agents.resume({
         resumeSessionId: started.member.id,
@@ -523,7 +535,7 @@ for (const backend of backends) {
         resumeSessionId: rootId,
         agentOptions: { provider: 'mock', model: 'mock' },
       })
-      await vi.waitFor(() => { expect(durable(rootHandle.agent).pendingMessages).toEqual([]) })
+      await settled(() => { expect(durable(rootHandle.agent).pendingMessages).toEqual([]) })
       expect(second.ctx.agents.get(started.member.id)).toBeUndefined()
       expect(second.adapter.requests).toEqual([])
 
@@ -599,7 +611,7 @@ for (const backend of backends) {
         resumeSessionId: rootId,
         agentOptions: { provider: 'mock', model: 'mock' },
       })
-      await vi.waitFor(() => {
+      await settled(() => {
         expect(durable(rootHandle.agent).pendingMessages).toEqual([])
       })
       expect(second.adapter.requests).toEqual([])
