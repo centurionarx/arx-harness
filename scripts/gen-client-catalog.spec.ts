@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import { collectSlotEntries, oversizedSlotReports, resolveSlotEntries, validateSlotContracts } from './gen-client-catalog.ts'
 import type { SlotDeclaration, SlotRegistration, TypeDeclaration } from './slot-walk.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from './coverage-partitions.ts'
 
 /** A declaration with every field the catalog needs, overridable per case. */
 function declaration(over: Partial<SlotDeclaration> = {}): SlotDeclaration {
@@ -202,8 +203,8 @@ describe('the per-slot report budget', () => {
  * and an explicit `it` timeout overrides `--testTimeout` rather than deferring
  * to it.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const WORKSPACE_WALK_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 90_000)
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const WORKSPACE_WALK_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 90_000)
 
 describe('the real workspace surface', () => {
   it('collects every declared slot with a teachable contract', { timeout: WORKSPACE_WALK_TIMEOUT_MS }, () => {
