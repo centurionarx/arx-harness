@@ -475,10 +475,10 @@ async function stillObserved(lockPath: string, record: string | undefined): Prom
  * read, back off and throw it at the deadline; a record that vanished or,
  * on Windows, is pending deletion, including one released while its owner
  * was judged, backs off. Contention backs off exponentially until `waitMs`
- * elapses; a contender whose last create failed
- * with `EPERM` then rethrows it, so a permission failure surfaces with its
- * code, and any other contender fails with a timed-out error that carries the
- * last takeover failure as `cause`.
+ * elapses; a contender whose last create failed with `EPERM` then rethrows
+ * it, so a permission failure surfaces with its code, and any other
+ * contender fails with a timed-out error that carries the last takeover
+ * failure as `cause`.
  * @returns the record written.
  */
 async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boolean): Promise<string> {
@@ -615,9 +615,10 @@ async function removeOwnRecord(lockPath: string, record: string): Promise<void> 
  * held for as long as its owner works. A record that vanished or is pending
  * deletion, including one released while its owner was judged, is retried
  * for at most {@link DEFAULT_LOCK_WAIT_MS}; a dead owner's record whose
- * takeover failed or lost to another contender, and a record that cannot be
- * read, are retried as long and then throw {@link FileLockHeldError}, with
- * the last failure as `cause` when the last attempt failed. A record that keeps vanishing or stays pending deletion
+ * takeover failed or lost to another contender's guard, and a record that
+ * cannot be read, are retried within the same wait and then throw
+ * {@link FileLockHeldError}, with the last failure as `cause` when the last
+ * attempt failed. A record that keeps vanishing or stays pending deletion
  * until then ends like {@link withFileLock}: with its `EPERM` when the last
  * create failed with one, otherwise with a timed-out `Error`. The parent
  * directory must exist.

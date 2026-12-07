@@ -129,6 +129,13 @@ async function scratch(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'arx-atomic-write-'))
 }
 
+/** Wait until the lock at `lockPath` holds a complete record, which ends in a newline. */
+async function waitForRecord(lockPath: string): Promise<void> {
+  while (!(await readFile(lockPath, 'utf8').catch(() => '')).endsWith('\n')) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+}
+
 /** Resolve once the lockfile exists, so contention is measured against a held lock. */
 async function waitForLock(lockPath: string): Promise<void> {
   for (;;) {
@@ -695,9 +702,7 @@ describe('acquireFileLease', () => {
     state.lockCloseGate = new Promise<void>((resolve) => { finishClose = resolve })
     const creating = acquireFileLease(target)
     // The record is complete on disk while its creator's close is still pending.
-    while (!(await readFile(`${target}.lock`, 'utf8').catch(() => '')).endsWith('\n')) {
-      await new Promise(resolve => setTimeout(resolve, 2))
-    }
+    await waitForRecord(`${target}.lock`)
 
     await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: true } })
     finishClose()
@@ -712,9 +717,7 @@ describe('acquireFileLease', () => {
     let finish = (): void => {}
     const gate = new Promise<void>((resolve) => { finish = resolve })
     const holding = withFileLock(target, () => gate)
-    while (!(await readFile(`${target}.lock`, 'utf8').catch(() => '')).endsWith('\n')) {
-      await new Promise(resolve => setTimeout(resolve, 2))
-    }
+    await waitForRecord(`${target}.lock`)
 
     await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: false } })
     finish()
