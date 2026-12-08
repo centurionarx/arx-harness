@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-cordis-client-runner",
   "description": "Browser half of dynamic dual-half plugin packages: event subscription, closure evaluation, guard facade, and loader entries",
-  "version": "1.0.105",
+  "version": "1.0.106",
   "publishConfig": {
     "access": "public"
   },
