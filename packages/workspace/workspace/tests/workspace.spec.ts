@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, parse, relative } from 'node:path'
+import { basename, join, parse } from 'node:path'
 import { Context } from '@arx-ai/cordis'
 import Storage from '@arx-ai/arx-storage'
 import type { StorageBackend } from '@arx-ai/arx-storage'
@@ -410,8 +410,8 @@ describe('WorkspaceRegistry create and lookup', () => {
   })
 
   it('rejects a path that is not fully qualified at create and lookup', async () => {
-    const dir = await makeDir('relative-target')
-    const spelling = relative(process.cwd(), dir)
+    // A fixed relative literal: path.relative across Windows drives returns an absolute path.
+    const spelling = 'relative-target'
     const { registry } = await harness()
     // The same text would name another directory under another process cwd.
     await expect(registry.create(spelling)).rejects.toThrow(/not a fully qualified path/)
@@ -751,13 +751,14 @@ describe('Workspace session ordering', () => {
 
   it('treats a session cwd that is not fully qualified as unresolvable', async () => {
     const dir = await makeDir('relative-cwd')
-    const result = await harness({ sessions: [header('relative', relative(process.cwd(), dir))] })
+    const result = await harness({ sessions: [header('relative', 'relative-cwd')] })
     // Bootstrap groups only resolvable directories, so the relative header founds no workspace.
     expect(result.registry.list()).toEqual([])
     const workspace = await result.registry.create(dir)
-    const attach = workspace.attachSession(SessionId('relative'))
-    await expect(attach).rejects.toThrow(/does not resolve/)
-    await expect(attach).rejects.toMatchObject({ cause: { message: expect.stringMatching(/not a fully qualified path/) } })
+    const failure = await workspace.attachSession(SessionId('relative')).then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toMatch(/does not resolve/)
+    expect(String((failure as Error).cause)).toMatch(/not a fully qualified path/)
     expect(workspace.sessionIds).toEqual([])
   })
 

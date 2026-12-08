@@ -2896,9 +2896,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           const { workspace, created } = await ensureWorkspace(path)
           return ok(request, { workspace: workspaceView(workspace), created })
         } catch (error: unknown) {
-          // The registry rejects a path that does not resolve to an existing
-          // directory (realpath ENOENT / not-a-directory) — the business
-          // error of the typed-path flow, surfaced as a validation failure.
+          // The registry rejects a path that is not fully qualified or does not
+          // resolve to an existing directory (realpath ENOENT / not-a-directory)
+          // — the business error of the typed-path flow, surfaced as a
+          // validation failure.
           return err(request, {
             code: 'workspace-invalid-path',
             message: `cannot create a workspace at "${path}": ${error instanceof Error ? error.message : String(error)}`,

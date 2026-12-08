@@ -335,6 +335,10 @@ describe('workspace.create', () => {
     const missingResult = await api.workspace.create(request({ path: missing }))
     expect(missingResult.result).toMatchObject({ ok: false, error: { code: 'workspace-invalid-path' } })
     expect(existsSync(missing)).toBe(false)
+
+    const relativeResult = await api.workspace.create(request({ path: 'relative-workspace' }))
+    expect(relativeResult.result).toMatchObject({ ok: false, error: { code: 'workspace-invalid-path' } })
+    expect(JSON.stringify(relativeResult.result)).toMatch(/not a fully qualified path/)
   })
 
   it('adopts different paths that derive the same Workspace title', async () => {

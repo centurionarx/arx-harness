@@ -20,6 +20,7 @@ import type { PlatformPath } from 'node:path'
  */
 export function isFullyQualifiedPath(candidate: string, platform: PlatformPath = path): boolean {
   if (!platform.isAbsolute(candidate)) return false
+  // POSIX has no drive or root-relative forms, so absolute is fully qualified there.
   return platform.sep === '/' || /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(candidate)
 }
 
@@ -48,8 +49,9 @@ export async function realpathNormalize(candidate: string): Promise<string> {
  * Display title derived from a canonical workspace path: its last segment, or
  * the whole path for a file-system root, which has no last segment.
  * @param canonical - A path returned by {@link realpathNormalize}.
+ * @param platform - The path rules to apply; the host's rules by default.
  * @returns a non-empty display title.
  */
-export function defaultWorkspaceTitle(canonical: string): string {
-  return path.basename(canonical) || canonical
+export function defaultWorkspaceTitle(canonical: string, platform: PlatformPath = path): string {
+  return platform.basename(canonical) || canonical
 }
