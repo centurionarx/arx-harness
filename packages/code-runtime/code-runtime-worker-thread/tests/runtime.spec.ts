@@ -3,6 +3,7 @@ import { Context } from '@arx-ai/cordis'
 import { WorkerThreadCodeRuntime } from '@arx-ai/arx-code-runtime-worker-thread'
 import type { Config } from '@arx-ai/arx-code-runtime-worker-thread'
 import type { CodeBindingFunction, CodeBindingNamespace, CodeRunResult } from '@arx-ai/arx-code-runtime'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 
 /**
  * Integration suite over REAL worker threads (no mocks — workers are cheap
@@ -177,8 +178,8 @@ describe('WorkerThreadCodeRuntime — programs and bindings (real workers)', () 
  * The floor is what the boundary case measured on a shared runner, not what it
  * costs on an idle host, where it settles in under a second.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const MEMORY_CASE_TIMEOUT_MS = Math.max(Number.isSafeInteger(LANE_TIMEOUT_MS) ? LANE_TIMEOUT_MS : 0, 180_000)
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const MEMORY_CASE_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 180_000)
 
 describe('WorkerThreadCodeRuntime — budgets and containment (real workers)', { timeout: MEMORY_CASE_TIMEOUT_MS }, () => {
   it('ends a hot loop at the compute budget — including behind a pending decoy dispatch', async () => {

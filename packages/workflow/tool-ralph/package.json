@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-ralph",
   "description": "Model-facing fresh-agent Ralph loop over the workflow and subagent seams",
-  "version": "1.0.94",
+  "version": "1.0.99",
   "publishConfig": {
     "access": "public"
   },
