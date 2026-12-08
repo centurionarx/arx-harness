@@ -13,7 +13,8 @@
               model: deepseek-v4-pro
               cwd: !!js process.cwd()
           workspaceContext:
-            maxBytes: 65536
+            userGlobalMaxBytes: 65536
+            projectMaxBytes: 65536
           tools:
             mode: both
           persona: |

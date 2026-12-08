@@ -14,7 +14,10 @@ import { resolveConfig, resolveDiscoveryConfig, type ResolvedConfig } from './co
 import { trimmedInstructionDigest } from './digest.ts'
 import {
   decodeScopeKey,
+  isEnabledByteLimit,
   renderWorkspaceInstructionSet,
+  scopeForDisplayPath,
+  type InstructionByteLimits,
   type RenderedWorkspaceContext,
   USER_GLOBAL_DIRECTORY,
   USER_GLOBAL_FILE,
@@ -56,8 +59,7 @@ interface DiscoverOptions {
   signal?: AbortSignal
 }
 
-interface LoadOptions extends DiscoverOptions {
-  maxBytes: number
+interface LoadOptions extends DiscoverOptions, InstructionByteLimits {
   maxSourceBytes?: number
   replacePreviousBaseline?: boolean
 }
@@ -434,9 +436,13 @@ export async function loadBaselineInstructionSet(
   fileSystem?: FileSystem,
 ): Promise<RenderedInstructionSet | undefined> {
   const config = resolveConfig(options)
-  if (config.maxBytes <= 0 || !Number.isFinite(config.maxBytes)) return undefined
+  const userGlobalEnabled = isEnabledByteLimit(config.userGlobalMaxBytes)
+  const projectEnabled = isEnabledByteLimit(config.projectMaxBytes)
+  if (!userGlobalEnabled && !projectEnabled) return undefined
   if (config.maxSourceBytes <= 0 || !Number.isFinite(config.maxSourceBytes)) return undefined
-  const discovered = await discoverInstructionFiles(options, fileSystem)
+  const discovered = (await discoverInstructionFiles(options, fileSystem)).filter(file => (
+    scopeForDisplayPath(file.displayPath) === USER_GLOBAL_DIRECTORY ? userGlobalEnabled : projectEnabled
+  ))
   const loaded: LoadedInstructionFile[] = []
   for (const file of discovered) {
     const content = await readBounded(file, config.maxSourceBytes, fileSystem, options.signal)
@@ -453,7 +459,8 @@ export async function loadBaselineInstructionSet(
   if (deduped.length === 0) {
     if (options.replacePreviousBaseline !== true) return undefined
     const { rendered, included } = renderWorkspaceInstructionSet([], {
-      maxBytes: config.maxBytes,
+      userGlobalMaxBytes: config.userGlobalMaxBytes,
+      projectMaxBytes: config.projectMaxBytes,
       replacePreviousBaseline: true,
     })
     return {
@@ -463,7 +470,8 @@ export async function loadBaselineInstructionSet(
     }
   }
   const { rendered, included } = renderWorkspaceInstructionSet(deduped, {
-    maxBytes: config.maxBytes,
+    userGlobalMaxBytes: config.userGlobalMaxBytes,
+    projectMaxBytes: config.projectMaxBytes,
     ...options.replacePreviousBaseline === undefined
       ? {}
       : { replacePreviousBaseline: options.replacePreviousBaseline },

@@ -37,7 +37,8 @@
 - id: agent-instructions
   name: '@arx-ai/arx-agent-instructions'
   config:
-    maxBytes: 65536
+    userGlobalMaxBytes: 65536
+    projectMaxBytes: 65536
 
 # ── shell ───────────────────────────────────────────────────────────────────
 

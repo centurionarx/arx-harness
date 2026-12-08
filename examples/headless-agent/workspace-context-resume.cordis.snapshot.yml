@@ -24,7 +24,8 @@
   config:
     agents: []
     workspaceContext:
-      maxBytes: 65536
+      userGlobalMaxBytes: 65536
+      projectMaxBytes: 65536
       arxHome: !!js process.cwd() + '/.arx'
     skills:
       enabled: false

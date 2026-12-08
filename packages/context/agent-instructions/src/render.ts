@@ -32,6 +32,37 @@ export interface RenderedWorkspaceContext {
   truncated: TruncatedInstruction[]
 }
 
+/** UTF-8 byte limits for the two instruction chains of one rendered message. */
+export interface InstructionByteLimits {
+  /**
+   * Cap for what the user-global file adds to a message that also carries
+   * project instructions, and for the complete message when it carries only
+   * the user-global file. Non-positive or non-finite omits the file.
+   */
+  userGlobalMaxBytes: number
+  /**
+   * Cap for the project chain together with the message frame and intro.
+   * Non-positive or non-finite omits the project chain.
+   */
+  projectMaxBytes: number
+}
+
+/**
+ * Tell whether a byte limit admits any content.
+ * @param limit - configured UTF-8 byte limit.
+ * @returns false for a non-positive or non-finite limit, which disables its chain.
+ */
+export function isEnabledByteLimit(limit: number): boolean {
+  return limit > 0 && Number.isFinite(limit)
+}
+
+/** Body blocks of a complete `<system-reminder>` frame, in rendered order. */
+interface FrameBlocks {
+  markers: string[]
+  intro: string
+  sections: string[]
+}
+
 interface RenderedInstructionContext extends RenderedWorkspaceContext {
   /**
    * Original files semantically represented by rendered section text. This is
@@ -41,6 +72,8 @@ interface RenderedInstructionContext extends RenderedWorkspaceContext {
    * that the instruction exists and has no content.
    */
   represented: LoadedInstructionFile[]
+  /** Blocks behind `text` when it is a complete frame; absent for the frameless notice forms. */
+  frame?: FrameBlocks
 }
 
 /** Structured dynamic state persisted outside model-visible prompt prose. */
@@ -186,12 +219,12 @@ function changedSectionText(item: ChangeRenderItem): string {
 /**
  * Render one reconciliation batch and retain only transitions that fit.
  * @param items - ordered state transitions and current file contents.
- * @param maxBytes - maximum UTF-8 bytes allowed in the rendered batch.
+ * @param limits - per-chain UTF-8 byte limits for the rendered batch.
  * @returns bounded prompt text and the transitions actually represented by it.
  */
 export function renderInstructionChanges(
   items: ChangeRenderItem[],
-  maxBytes: number,
+  limits: InstructionByteLimits,
 ): { text: string; changes: AgentInstructionChange[] } {
   const byAbsolutePath = new Map(items.map(item => [item.file.absolutePath, item]))
   const style: RenderStyle = {
@@ -202,7 +235,7 @@ export function renderInstructionChanges(
       return item === undefined ? '' : changedSectionText({ ...item, file })
     },
   }
-  const rendered = renderInstructionContext(items.map(item => item.file), maxBytes, style)
+  const rendered = renderInstructionContext(items.map(item => item.file), limits, style)
   const represented = new Set(rendered.represented.map(file => file.absolutePath))
   return {
     text: rendered.text,
@@ -224,15 +257,22 @@ function markerText(maxBytes: number, omitted: InstructionFile[], truncated: Tru
   return `Workspace instruction budget ${maxBytes} bytes: ${parts.join('; ')}`
 }
 
-function buildInstructionText(
+function frameBlocks(
   files: LoadedInstructionFile[],
   maxBytes: number,
   omitted: InstructionFile[],
   truncated: TruncatedInstruction[],
   style: RenderStyle,
-): string {
-  const marker = markerText(maxBytes, omitted, truncated)
-  const body = [marker, style.intro, ...files.map(file => style.section(file))].filter(block => block.length > 0)
+): FrameBlocks {
+  return {
+    markers: [markerText(maxBytes, omitted, truncated)],
+    intro: style.intro,
+    sections: files.map(file => style.section(file)),
+  }
+}
+
+function frameText(blocks: FrameBlocks): string {
+  const body = [...blocks.markers, blocks.intro, ...blocks.sections].filter(block => block.length > 0)
   // Caller-owned framing: the plugin bakes the complete `<system-reminder>`
   // frame into the message content. The session surface projects context
   // verbatim and does not wrap it, so any framing must live here in the
@@ -240,6 +280,16 @@ function buildInstructionText(
   // generalize — see the deferred note in
   // ../../../../.agents/notes/implemented/simplification/2026-07-20-unwrap-injected-content-envelopes.md).
   return [SYSTEM_REMINDER_OPEN, escapeInstructionFrameBody(body.join('\n\n')), SYSTEM_REMINDER_CLOSE].join('\n')
+}
+
+function buildInstructionText(
+  files: LoadedInstructionFile[],
+  maxBytes: number,
+  omitted: InstructionFile[],
+  truncated: TruncatedInstruction[],
+  style: RenderStyle,
+): string {
+  return frameText(frameBlocks(files, maxBytes, omitted, truncated, style))
 }
 
 function withTruncatedContent(file: LoadedInstructionFile, includedBytes: number): LoadedInstructionFile {
@@ -272,25 +322,27 @@ function truncateToFit(
   return best
 }
 
-function renderInstructionContext(
+function renderChain(
   files: LoadedInstructionFile[],
   maxBytes: number,
   style: RenderStyle,
 ): RenderedInstructionContext {
-  if (maxBytes <= 0 || !Number.isFinite(maxBytes)) {
+  if (!isEnabledByteLimit(maxBytes)) {
     return { text: '', omitted: files, truncated: [], represented: [] }
   }
 
   const fullText = buildInstructionText(files, maxBytes, [], [], style)
   if (byteLength(fullText) <= maxBytes) {
-    return { text: fullText, omitted: [], truncated: [], represented: files }
+    return { text: fullText, omitted: [], truncated: [], represented: files, frame: frameBlocks(files, maxBytes, [], [], style) }
   }
 
   for (let start = 1; start < files.length; start += 1) {
     const included = files.slice(start)
     const omitted = files.slice(0, start).map(file => ({ absolutePath: file.absolutePath, displayPath: file.displayPath }))
     const suffixText = buildInstructionText(included, maxBytes, omitted, [], style)
-    if (byteLength(suffixText) <= maxBytes) return { text: suffixText, omitted, truncated: [], represented: included }
+    if (byteLength(suffixText) <= maxBytes) {
+      return { text: suffixText, omitted, truncated: [], represented: included, frame: frameBlocks(included, maxBytes, omitted, [], style) }
+    }
   }
 
   const mostSpecific = files.at(-1)
@@ -310,7 +362,7 @@ function renderInstructionContext(
     const text = buildInstructionText([truncatedFile], maxBytes, omitted, truncated, candidateStyle)
     if (byteLength(text) <= maxBytes) {
       const represented = includedBytes > 0 || originalBytes === 0 ? [mostSpecific] : []
-      return { text, omitted, truncated, represented }
+      return { text, omitted, truncated, represented, frame: frameBlocks([truncatedFile], maxBytes, omitted, truncated, candidateStyle) }
     }
   }
 
@@ -331,31 +383,136 @@ function renderInstructionContext(
   return { text, omitted, truncated, represented: [] }
 }
 
+function isUserGlobalFile(file: InstructionFile): boolean {
+  return scopeForDisplayPath(file.displayPath) === USER_GLOBAL_DIRECTORY
+}
+
+/** Bytes one body block adds to a frame that already has another block: its escaped text and the blank-line separator. */
+function blockCost(block: string): number {
+  return byteLength(escapeInstructionFrameBody(block)) + 2
+}
+
+interface UserGlobalBlocks {
+  marker: string
+  section: string
+  omitted: InstructionFile[]
+  truncated: TruncatedInstruction[]
+  represented: LoadedInstructionFile[]
+}
+
+/**
+ * Fit the user-global file into a frame owned by the project chain. The
+ * returned marker and section together add at most `maxBytes` to that frame.
+ */
+function fitUserGlobalBlocks(file: LoadedInstructionFile, maxBytes: number, style: RenderStyle): UserGlobalBlocks {
+  const section = style.section(file)
+  if (blockCost(section) <= maxBytes) return { marker: '', section, omitted: [], truncated: [], represented: [file] }
+  const originalBytes = byteLength(file.content)
+  let low = 1
+  let high = originalBytes - 1
+  let best: UserGlobalBlocks | undefined
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    const candidate = withTruncatedContent(file, mid)
+    const truncated = [{ displayPath: file.displayPath, originalBytes, includedBytes: byteLength(candidate.content) }]
+    const marker = markerText(maxBytes, [], truncated)
+    const candidateSection = style.section(candidate)
+    if (blockCost(marker) + blockCost(candidateSection) <= maxBytes) {
+      if (candidate.content.length > 0) best = { marker, section: candidateSection, omitted: [], truncated, represented: [file] }
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  if (best !== undefined) return best
+  const omitted = [{ absolutePath: file.absolutePath, displayPath: file.displayPath }]
+  const marker = markerText(maxBytes, omitted, [])
+  return { marker: blockCost(marker) <= maxBytes ? marker : '', section: '', omitted, truncated: [], represented: [] }
+}
+
+/**
+ * Render user-global and project instructions into one message under separate
+ * byte limits, so neither chain can displace the other. A message with one
+ * chain is that chain rendered under its own limit. With both, the project
+ * chain selects its files and pays for the frame and intro under
+ * `projectMaxBytes`, and the user-global file adds at most `userGlobalMaxBytes`.
+ * A project limit too small for a frame leaves the frame to the user-global
+ * chain and keeps only the project budget notice.
+ */
+function renderInstructionContext(
+  files: LoadedInstructionFile[],
+  limits: InstructionByteLimits,
+  style: RenderStyle,
+): RenderedInstructionContext {
+  // The user-global scope has exactly one candidate file.
+  const userFile = files.find(isUserGlobalFile)
+  const projectFiles = files.filter(file => !isUserGlobalFile(file))
+  // An empty set renders only the replacement notice, which belongs to neither chain.
+  if (files.length === 0) return renderChain([], Math.max(limits.userGlobalMaxBytes, limits.projectMaxBytes), style)
+  if (userFile === undefined) return renderChain(projectFiles, limits.projectMaxBytes, style)
+  if (projectFiles.length === 0) return renderChain([userFile], limits.userGlobalMaxBytes, style)
+
+  const project = renderChain(projectFiles, limits.projectMaxBytes, style)
+  if (project.frame !== undefined) {
+    const user = fitUserGlobalBlocks(userFile, limits.userGlobalMaxBytes, style)
+    const frame: FrameBlocks = {
+      markers: [user.marker, ...project.frame.markers],
+      intro: project.frame.intro,
+      sections: [user.section, ...project.frame.sections],
+    }
+    return {
+      text: frameText(frame),
+      omitted: [...user.omitted, ...project.omitted],
+      truncated: [...user.truncated, ...project.truncated],
+      represented: [...user.represented, ...project.represented],
+      frame,
+    }
+  }
+
+  const user = renderChain([userFile], limits.userGlobalMaxBytes, style)
+  if (user.frame === undefined) {
+    const omittedUser = [{ absolutePath: userFile.absolutePath, displayPath: userFile.displayPath }]
+    return { ...project, omitted: [...omittedUser, ...project.omitted] }
+  }
+  const projectMarker = markerText(limits.projectMaxBytes, project.omitted, project.truncated)
+  const frame: FrameBlocks = {
+    ...user.frame,
+    markers: [...user.frame.markers, blockCost(projectMarker) <= limits.projectMaxBytes ? projectMarker : ''],
+  }
+  return {
+    text: frameText(frame),
+    omitted: [...user.omitted, ...project.omitted],
+    truncated: [...user.truncated, ...project.truncated],
+    represented: user.represented,
+    frame,
+  }
+}
+
 /**
  * Render a baseline together with the exact source files semantically represented in it.
  * @param files - loaded files ordered from broadest to most specific.
- * @param options - rendering byte budget and whether this baseline supersedes a visible predecessor.
+ * @param options - per-chain byte limits and whether this baseline supersedes a visible predecessor.
  * @returns bounded public rendering plus files with surviving content, including genuinely empty files.
  * @internal
  */
 export function renderWorkspaceInstructionSet(
   files: LoadedInstructionFile[],
-  options: { maxBytes: number; replacePreviousBaseline?: boolean },
+  options: InstructionByteLimits & { replacePreviousBaseline?: boolean },
 ): { rendered: RenderedWorkspaceContext; included: LoadedInstructionFile[] } {
   const style = baselineRenderStyle(files, options.replacePreviousBaseline)
-  const { represented, ...rendered } = renderInstructionContext(files, options.maxBytes, style)
-  return { rendered, included: represented }
+  const { text, omitted, truncated, represented } = renderInstructionContext(files, options, style)
+  return { rendered: { text, omitted, truncated }, included: represented }
 }
 
 /**
  * Render the baseline instruction chain with deterministic precedence budgeting.
  * @param files - loaded files ordered from broadest to most specific.
- * @param options - rendering byte budget and whether this baseline supersedes a visible predecessor.
+ * @param options - per-chain byte limits and whether this baseline supersedes a visible predecessor.
  * @returns bounded baseline prompt text and budget diagnostics.
  */
 export function renderWorkspaceContext(
   files: LoadedInstructionFile[],
-  options: { maxBytes: number; replacePreviousBaseline?: boolean },
+  options: InstructionByteLimits & { replacePreviousBaseline?: boolean },
 ): RenderedWorkspaceContext {
   return renderWorkspaceInstructionSet(files, options).rendered
 }

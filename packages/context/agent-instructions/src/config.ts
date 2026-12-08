@@ -7,6 +7,7 @@
 import { relative } from 'node:path'
 import z from '@arx-ai/schemastery'
 import { resolveArxHome } from '@arx-ai/arx-home-paths'
+import type { InstructionByteLimits } from './render.ts'
 
 const DEFAULT_PROJECT_ROOT_MARKERS = ['.git'] as const
 const DEFAULT_INSTRUCTION_FILE_CANDIDATES = ['AGENTS.md', 'CLAUDE.md'] as const
@@ -20,8 +21,21 @@ export interface Config {
   arxHome?: string
   /** Directory entries that identify the project root while walking upward from the session cwd. */
   projectRootMarkers?: string[]
-  /** UTF-8 byte cap for one rendered baseline or dynamic batch; non-positive or non-finite disables loading. */
-  maxBytes: number
+  /**
+   * Removed key. A configuration that still sets it fails at load with a message
+   * that names `userGlobalMaxBytes` and `projectMaxBytes`.
+   */
+  maxBytes?: never
+  /**
+   * UTF-8 byte cap for the user-global `AGENTS.md` in one rendered baseline or
+   * dynamic batch; non-positive or non-finite disables the user-global file.
+   */
+  userGlobalMaxBytes: number
+  /**
+   * UTF-8 byte cap for the project chain and nested project instructions in one
+   * rendered baseline or dynamic batch; non-positive or non-finite disables them.
+   */
+  projectMaxBytes: number
   /** Maximum UTF-8 bytes read from one instruction file; larger files are ignored. */
   maxSourceBytes?: number
   /**
@@ -36,10 +50,18 @@ export interface Config {
   localInstructionFileCandidates?: string[]
 }
 
+const REMOVED_MAX_BYTES_MESSAGE = '$.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead'
+
 export const Config: z<Config> = z.object({
+  // Listed first: object keys validate in order, so a configuration that still
+  // sets the removed key fails with this message before the required-key checks.
+  maxBytes: z.transform(z.any(), (): never => {
+    throw new z.ValidationError(REMOVED_MAX_BYTES_MESSAGE, { path: ['maxBytes'] })
+  }),
   arxHome: z.string(),
   projectRootMarkers: z.array(z.string()).default([...DEFAULT_PROJECT_ROOT_MARKERS]),
-  maxBytes: z.number().required(),
+  userGlobalMaxBytes: z.number().required(),
+  projectMaxBytes: z.number().required(),
   maxSourceBytes: z.number().step(1).min(1).default(DEFAULT_MAX_SOURCE_BYTES),
   instructionFileCandidates: z.array(z.string()).default([...DEFAULT_INSTRUCTION_FILE_CANDIDATES]),
   localInstructionFileCandidates: z.array(z.string()).default([...DEFAULT_LOCAL_INSTRUCTION_FILE_CANDIDATES]),
@@ -54,8 +76,7 @@ export interface ResolvedDiscoveryConfig {
 }
 
 /** Normalized configuration used by discovery and reconciliation. */
-export interface ResolvedConfig extends ResolvedDiscoveryConfig {
-  maxBytes: number
+export interface ResolvedConfig extends ResolvedDiscoveryConfig, InstructionByteLimits {
   maxSourceBytes: number
 }
 
@@ -74,7 +95,8 @@ export function workspaceBaselineIdentity(
   return JSON.stringify({
     projectRoot: relative(cwd, projectRoot),
     projectRootMarkers: config.projectRootMarkers,
-    maxBytes: config.maxBytes,
+    userGlobalMaxBytes: config.userGlobalMaxBytes,
+    projectMaxBytes: config.projectMaxBytes,
     maxSourceBytes: config.maxSourceBytes,
     instructionFileCandidates: config.instructionFileCandidates,
     localInstructionFileCandidates: config.localInstructionFileCandidates,
@@ -89,7 +111,8 @@ export function workspaceBaselineIdentity(
 export function resolveConfig(config: Config): ResolvedConfig {
   return {
     ...resolveDiscoveryConfig(config),
-    maxBytes: config.maxBytes,
+    userGlobalMaxBytes: config.userGlobalMaxBytes,
+    projectMaxBytes: config.projectMaxBytes,
     maxSourceBytes: config.maxSourceBytes ?? DEFAULT_MAX_SOURCE_BYTES,
   }
 }

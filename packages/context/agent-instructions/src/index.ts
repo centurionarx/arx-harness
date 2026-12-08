@@ -26,7 +26,7 @@ import {
   type InstructionVersionCache,
   type AgentInstructionSource,
 } from './state.ts'
-import type { AgentInstructionChange } from './render.ts'
+import { isEnabledByteLimit, type AgentInstructionChange } from './render.ts'
 
 export { Config, name }
 export {
@@ -125,7 +125,7 @@ export function apply(ctx: Context, config: Config): void {
     touchedPaths: readonly string[] = [],
   ): Promise<UserMessage | undefined> => {
     signal.throwIfAborted()
-    if (resolved.maxBytes <= 0 || !Number.isFinite(resolved.maxBytes)) {
+    if (!isEnabledByteLimit(resolved.userGlobalMaxBytes) && !isEnabledByteLimit(resolved.projectMaxBytes)) {
       return undefined
     }
     const fileSystem = ctx.get('fs')
@@ -157,7 +157,8 @@ export function apply(ctx: Context, config: Config): void {
         cwd,
         arxHome: resolved.arxHome,
         projectRootMarkers: resolved.projectRootMarkers,
-        maxBytes: resolved.maxBytes,
+        userGlobalMaxBytes: resolved.userGlobalMaxBytes,
+        projectMaxBytes: resolved.projectMaxBytes,
         maxSourceBytes: resolved.maxSourceBytes,
         instructionFileCandidates: resolved.instructionFileCandidates,
         localInstructionFileCandidates: resolved.localInstructionFileCandidates,
