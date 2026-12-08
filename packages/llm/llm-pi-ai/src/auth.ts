@@ -60,7 +60,27 @@ function toPiCredential(record: CredentialRecord | undefined): Credential | unde
 }
 
 /**
- * Translate a pi-ai credential into the record to store.
+ * Drop every plain-object member holding `undefined`, at any depth, as JSON
+ * serialization does. pi-ai spells an absent optional member that way (a
+ * GitHub Copilot grant without an Enterprise domain carries
+ * `enterpriseUrl: undefined`), while a grant payload must survive a JSON
+ * round trip. Every other value is returned unchanged, so a value JSON cannot
+ * represent still reaches the store, which rejects it.
+ * @param value - a credential or one of its nested values.
+ * @returns the value without `undefined` object members.
+ */
+function withoutUndefinedMembers(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutUndefinedMembers)
+  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value
+  return Object.fromEntries(Object.entries(value)
+    .filter(([, member]) => member !== undefined)
+    .map(([name, member]) => [name, withoutUndefinedMembers(member)]))
+}
+
+/**
+ * Translate a pi-ai credential into the record to store. A grant payload
+ * omits the members pi-ai left `undefined`, so it reads back with those
+ * members absent.
  * @param credential - what a login or refresh produced.
  * @returns the record to commit, in the union the credential seam stores.
  */
@@ -72,7 +92,7 @@ function toRecord(credential: Credential): CredentialRecord {
       ...credential.env === undefined ? {} : { env: { ...credential.env } },
     }
   }
-  return { kind: 'grant', payload: credential }
+  return { kind: 'grant', payload: withoutUndefinedMembers(credential) }
 }
 
 /**

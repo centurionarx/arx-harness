@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-spill-local",
   "description": "Local-filesystem implementation of the arx Harness spill storage seam (private session-scoped files)",
-  "version": "1.0.101",
+  "version": "1.0.103",
   "publishConfig": {
     "access": "public"
   },
