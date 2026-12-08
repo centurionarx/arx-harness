@@ -11,6 +11,14 @@ import WebhookRuntime, {
   webhookLedgerKey,
 } from '../src/index.ts'
 import type { VerifiedWebhookDelivery, WebhookLedgerRecord } from '../src/types.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
+
+/**
+ * The case budget: the lane's `ARX_COVERAGE_TEST_TIMEOUT_MS` when it sets one,
+ * else Vitest's 5-second default. The lane raises the case budget but not a
+ * `vi.waitFor` deadline, which stays at Vitest's one-second default.
+ */
+const CASE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 5_000
 
 const active: { ctx: Context; backend: JsonStorageBackend; root: string }[] = []
 
@@ -39,6 +47,18 @@ async function harness(config = { maxActiveWorkers: 1, maxQueuedDeliveries: 1 })
   await vi.waitFor(() => { expect(ctx.get('webhookRuntime')).toBeInstanceOf(WebhookRuntime) })
   active.push({ ctx, backend, root })
   return { ctx, backend, root, runtime: ctx.webhookRuntime, domain: await open.mock.results[0]!.value as Domain<typeof webhookDomainSpec> }
+}
+
+/**
+ * Poll an assertion for half the case budget. Each awaited ledger status
+ * becomes visible only after one atomic JSON publish, which fsyncs the unit
+ * file (and, on POSIX, its directory), so the wait scales with the host's
+ * fsync latency. Ending before the case keeps the assertion diff in the
+ * failure report.
+ * @param assertion - throws until the awaited durable status holds.
+ */
+async function settled(assertion: () => void): Promise<void> {
+  await vi.waitFor(assertion, { timeout: CASE_TIMEOUT_MS / 2 })
 }
 
 function delivery(id: string): VerifiedWebhookDelivery {
@@ -70,7 +90,7 @@ describe('WebhookRuntime durable admission', () => {
     await expect(runtime.accept(delivery('one'))).resolves.toBe('duplicate')
     expect(calls).toBe(1)
     release()
-    await vi.waitFor(() => { expect(runtime.records()[0]?.status).toBe('completed') })
+    await settled(() => { expect(runtime.records()[0]?.status).toBe('completed') })
     expect(runtime.records()).toHaveLength(1)
   })
 
@@ -133,7 +153,7 @@ describe('WebhookRuntime durable admission', () => {
       ctx.provide(service as never, {} as never)
     }
     await ctx.plugin(WebhookRuntime, { maxActiveWorkers: 1, maxQueuedDeliveries: 1 })
-    await vi.waitFor(() => { expect(ctx.webhookRuntime.records()[0]?.status).toBe('uncertain') })
+    await settled(() => { expect(ctx.webhookRuntime.records()[0]?.status).toBe('uncertain') })
     active.push({ ctx, backend, root })
     await ctx.webhookRuntime.reconcile(record.source, record.deliveryId, record.ruleId, 'completed')
     expect(ctx.webhookRuntime.records()[0]?.status).toBe('completed')
@@ -153,7 +173,7 @@ describe('WebhookRuntime recovery and rule lifecycle', () => {
     expect(runtime.records()).toEqual([])
     await expect(runtime.reconcile(rule.source, WebhookDeliveryId('missing'), rule.id, 'release')).rejects.toThrow('does not exist')
     await runtime.accept(delivery('done'))
-    await vi.waitFor(() => { expect(runtime.records()[0]?.status).toBe('completed') })
+    await settled(() => { expect(runtime.records()[0]?.status).toBe('completed') })
     await expect(runtime.reconcile(rule.source, WebhookDeliveryId('done'), rule.id, 'release')).rejects.toThrow('not uncertain')
   })
 
@@ -170,12 +190,12 @@ describe('WebhookRuntime recovery and rule lifecycle', () => {
     const again = dispose()
     blocker.resolve(null)
     await Promise.all([disposing, again])
-    await vi.waitFor(() => { expect(runtime.records().find(row => row.deliveryId === 'other')?.status).toBe('completed') })
+    await settled(() => { expect(runtime.records().find(row => row.deliveryId === 'other')?.status).toBe('completed') })
     expect(runtime.records().filter(row => row.source === 'source').every(row => row.status === 'uncertain')).toBe(true)
     await runtime.reconcile(rule.source, WebhookDeliveryId('queued'), rule.id, 'release')
     runtime.register({ ...rule, run: () => null })
     await expect(runtime.accept(delivery('queued'))).resolves.toBe('accepted')
-    await vi.waitFor(() => { expect(runtime.records().find(row => row.deliveryId === 'queued')?.status).toBe('completed') })
+    await settled(() => { expect(runtime.records().find(row => row.deliveryId === 'queued')?.status).toBe('completed') })
   })
 
   it('contains settlement storage failure and refuses new calls after context disposal', async () => {
