@@ -9,7 +9,7 @@ import LlmRuntime, { createUserMessage, CallId, type Message, type StreamChunk }
 import SessionStore, { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent, type UserMessage } from '@arx-ai/arx-session'
 import AgentRegistry, { agentEvents, Inbox, type Agent } from '@arx-ai/arx-agent'
 import AgentLoop from '@arx-ai/arx-agent-loop'
-import { FileSystem, FsTargetKey, FsVersion } from '@arx-ai/arx-fs'
+import { FileSystem, FsError, FsTargetKey, FsVersion } from '@arx-ai/arx-fs'
 import type {
   FsDirEntry,
   FsEditOutcome,
@@ -60,6 +60,7 @@ async function write(path: string, content: string): Promise<void> {
 class RecordingFileSystem extends FileSystem {
   entries = new Map<string, { type: FsInfo['type']; content?: string; version?: FsVersion }>()
   throwOnStat = new Set<string>()
+  notFoundOnStat = new Set<string>()
   throwOnRead = new Set<string>()
   omitSizes = new Set<string>()
   readTargets: string[] = []
@@ -88,6 +89,7 @@ class RecordingFileSystem extends FileSystem {
     if (signal !== undefined) this.signals.push(signal)
     signal?.throwIfAborted()
     if (this.throwOnStat.has(target.targetKey)) throw new Error(`stat failed: ${target.displayPath}`)
+    if (this.notFoundOnStat.has(target.targetKey)) throw new FsError(`cannot stat "${target.displayPath}": not found`, 'FS_NOT_FOUND')
     const entry = this.entries.get(target.targetKey)
     if (entry === undefined) return undefined
     const info: FsInfo = {
@@ -2236,7 +2238,7 @@ describe('workspace context request injection', () => {
     }
   })
 
-  it('treats ctx.fs marker lookup failures as absent root markers', async () => {
+  it('loads cwd instructions when the cwd root marker probe fails through ctx.fs', async () => {
     const root = await tempRepo()
     const home = await tempRepo()
     try {
@@ -2255,6 +2257,165 @@ describe('workspace context request injection', () => {
       expect(derivedText(agent)).toContain('repo rule')
     } finally {
       await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('does not load ancestor-project instructions when a ctx.fs root marker probe fails', async () => {
+    const outer = join(await tempRepo(), 'outer')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const inner = join(outer, 'inner')
+      const cwd = join(inner, 'src')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(outer, '.git'), { type: 'directory' })
+      fs.entries.set(join(outer, 'AGENTS.md'), { type: 'file', content: 'outer project rule' })
+      fs.entries.set(join(inner, '.git'), { type: 'directory' })
+      fs.entries.set(join(inner, 'AGENTS.md'), { type: 'file', content: 'inner project rule' })
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
+      fs.throwOnStat.add(join(inner, '.git'))
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const agent = stubAgent(cwd)
+
+      await composeBaselinePrefix(ctx, agent)
+
+      expect(derivedText(agent)).toContain('cwd rule')
+      expect(derivedText(agent)).not.toContain('outer project rule')
+      expect(fs.readTargets).not.toContain(join(outer, 'AGENTS.md'))
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(outer), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the visible baseline when a root marker probe fails after the baseline entered', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(root, 'pkg')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'pkg rule' })
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const original = stubAgent(cwd)
+      await composeBaselinePrefix(ctx, original)
+      expect(derivedText(original)).toContain('repo rule')
+
+      fs.throwOnStat.add(join(root, '.git'))
+      const resumed = stubAgent(cwd, [...original.session.events])
+      await composeBaselinePrefix(ctx, resumed)
+
+      expect(resumed.session.events.filter(event => event.type === 'user/message'
+        && event.data.source.kind === 'agent-instructions')).toHaveLength(1)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('keeps walking past a root marker that ctx.fs reports as not found', async () => {
+    const outer = join(await tempRepo(), 'outer')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(outer, 'pkg')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(outer, '.git'), { type: 'directory' })
+      fs.entries.set(join(outer, 'AGENTS.md'), { type: 'file', content: 'project root rule' })
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
+      fs.notFoundOnStat.add(join(cwd, '.git'))
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+      const agent = stubAgent(cwd)
+
+      await composeBaselinePrefix(ctx, agent)
+
+      expect(derivedText(agent)).toContain('project root rule')
+      expect(derivedText(agent)).toContain('cwd rule')
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(outer), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('warns once per failing root marker and again after the search recovers', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(root, 'pkg')
+      const marker = join(root, '.git')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(marker, { type: 'directory' })
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
+      fs.throwOnStat.add(marker)
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+      const agent = stubAgent(cwd)
+
+      await composeBaselinePrefix(ctx, agent)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(
+        'project root marker %s could not be checked; instructions above the session cwd are not loaded',
+        marker,
+      )
+
+      fs.throwOnStat.delete(marker)
+      await composeBaselinePrefix(ctx, agent)
+      fs.throwOnStat.add(marker)
+      await composeBaselinePrefix(ctx, agent)
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('does not discover ancestor-project instructions when a host root marker probe fails', async () => {
+    const outer = await tempRepo()
+    const home = await tempRepo()
+    try {
+      const inner = join(outer, 'inner')
+      const cwd = join(inner, 'src')
+      await mkdir(join(outer, '.git'), { recursive: true })
+      await write(join(outer, 'AGENTS.md'), 'outer project rule')
+      await mkdir(join(inner, '.git'), { recursive: true })
+      await write(join(inner, 'AGENTS.md'), 'inner project rule')
+      await write(join(cwd, 'AGENTS.md'), 'cwd rule')
+      vi.resetModules()
+      vi.doMock('node:fs/promises', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('node:fs/promises')>()
+        return {
+          ...actual,
+          stat: async (path: string) => {
+            if (path === join(inner, '.git')) {
+              throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+            }
+            return actual.stat(path)
+          },
+        }
+      })
+      const isolated = await import('@arx-ai/arx-agent-instructions')
+
+      const files = await isolated.discoverBaselineInstructionFiles({ cwd, arxHome: home })
+
+      expect(files.map(file => file.absolutePath)).toEqual([join(cwd, 'AGENTS.md')])
+    } finally {
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+      await rm(outer, { recursive: true, force: true })
       await rm(home, { recursive: true, force: true })
     }
   })

@@ -91,8 +91,12 @@ function signalOptions(signal?: AbortSignal): { signal: AbortSignal } | undefine
   return signal === undefined ? undefined : { signal }
 }
 
+// Node reports a missing path as ENOENT or ENOTDIR; a filesystem provider reports
+// it as the FsError codes FS_NOT_FOUND or FS_NOT_DIRECTORY.
+const MISSING_PATH_CODES: ReadonlySet<unknown> = new Set(['ENOENT', 'ENOTDIR', 'FS_NOT_FOUND', 'FS_NOT_DIRECTORY'])
+
 function isMissingPathError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+  return error instanceof Error && 'code' in error && MISSING_PATH_CODES.has(error.code)
 }
 
 async function nodeStatFile(path: string, signal?: AbortSignal): Promise<StatFileProbe> {
@@ -142,50 +146,73 @@ async function statFile(
   return fileSystem === undefined ? nodeStatFile(path, signal) : fsStatFile(path, fileSystem, signal)
 }
 
-async function existsAsMarker(path: string, fileSystem?: FileSystem, signal?: AbortSignal): Promise<boolean> {
-  if (fileSystem !== undefined) {
-    try {
-      const target = await fileSystem.resolve(path, signalOptions(signal))
-      return await fileSystem.stat(target, signal) !== undefined
-    } catch {
-      signal?.throwIfAborted()
-      // TODO(root-marker-unavailable): preserve provider failure separately from
-      // absence and stop discovery; continuing upward can cross into an ancestor project.
-      return false
-    }
-  }
+type MarkerProbe = 'present' | 'absent' | 'unavailable'
+
+async function probeMarker(path: string, fileSystem?: FileSystem, signal?: AbortSignal): Promise<MarkerProbe> {
   try {
     signal?.throwIfAborted()
-    await stat(path)
+    if (fileSystem === undefined) {
+      await stat(path)
+    } else {
+      const target = await fileSystem.resolve(path, signalOptions(signal))
+      if (await fileSystem.stat(target, signal) === undefined) return 'absent'
+    }
     signal?.throwIfAborted()
-    return true
-  } catch {
+    return 'present'
+  } catch (error: unknown) {
     signal?.throwIfAborted()
-    return false
+    return isMissingPathError(error) ? 'absent' : 'unavailable'
   }
+}
+
+/** Result of the upward project-root search. */
+export interface ProjectRootSearch {
+  /** Directory holding the first confirmed marker, or `cwd` when none was confirmed. */
+  root: string
+  /**
+   * Marker path whose probe failed for a reason other than absence. The search
+   * stopped there and `root` is `cwd`, so no ancestor directory contributes
+   * instructions.
+   */
+  unavailableMarker?: string
 }
 
 /**
  * Walk upward to the first directory containing a configured root marker.
+ * A marker counts as absent only when the probe confirms a missing path. Any
+ * other probe failure ends the walk at `cwd`: a directory above an unverified
+ * marker may belong to a different project.
  * @param cwd - absolute session working directory where the walk begins.
  * @param markers - child names that identify a project root.
  * @param fileSystem - optional provider used instead of host filesystem probes.
  * @param signal - cancellation for provider and host probes.
- * @returns the discovered project root, or `cwd` when no marker exists.
+ * @returns the discovered project root, or `cwd` when no marker exists or a marker probe fails.
  */
 export async function findProjectRoot(
   cwd: string,
   markers: readonly string[],
   fileSystem?: FileSystem,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<ProjectRootSearch> {
   let current = resolve(cwd)
   for (;;) {
     for (const marker of markers) {
-      if (await existsAsMarker(join(current, marker), fileSystem, signal)) return current
+      const markerPath = join(current, marker)
+      const probe = await probeMarker(markerPath, fileSystem, signal)
+      switch (probe) {
+        case 'present':
+          return { root: current }
+        case 'absent':
+          continue
+        case 'unavailable':
+          return { root: resolve(cwd), unavailableMarker: markerPath }
+        /* v8 ignore next 2 -- MarkerProbe is closed; this arm only makes adding a kind a compile error. */
+        default:
+          assertNever(probe, 'MarkerProbe')
+      }
     }
     const parent = dirname(current)
-    if (parent === current) return resolve(cwd)
+    if (parent === current) return { root: resolve(cwd) }
     current = parent
   }
 }
@@ -297,7 +324,7 @@ async function discoverInstructionFiles(
 
   const cwd = resolve(options.cwd)
   const projectRoot = options.projectRoot
-    ?? await findProjectRoot(cwd, config.projectRootMarkers, fileSystem, options.signal)
+    ?? (await findProjectRoot(cwd, config.projectRootMarkers, fileSystem, options.signal)).root
   for (const dir of ancestorChain(projectRoot, cwd)) {
     for (const candidates of [config.instructionFileCandidates, config.localInstructionFileCandidates]) {
       for (const file of await allExistingInstructionFiles(dir, projectRoot, candidates, fileSystem, options.signal)) {

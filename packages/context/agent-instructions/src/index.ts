@@ -102,6 +102,21 @@ export function apply(ctx: Context, config: Config): void {
   const openSteps = new WeakMap<Session, boolean>()
   const stepTouches = new WeakMap<Session, ProjectionTouch[]>()
 
+  // One warning per session and marker path; a completed search re-arms it.
+  const unavailableMarkers = new WeakMap<Session, string>()
+  const reportRootSearch = (session: Session, unavailableMarker: string | undefined): void => {
+    if (unavailableMarker === undefined) {
+      unavailableMarkers.delete(session)
+      return
+    }
+    if (unavailableMarkers.get(session) === unavailableMarker) return
+    unavailableMarkers.set(session, unavailableMarker)
+    ctx.logger.warn(
+      'project root marker %s could not be checked; instructions above the session cwd are not loaded',
+      unavailableMarker,
+    )
+  }
+
   const compose = async (
     agent: Agent,
     signal: AbortSignal,
@@ -122,11 +137,15 @@ export function apply(ctx: Context, config: Config): void {
     const authorityMessages = [...claimed]
     /* v8 ignore next -- normal agents carry an absolute session cwd. */
     const cwd = agent.session.header.cwd ?? process.cwd()
-    const projectRoot = await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, signal)
+    const { root: projectRoot, unavailableMarker } = await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, signal)
+    reportRootSearch(agent.session, unavailableMarker)
     const identity = workspaceBaselineIdentity(resolved, cwd, projectRoot)
     const visibleBaseline = visibleBaselineSource(agent, authorityMessages)
     const baselinePresent = visibleBaseline !== undefined
     const keepVisibleBaseline = visibleBaseline?.baselineIdentity === identity
+    // A failed root search yields the cwd-only root. That root may start a
+    // baseline, but it must not replace one built from a confirmed root.
+    if (unavailableMarker !== undefined && baselinePresent && !keepVisibleBaseline) return pending[0]
     const prepared = baselinePreparations.get(agent.session)
     let excludedBaselineScopes = keepVisibleBaseline && prepared?.identity === identity
       ? prepared.excludedScopes
