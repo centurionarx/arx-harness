@@ -64,6 +64,34 @@ describe('pi-ai credential store over harness records', () => {
     await expect(ctx.credentials.readRecord(CODEX)).resolves.toEqual({ kind: 'grant', payload: granted })
   })
 
+  it('stores an OAuth credential whose optional members are undefined, as if they were absent', async () => {
+    const ctx = await stored()
+    const store = credentialStoreFrom(ctx)
+    // GitHub Copilot without an Enterprise domain grants exactly this.
+    const granted = {
+      type: 'oauth' as const, access: 'at', refresh: 'rt', expires: 42, enterpriseUrl: undefined,
+      account: { id: 'acc', org: undefined, scopes: [{ name: 'read', note: undefined }], plan: null },
+    }
+
+    await store.modify('github-copilot', () => Promise.resolve(granted))
+
+    const absent = {
+      type: 'oauth', access: 'at', refresh: 'rt', expires: 42,
+      account: { id: 'acc', scopes: [{ name: 'read' }], plan: null },
+    }
+    await expect(store.read('github-copilot')).resolves.toStrictEqual(absent)
+    await expect(ctx.credentials.readRecord(recordKeyFor('github-copilot')))
+      .resolves.toStrictEqual({ kind: 'grant', payload: absent })
+  })
+
+  it('still refuses a grant member JSON cannot represent', async () => {
+    const store = credentialStoreFrom(await stored())
+
+    await expect(store.modify('github-copilot', () =>
+      Promise.resolve({ type: 'oauth', access: 'at', refresh: 'rt', expires: 42, issued: new Date(0) })))
+      .rejects.toThrow('holds a value JSON cannot represent')
+  })
+
   it('shows the mutation the current credential and leaves it alone when declined', async () => {
     const store = credentialStoreFrom(await stored())
     await store.modify('openai-codex', () =>
