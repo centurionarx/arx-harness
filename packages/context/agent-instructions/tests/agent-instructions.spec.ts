@@ -2629,7 +2629,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
       fs.entries.set(join(cwd, 'sub/AGENTS.md'), { type: 'file', content: 'nested rule under a failing marker' })
       fs.throwOnStat.add(join(root, '.git'))
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
       await composeBaselinePrefix(ctx, agent)
       expect(baselineEvents(agent)).toHaveLength(1)
