@@ -2873,7 +2873,12 @@ export interface Config {
   shellDialect?: ShellDialect
   /** Interactive shell executable (default per dialect: `/bin/bash`, or the resolved pwsh). */
   shellPath?: string
-  /** Shell arguments (default per dialect: bash `--noprofile --norc -i`, pwsh `-NoLogo -NoProfile`). */
+  /**
+   * Shell arguments (default per dialect: bash `--noprofile --norc -i`, pwsh
+   * `-NoLogo -NoProfile`). pwsh arguments that load a profile must not let it
+   * print the OSC `133;D` prompt marker: startup reads a marker after its
+   * setup write as proof that the setup ran.
+   */
   shellArgs?: string[]
   /** Terminal rows. */
   rows?: number

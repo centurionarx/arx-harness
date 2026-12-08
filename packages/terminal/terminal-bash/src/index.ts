@@ -107,13 +107,15 @@ const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf
  * The bootstrap echoes its own prompt function, whose source contains the
  * prompt text, and a redraw stalled at that literal also ends with it, so
  * one of two proofs must hold. With a prompt marker received since the setup
- * write, the installed prompt function has run: the echo carries the marker
+ * write, the installed prompt function has run: under the default
+ * `-NoProfile` arguments nothing else writes the marker, the echo carries it
  * only as printable source, and PSReadLine on Linux prints the real prompt
  * right after the echo with no line break, moving the cursor instead.
- * Without a marker, as on a host that denies `[Console]::` (the Windows
- * read-only sandbox, whose console breaks rows with CR LF), the prompt must
- * be the whole last line and the text before it, with line breaks removed,
- * must not end with the setup source that leads into the prompt literal.
+ * Without a marker, the prompt must be the whole last line and the text
+ * before it, with line breaks removed, must not end with the setup source
+ * that leads into the prompt literal. That proof serves a host that prints
+ * the prompt without the marker, which the package README expects of the
+ * Windows read-only sandbox; no lane measures such a host.
  * Only complete retained output proves that: one send's viewport can begin
  * inside the echoed source.
  * @param retained - retained scrollback text, oldest first.
