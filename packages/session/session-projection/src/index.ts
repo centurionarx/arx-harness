@@ -30,6 +30,8 @@ declare module '@arx-ai/cordis' {
 import type { SessionProjectionMap, SessionProjectionStateMap } from './types.ts'
 
 export type { SessionProjectionMap, SessionProjectionStateMap } from './types.ts'
+export { jsonValue, plainRecord } from './json-state.ts'
+export type { JsonValue } from './json-state.ts'
 
 /**
  * One domain's state-driven computation unit: a pure synchronous fold plus
@@ -45,7 +47,11 @@ export interface ProjectionDefinition<
 > {
   /** The projection key this unit owns (its `SessionProjectionStateMap` entry). */
   key: K
-  /** Validates persisted state before it seeds a fold. */
+  /**
+   * Validates persisted state before it seeds a fold. State keyed by event
+   * data uses {@link jsonValue} or {@link plainRecord}, which keep own
+   * `__proto__` keys.
+   */
   stateSchema: ZodType<S>
   /**
    * State for the empty log.
