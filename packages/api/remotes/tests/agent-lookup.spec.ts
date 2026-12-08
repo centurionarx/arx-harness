@@ -352,8 +352,9 @@ describe('API Remote agent handles', () => {
     let archiveLanded = false
     // The predicate stands in for an archive that disposes from inside the
     // check after the resume: the store must already hold the handle for that
-    // disposal to find it. In production the check is a plain set lookup, so
-    // the order matters because the refusal itself disposes through the store.
+    // disposal to find it. The Host's predicate only reads the archive set, so
+    // in production the order matters because the refusal itself disposes
+    // through the store.
     const archived = (): boolean => {
       if (resumed && !archiveLanded) {
         archiveLanded = true
