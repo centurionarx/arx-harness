@@ -340,10 +340,74 @@ setInterval(() => {}, 1 << 30)
 `
 }
 
+/**
+ * Source of a pwsh stand-in that echoes the submitted setup line without a
+ * line break and runs it on Enter number `runsOnEnter`, printing the marker
+ * prompt glued to the echo `runDelayMs` later. Every further Enter prints an
+ * empty prompt line, as pwsh does for an empty command; one that arrives
+ * before the run prints it right after the run's prompt.
+ */
+function enterCountingShell(runsOnEnter: 1 | 2, runDelayMs: number): string {
+  return `
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdout.write('PS> ')
+const runsOnEnter = ${runsOnEnter}
+let input = ''
+let enters = 0
+let ran = false
+let pending = 0
+const emptyPrompt = () => { process.stdout.write('\\r\\n\\x1b]133;D;0\\x07arx> ') }
+process.stdin.on('data', (chunk) => {
+  input += chunk.toString('utf8')
+  for (let at = input.indexOf('\\r'); at >= 0; at = input.indexOf('\\r')) {
+    const line = input.slice(0, at)
+    input = input.slice(at + 1)
+    enters += 1
+    if (enters === 1) process.stdout.write(line)
+    if (enters === runsOnEnter) {
+      setTimeout(() => {
+        ran = true
+        process.stdout.write(" ' }\\x1b]133;D;0\\x07arx> ")
+        for (; pending > 0; pending -= 1) emptyPrompt()
+      }, ${runDelayMs})
+    } else if (enters > runsOnEnter) {
+      if (ran) emptyPrompt()
+      else pending += 1
+    }
+  }
+})
+setInterval(() => {}, 1 << 30)
+`
+}
+
 describe('terminal-bash pwsh startup readiness', () => {
   const timing = { idleSilenceMs: 300, handoffGraceMs: 300, timeoutMs: 8_000 }
   const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
   const cutBeforePromptText = 'PS> '.length + setup.indexOf("'arx>") + 1
+
+  it('presses Enter again when the shell echoes the setup line without running it', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', enterCountingShell(2, 0)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('accepts the prompt when the setup runs on its own Enter and the extra Enter only prints an empty prompt', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', enterCountingShell(1, 1_000)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    // After the setup's prompt, each extra Enter adds only an empty prompt line.
+    const scrollback = ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 20 }).text
+    const afterRun = scrollback.slice(scrollback.indexOf("' }arx> ") + "' }arx> ".length)
+    expect(afterRun).toMatch(/^(?:\n+arx> )+$/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
 
   it('waits past an echo stalled at the prompt text for the marker prompt glued to the echo', async () => {
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {

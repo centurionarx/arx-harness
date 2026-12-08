@@ -189,17 +189,23 @@ async function startupSession(
     // scrollback ends at the shell's prompt; it holds every viewport and any
     // output that arrived between sends, and the echoed setup line can span
     // sends. No follow-up send starts once the send timeout has elapsed
-    // since the first one. Only markers counted after the setup write prove
-    // that the installed prompt function ran.
+    // since the first one, which also bounds the extra Enters below. Only
+    // markers counted after the setup write prove that the installed prompt
+    // function ran.
     const startedAt = Date.now()
     let setupSent = false
     let markersBeforeSetup = 0
     let viewport = ''
     for (;;) {
       if (!setupSent) markersBeforeSetup = session.promptMarkers
+      // Until a marker proves the installed prompt function ran, each
+      // follow-up presses Enter: real pwsh on Linux can echo the whole setup
+      // line without accepting its Enter, and runs it only on a later one.
+      // Once the setup has run, an extra Enter only prints another prompt.
+      const pressEnter = !setupSent || session.promptMarkers === markersBeforeSetup
       const operation = session.startSend({
         text: setupSent ? '' : ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP,
-        submit: !setupSent,
+        submit: pressEnter,
         ...signal !== undefined ? { signal } : {},
       })
       setupSent = true

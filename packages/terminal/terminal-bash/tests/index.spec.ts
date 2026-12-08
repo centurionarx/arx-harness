@@ -418,7 +418,7 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
-    expect(sends[1]).toMatchObject({ text: '', submit: false })
+    expect(sends[1]).toMatchObject({ text: '', submit: true })
     expect(session.motd).toBe('arx> ')
   })
 
@@ -438,7 +438,7 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
-    expect(sends[1]).toMatchObject({ text: '', submit: false })
+    expect(sends[1]).toMatchObject({ text: '', submit: true })
     expect(session.motd).toBe(" ' }\narx> ")
   })
 
@@ -518,7 +518,26 @@ describe('BashTerminalBackend startup rollback', () => {
     }
   })
 
-  it('bounds the whole pwsh bootstrap by the send timeout and writes the setup once', async () => {
+  it('stops pressing Enter once a prompt marker has arrived after the setup write', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => index > 0
+      ? { viewport: 'arx> ', waitReason: 'stdin_read' }
+      : { viewport: "PS> function prompt { 'arx> ' }\n", waitReason: 'inferred_idle', marker: true })
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(2)
+    expect(sends[1]).toMatchObject({ text: '', submit: false })
+  })
+
+  it('bounds the whole pwsh bootstrap, extra Enters included, by the send timeout and writes the setup once', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
@@ -532,10 +551,10 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await expect(backend.spawn(spec(agent(ctx)))).rejects.toThrow('did not reach readiness before startup timeout')
     expect(sends.length).toBeGreaterThan(1)
-    expect(sends.slice(1).every(send => send.text === '' && !send.submit)).toBe(true)
+    expect(sends.slice(1).every(send => send.text === '' && send.submit)).toBe(true)
   })
 
-  it('reports the marker count and the escaped last 200 characters of output when startup times out', async () => {
+  it('reports the marker count and the escaped last 200 UTF-16 code units of output when startup times out', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
