@@ -10,13 +10,13 @@ The same misreading had a second effect in a running session. A failed probe wit
 
 ## Decision
 
-- A marker is absent only when the probe confirms a missing path: the provider `stat` returns `undefined`, the error carries the provider code `FS_NOT_FOUND` or `FS_NOT_DIRECTORY`, or the host error code is `ENOENT` or `ENOTDIR`.
-- Any other probe failure ends the search. `findProjectRoot` returns the session cwd as the root together with the `unavailableMarker` path, so no directory above the cwd contributes instructions.
-- The plugin logs one warning per session and marker path. After a search that completes, the next failure is logged again.
+- A marker is absent only when the probe confirms a missing path: `stat` returns `undefined`, or the error code is `FS_NOT_FOUND`, `ENOENT`, or `ENOTDIR`. `FS_NOT_FOUND` is the code the providers raise from `resolve` and `stat`; `FS_NOT_DIRECTORY` comes only from directory listing and is not accepted.
+- A directory with a confirmed marker is the root even when another of its marker probes failed. Otherwise a failed probe ends the search: `findProjectRoot` returns the session cwd as the root together with the path and error of the first failed marker in `unavailableMarker`, so no directory above the cwd contributes instructions.
+- The plugin logs one warning with the probe error per session and marker path. After a search that completes, the next failure is logged again.
 - With no visible baseline, the pass composes a baseline from the user-global file and the cwd candidates. Both are in the instruction chain for every possible root. A later pass whose search succeeds has a different baseline identity and supersedes that baseline with the complete chain.
-- A failed search does not supersede a visible baseline whose identity differs from the cwd-only one. That pass returns the pending context unchanged and skips reconciliation.
+- A failed search does not supersede a visible baseline whose identity differs from the cwd-only one. That pass returns the pending context unchanged and skips reconciliation. When the identities match, which includes a session whose baseline was composed during the failure, reconciliation continues with the cwd as the root.
 - Evidence:
-  - [agent-instructions.spec.ts](../../../../packages/context/agent-instructions/tests/agent-instructions.spec.ts) fails on the earlier source for a provider probe failure and for a host `EACCES`: both loaded the ancestor project's `AGENTS.md`. It also covers a provider `FS_NOT_FOUND` marker, which keeps the walk going, the retained baseline after a mid-session failure, and the single warning.
+  - [agent-instructions.spec.ts](../../../../packages/context/agent-instructions/tests/agent-instructions.spec.ts) fails on the earlier source for a provider probe failure and for a host `EACCES`: both loaded the ancestor project's `AGENTS.md`. It also covers a provider `FS_NOT_FOUND` marker, which keeps the walk going, a confirmed second marker beside a failed first one, the retained baseline after a mid-session failure, a nested scope projected while the failure persists, cancellation during a probe, and the single warning.
   - The keyless `agent-instructions-root-marker-unavailable` scenario in [acp-agent](../../../../examples/acp-agent/tests/acp.snapshot.ts) runs the assembled application in a workspace whose marker is a symlink to itself, below a directory that holds a marker and an `AGENTS.md`. The probe fails with `ELOOP`, and the pinned transcript carries the workspace instructions without the ancestor file.
 
 ## Alternatives considered
@@ -35,3 +35,6 @@ The same misreading had a second effect in a running session. A failed probe wit
 - While the failure lasts, a session without a visible baseline misses the instruction files between the real root and the cwd. It gets them through one superseding baseline after the search recovers.
 - While the failure lasts and a baseline from a confirmed root is visible, reconciliation is skipped. A nested instruction file reached during that time is projected at the next successful touch after recovery.
 - The host-path exports `discoverBaselineInstructionFiles` and `loadBaselineInstructions` stop the search the same way but have no logger, so their callers see only the shorter chain.
+- A baseline from a confirmed root that is still pending in the inbox is replaced by the cwd-only baseline when a touch arrives during the failure; only a baseline in the visible session surface is retained.
+- A nested scope projected under the cwd-only root keeps its cwd-relative scope key. After recovery that key is read relative to the confirmed root, as for any root change within a session; `TODO(frozen-project-root)` in [state.ts](../../../../packages/context/agent-instructions/src/state.ts) owns that gap.
+- `findProjectRoot` in [skill-filesystem](../../../../packages/skill/skill-filesystem/src/index.ts) is a separate root search and is not changed here.
