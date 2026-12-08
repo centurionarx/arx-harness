@@ -535,26 +535,41 @@ describe('BashTerminalBackend startup rollback', () => {
     expect(sends.slice(1).every(send => send.text === '' && !send.submit)).toBe(true)
   })
 
+  it('reports the marker count and the escaped last 200 characters of output when startup times out', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const output = `${'x'.repeat(250)}\tPS>`
+    const session = scriptedStartupSession([], index => ({
+      viewport: index === 0 ? output : '', waitReason: 'inferred_idle', marker: index === 0,
+    }), 20, 3)
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    const failure = await backend.spawn(spec(agent(ctx))).then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe(
+      'PTY shell did not reach readiness before startup timeout '
+      + `(prompt markers since setup: 1; last output: ${JSON.stringify(output.slice(-200))})`,
+    )
+    expect((failure as Error).message).toContain('\\tPS>')
+  })
+
   it('rejects a pwsh bootstrap whose shell exits or times out', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
-    const sessionFor = (waitReason: TerminalWaitReason): LocalPtySession => ({
-      startSend: () => ({
-        done: Promise.resolve({
-          viewport: 'no-prompt', waitReason,
-          sessionStatus: { kind: 'running' as const }, truncated: false,
-        }),
-        readOutput: () => ({ delta: '', truncated: false }),
-        cancel: () => false,
-      }),
-      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
-      close: () => Promise.resolve(),
-    }) as unknown as LocalPtySession
+    const sessionFor = (waitReason: TerminalWaitReason): LocalPtySession =>
+      scriptedStartupSession([], () => ({ viewport: 'no-prompt', waitReason }))
     const exited = new BashTerminalBackend(ctx, { ...config(), shellDialect: 'pwsh' }, async () => terminalHandle(), () => sessionFor('session_exit'))
     await expect(exited.spawn(spec(agent(ctx)))).rejects.toThrow('PTY shell exited during startup')
     const timedOut = new BashTerminalBackend(ctx, { ...config(), shellDialect: 'pwsh' }, async () => terminalHandle(), () => sessionFor('timeout'))
-    await expect(timedOut.spawn(spec(agent(ctx)))).rejects.toThrow('did not reach readiness before startup timeout')
+    await expect(timedOut.spawn(spec(agent(ctx)))).rejects.toThrow(
+      'PTY shell did not reach readiness before startup timeout (prompt markers since setup: 0; last output: "no-prompt")',
+    )
   })
 
   it('forwards the spawn signal into the pwsh bootstrap sends', async () => {

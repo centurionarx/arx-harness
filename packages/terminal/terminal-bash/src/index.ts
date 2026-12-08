@@ -131,6 +131,28 @@ function endsAtShellPrompt(retained: string, markerSinceSetup: boolean): boolean
   return !trimmed.slice(0, lineStart).replaceAll('\n', '').endsWith(PROMPT_LITERAL_LEAD)
 }
 
+/** UTF-16 code units of retained output a startup timeout reports. */
+const STARTUP_TIMEOUT_TAIL_CHARS = 200
+
+/**
+ * Build the pwsh startup timeout error. It reports the prompt markers counted
+ * since the setup write and the last {@link STARTUP_TIMEOUT_TAIL_CHARS}
+ * UTF-16 code units of retained output as a JSON string, which escapes
+ * control characters and a split surrogate, so a failed startup shows what
+ * the shell printed instead of its prompt. The tail is the sanitized output a
+ * terminal read returns.
+ * @param retained - retained scrollback text, oldest first.
+ * @param markersSinceSetup - prompt markers counted after the setup write.
+ * @returns the startup timeout error.
+ */
+function startupTimeoutError(retained: string, markersSinceSetup: number): Error {
+  const tail = retained.slice(-STARTUP_TIMEOUT_TAIL_CHARS)
+  return new Error(
+    'PTY shell did not reach readiness before startup timeout '
+    + `(prompt markers since setup: ${markersSinceSetup}; last output: ${JSON.stringify(tail)})`,
+  )
+}
+
 function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutionPolicy): string[] {
   const argv = [config.shellPath, ...config.shellArgs]
   if (policy.mode === 'danger-full-access') return argv
@@ -183,13 +205,12 @@ async function startupSession(
       setupSent = true
       const result = await operation.done
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
-      if (result.waitReason === 'timeout') throw new Error('PTY shell did not reach readiness before startup timeout')
-      viewport = result.viewport
       const retained = session.read({ offset: 0, count: 20 }).text
-      if (endsAtShellPrompt(retained, session.promptMarkers > markersBeforeSetup)) break
-      if (Date.now() - startedAt >= timeoutMs) {
-        throw new Error('PTY shell did not reach readiness before startup timeout')
-      }
+      const markersSinceSetup = session.promptMarkers - markersBeforeSetup
+      if (result.waitReason === 'timeout') throw startupTimeoutError(retained, markersSinceSetup)
+      viewport = result.viewport
+      if (endsAtShellPrompt(retained, markersSinceSetup > 0)) break
+      if (Date.now() - startedAt >= timeoutMs) throw startupTimeoutError(retained, markersSinceSetup)
     }
     session.motd = viewport
   }
