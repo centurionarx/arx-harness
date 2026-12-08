@@ -2623,10 +2623,10 @@ export interface SubagentRuntimeConfig {
   /**
    * Longest wait, in milliseconds, for a session-backed child's durability
    * flush before the runtime releases it: disposal of a one-shot run whose
-   * result has settled, and continuable Activation teardown. On expiry the release logs a warning and
-   * proceeds, and session persistence still drains the child when it
-   * observes the disposal. A positive integer no greater than the largest
-   * timer delay (2147483647); 5000 when omitted.
+   * result has settled, and continuable Activation teardown. On expiry the
+   * release logs a warning and proceeds, and session persistence still
+   * drains the child when it observes the disposal. A positive integer no
+   * greater than the largest timer delay (2147483647); 5000 when omitted.
    */
   releaseFlushTimeoutMs: number
 }

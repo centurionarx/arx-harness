@@ -794,9 +794,7 @@ describe('continuable durability and teardown', () => {
     const { ctx, parent } = await setupWith(adapter, { releaseFlushTimeoutMs: 60_000 })
     let childFlushes = 0
     ctx.on('session/flush', (session) => {
-      if (session.header.parentSession === undefined) return undefined
-      childFlushes += 1
-      return new Promise<void>(() => {})
+      if (session.header.parentSession !== undefined) childFlushes += 1
     })
     const run = await ctx.subagents.start('spawn', {
       prompt: [{ type: 'text', text: 'run until cancelled' }],
@@ -804,7 +802,6 @@ describe('continuable durability and teardown', () => {
       signal: new AbortController().signal,
     })
     await adapter.started.promise
-    // A flush first would hold the child's turn open for the 60 s bound.
     await run.dispose()
     await adapter.aborted.promise
     expect(childFlushes).toBe(0)
