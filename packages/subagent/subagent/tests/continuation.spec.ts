@@ -65,7 +65,7 @@ afterEach(async () => {
 })
 
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
-async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean } = {}) {
+async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean; releaseFlushTimeoutMs?: number } = {}) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   let disposePersistence: (() => Promise<void>) | undefined
@@ -81,7 +81,9 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
     })
   }
   await ctx.plugin(AgentLoop, { agents: [] })
-  await ctx.plugin(SubagentRuntime)
+  await ctx.plugin(SubagentRuntime, options.releaseFlushTimeoutMs === undefined
+    ? undefined
+    : { releaseFlushTimeoutMs: options.releaseFlushTimeoutMs })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -89,7 +91,7 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
   return { ctx, parent, disposePersistence, root }
 }
 
-async function setup(script: Script, options: { persistence?: boolean } = {}) {
+async function setup(script: Script, options: { persistence?: boolean; releaseFlushTimeoutMs?: number } = {}) {
   const adapter = new MockAdapter(script)
   const booted = await setupWith(adapter, options)
   return { ...booted, adapter }
@@ -767,7 +769,21 @@ describe('continuable durability and teardown', () => {
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await waitNoActivation(ctx, started.childId)
     expect(peerFlushed).toBe(true)
-    expect(warnings.some(warning => warning.includes('best-effort final session flush failed'))).toBe(true)
+    expect(warnings.some(warning => warning.includes('session flush before release failed'))).toBe(true)
+    expect(ends.at(-1)?.stopReason).toBe('completed')
+  })
+
+  it('releases the Activation when its final flush never settles', async () => {
+    const { ctx, parent } = await setup([textResponse('answer')], { releaseFlushTimeoutMs: 20 })
+    const warnings: string[] = []
+    const ends: SubagentRunEndInfo[] = []
+    ctx.logger.warn = (message: string) => { warnings.push(message) }
+    ctx.on('subagent/end', info => void ends.push(info))
+    ctx.on('session/flush', session => session.header.parentSession === undefined ? undefined : new Promise<void>(() => {}))
+
+    const started = await ctx.subagents.startContinuable(startSpec(parent))
+    await waitNoActivation(ctx, started.childId)
+    expect(warnings.some(warning => warning.includes('did not settle within 20 ms'))).toBe(true)
     expect(ends.at(-1)?.stopReason).toBe('completed')
   })
 

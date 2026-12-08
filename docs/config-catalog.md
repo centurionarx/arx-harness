@@ -2613,6 +2613,26 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 Source: [`packages/storage/storage-sqlite/src/index.ts:24`](../packages/storage/storage-sqlite/src/index.ts)
 
+<a id="arx-aiarx-subagent"></a>
+
+## `@arx-ai/arx-subagent`
+
+```ts config-catalog
+/** Deployment configuration for {@link SubagentRuntime}. */
+export interface SubagentRuntimeConfig {
+  /**
+   * Longest wait, in milliseconds, for a session-backed child's durability
+   * flush before the runtime releases it: one-shot run disposal and
+   * continuable Activation teardown. On expiry the release logs a warning and
+   * proceeds, and session persistence still drains the child when it
+   * observes the disposal. A positive integer; 5000 when omitted.
+   */
+  releaseFlushTimeoutMs: number
+}
+```
+
+Source: [`packages/subagent/subagent/src/index.ts:173`](../packages/subagent/subagent/src/index.ts)
+
 <a id="arx-aiarx-subagent-acp"></a>
 
 ## `@arx-ai/arx-subagent-acp`
@@ -3955,7 +3975,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@arx-ai/arx-session-turn-outline` — requires `sessionProjections` ([`packages/session/session-turn-outline/src/index.ts`](../packages/session/session-turn-outline/src/index.ts))
 - `@arx-ai/arx-skill-badge` — requires `skills` ([`packages/skill/skill-badge/src/index.ts`](../packages/skill/skill-badge/src/index.ts))
 - `@arx-ai/arx-storage` ([`packages/storage/storage/src/index.ts`](../packages/storage/storage/src/index.ts))
-- `@arx-ai/arx-subagent` ([`packages/subagent/subagent/src/index.ts`](../packages/subagent/subagent/src/index.ts))
 - `@arx-ai/arx-subprocess-local` ([`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts))
 - `@arx-ai/arx-terminal` ([`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts))
 - `@arx-ai/arx-tool-ask-user` — requires `tools` · `userQuestions` ([`packages/interaction/tool-ask-user/src/index.ts`](../packages/interaction/tool-ask-user/src/index.ts))
