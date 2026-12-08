@@ -1155,8 +1155,10 @@ describe('workspace context request injection', () => {
   ])('rejects the removed maxBytes key $label and names its replacements', async ({ config }) => {
     const ctx = new Context()
 
+    expect(() => workspaceContext.Config(config as unknown as workspaceContext.Config))
+      .toThrow(/^\$\.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead$/)
     await expect(ctx.plugin(workspaceContext, config as unknown as workspaceContext.Config))
-      .rejects.toThrow('$.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead')
+      .rejects.toThrow('invalid config:\n  - $.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead (at maxBytes)')
   })
 
   it('lists the removed maxBytes key as never in the schema description a nesting union reports', () => {

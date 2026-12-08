@@ -50,7 +50,8 @@ export interface Config {
   localInstructionFileCandidates?: string[]
 }
 
-const REMOVED_MAX_BYTES_MESSAGE = '$.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead'
+// ValidationError prefixes the message with the `$.maxBytes` path.
+const REMOVED_MAX_BYTES_MESSAGE = 'was removed; set userGlobalMaxBytes and projectMaxBytes instead'
 
 const RemovedMaxBytes: z<never> = z.transform(z.any(), (): never => {
   throw new z.ValidationError(REMOVED_MAX_BYTES_MESSAGE, { path: ['maxBytes'] })
