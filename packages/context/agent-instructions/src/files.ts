@@ -91,9 +91,9 @@ function signalOptions(signal?: AbortSignal): { signal: AbortSignal } | undefine
   return signal === undefined ? undefined : { signal }
 }
 
-// Node reports a missing path as ENOENT or ENOTDIR; a filesystem provider reports
-// it as the FsError codes FS_NOT_FOUND or FS_NOT_DIRECTORY.
-const MISSING_PATH_CODES: ReadonlySet<unknown> = new Set(['ENOENT', 'ENOTDIR', 'FS_NOT_FOUND', 'FS_NOT_DIRECTORY'])
+// Node reports a missing path as ENOENT or ENOTDIR; filesystem providers report
+// it from `resolve` and `stat` as the FsError code FS_NOT_FOUND.
+const MISSING_PATH_CODES: ReadonlySet<unknown> = new Set(['ENOENT', 'ENOTDIR', 'FS_NOT_FOUND'])
 
 function isMissingPathError(error: unknown): boolean {
   return error instanceof Error && 'code' in error && MISSING_PATH_CODES.has(error.code)
@@ -146,7 +146,10 @@ async function statFile(
   return fileSystem === undefined ? nodeStatFile(path, signal) : fsStatFile(path, fileSystem, signal)
 }
 
-type MarkerProbe = 'present' | 'absent' | 'unavailable'
+type MarkerProbe =
+  | { kind: 'present' }
+  | { kind: 'absent' }
+  | { kind: 'unavailable'; cause: unknown }
 
 async function probeMarker(path: string, fileSystem?: FileSystem, signal?: AbortSignal): Promise<MarkerProbe> {
   try {
@@ -155,14 +158,21 @@ async function probeMarker(path: string, fileSystem?: FileSystem, signal?: Abort
       await stat(path)
     } else {
       const target = await fileSystem.resolve(path, signalOptions(signal))
-      if (await fileSystem.stat(target, signal) === undefined) return 'absent'
+      if (await fileSystem.stat(target, signal) === undefined) return { kind: 'absent' }
     }
     signal?.throwIfAborted()
-    return 'present'
+    return { kind: 'present' }
   } catch (error: unknown) {
     signal?.throwIfAborted()
-    return isMissingPathError(error) ? 'absent' : 'unavailable'
+    return isMissingPathError(error) ? { kind: 'absent' } : { kind: 'unavailable', cause: error }
   }
+}
+
+/** A root-marker probe that failed for a reason other than a missing path. */
+export interface UnavailableRootMarker {
+  path: string
+  /** The error the probe raised. */
+  cause: unknown
 }
 
 /** Result of the upward project-root search. */
@@ -170,18 +180,19 @@ export interface ProjectRootSearch {
   /** Directory holding the first confirmed marker, or `cwd` when none was confirmed. */
   root: string
   /**
-   * Marker path whose probe failed for a reason other than absence. The search
-   * stopped there and `root` is `cwd`, so no ancestor directory contributes
-   * instructions.
+   * First marker whose probe failed in a directory where no other marker was
+   * confirmed. The search stopped there and `root` is `cwd`, so no ancestor
+   * directory contributes instructions.
    */
-  unavailableMarker?: string
+  unavailableMarker?: UnavailableRootMarker
 }
 
 /**
  * Walk upward to the first directory containing a configured root marker.
- * A marker counts as absent only when the probe confirms a missing path. Any
- * other probe failure ends the walk at `cwd`: a directory above an unverified
- * marker may belong to a different project.
+ * A marker counts as absent only when the probe confirms a missing path. A
+ * directory with a confirmed marker is the root even when another of its
+ * marker probes failed. Otherwise a failed probe ends the walk at `cwd`: a
+ * directory above an unverified marker may belong to a different project.
  * @param cwd - absolute session working directory where the walk begins.
  * @param markers - child names that identify a project root.
  * @param fileSystem - optional provider used instead of host filesystem probes.
@@ -196,21 +207,24 @@ export async function findProjectRoot(
 ): Promise<ProjectRootSearch> {
   let current = resolve(cwd)
   for (;;) {
+    let unavailableMarker: UnavailableRootMarker | undefined
     for (const marker of markers) {
-      const markerPath = join(current, marker)
-      const probe = await probeMarker(markerPath, fileSystem, signal)
-      switch (probe) {
+      const path = join(current, marker)
+      const probe = await probeMarker(path, fileSystem, signal)
+      switch (probe.kind) {
         case 'present':
           return { root: current }
         case 'absent':
           continue
         case 'unavailable':
-          return { root: resolve(cwd), unavailableMarker: markerPath }
+          unavailableMarker ??= { path, cause: probe.cause }
+          continue
         /* v8 ignore next 2 -- MarkerProbe is closed; this arm only makes adding a kind a compile error. */
         default:
           assertNever(probe, 'MarkerProbe')
       }
     }
+    if (unavailableMarker !== undefined) return { root: resolve(cwd), unavailableMarker }
     const parent = dirname(current)
     if (parent === current) return { root: resolve(cwd) }
     current = parent
@@ -338,7 +352,9 @@ async function discoverInstructionFiles(
 /**
  * Discover host-visible user-global and root-to-cwd instruction candidates.
  * All present candidates in each directory are returned; trimmed-content
- * duplicates are collapsed later, once content is read.
+ * duplicates are collapsed later, once content is read. A root-marker probe
+ * that fails for a reason other than a missing path makes `cwd` the root, so
+ * the result then holds only the user-global and cwd candidates.
  * @param options - cwd, home, root marker, and candidate configuration.
  * @returns path-deduplicated instruction candidates in model precedence order.
  */
@@ -411,7 +427,8 @@ export function dedupInstructionFilesByDirectory(files: LoadedInstructionFile[])
 }
 
 /**
- * Discover, read, and render the baseline instruction chain.
+ * Discover, read, and render the baseline instruction chain. The chain starts
+ * at `cwd` when a root-marker probe fails for a reason other than a missing path.
  * @param options - discovery, source-size, byte-budget, and cancellation configuration.
  * @param fileSystem - optional provider used instead of host filesystem reads.
  * @returns rendered baseline context, or undefined when nothing can be loaded.

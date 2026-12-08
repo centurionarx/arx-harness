@@ -16,7 +16,7 @@ import { createUserMessage } from '@arx-ai/arx-llm'
 import type { Session, UserMessage } from '@arx-ai/arx-session'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@arx-ai/arx-tools'
 import { Config, resolveConfig, workspaceBaselineIdentity, type ResolvedConfig } from './config.ts'
-import { findProjectRoot, loadBaselineInstructionSet } from './files.ts'
+import { findProjectRoot, loadBaselineInstructionSet, type UnavailableRootMarker } from './files.ts'
 import {
   applyInstructionVersionUpdates,
   baselineInstructionState,
@@ -104,16 +104,17 @@ export function apply(ctx: Context, config: Config): void {
 
   // One warning per session and marker path; after a completed search the next failure warns again.
   const unavailableMarkers = new WeakMap<Session, string>()
-  const reportRootSearch = (session: Session, unavailableMarker: string | undefined): void => {
+  const reportRootSearch = (session: Session, unavailableMarker: UnavailableRootMarker | undefined): void => {
     if (unavailableMarker === undefined) {
       unavailableMarkers.delete(session)
       return
     }
-    if (unavailableMarkers.get(session) === unavailableMarker) return
-    unavailableMarkers.set(session, unavailableMarker)
+    if (unavailableMarkers.get(session) === unavailableMarker.path) return
+    unavailableMarkers.set(session, unavailableMarker.path)
     ctx.logger.warn(
-      'project root marker %s could not be checked; instructions above the session cwd are not loaded',
-      unavailableMarker,
+      'project root marker %s could not be checked, so the project-root search stopped at the session cwd: %o',
+      unavailableMarker.path,
+      unavailableMarker.cause,
     )
   }
 
