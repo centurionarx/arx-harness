@@ -882,7 +882,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'pause\') pause(agent: Agent, ref: GoalRef): GoalView',
-        description: 'Pause an active goal and disarm automatic continuation.',
+        description: 'Pause an active goal, disarm automatic continuation, and cancel the running turn of a runtime-root agent, so no model request or tool call starts after the pause. The pause commits first; a rejected ref cancels nothing. The cancellation records the `user` cause, so a caller acts for a human control, and it keeps pending inbox input. A live child agent keeps its turn, which its parent owns. Called from inside a running turn of a root agent, this verb ends that turn: a plugin or tool that pauses and then continues its turn calls pauseKeepingTurn, the phase-only transition.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
+        returns: 'the paused view.',
+      },
+      {
+        signature: 'pauseKeepingTurn(agent: Agent, ref: GoalRef): GoalView',
+        description: 'Pause an active goal and disarm automatic continuation without cancelling the agent\'s running turn. A tool executing inside that turn and a policy acting at quiescence use this verb; a human control uses pause.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the paused view.',
       },
@@ -4482,7 +4488,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GoalChanged',
-    declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n}',
+    declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n    readonly cancelsRunningTurn?: true;\n}',
   },
   {
     name: 'GoalOperation',

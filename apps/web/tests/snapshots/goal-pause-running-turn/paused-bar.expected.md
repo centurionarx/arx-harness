@@ -1,0 +1,8 @@
+- img
+- text: Paused Goal Keep the marker file current
+- button "Resume goal":
+  - img
+- button "Edit goal":
+  - img
+- button "Clear goal":
+  - img

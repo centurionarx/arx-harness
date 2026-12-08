@@ -1,0 +1,12 @@
+turn/start
+step/start
+user/message user
+user/message plugin
+tool/call call_00_goal_create create_goal
+goal/change create -> active revision 1
+tool/result call_00_goal_create ok: {"goal":{"id":"{{goalId}}","revision":1,"objective":"Keep the marker file current","phase":"active","roundsStarted":0,"maxGoalRounds":256},"activation":"armed"}
+step/end
+step/start
+goal/change pause -> paused revision 2
+step/end
+turn/end {"kind":"aborted","reason":{"kind":"user"}}
