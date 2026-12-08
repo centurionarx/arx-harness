@@ -110,7 +110,8 @@ describe('CI workflow', () => {
     expect(wineAptCache['runs-on']).toBe('ubuntu-latest')
 
     // serial-windows: dispatch-only standby drill, self-hosted, non-blocking, lives in ci-master.
-    expect(serialWindows.if).toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'")
+    expect(serialWindows.if)
+      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'")
     expect(serialWindows['runs-on']).toEqual(['self-hosted', 'arx-win-ci', 'windows'])
     expect(serialWindows.name).toBe('serial / windows (self-hosted standby)')
 
@@ -199,11 +200,14 @@ describe('CI workflow', () => {
       if (!isRecord(job)) throw new TypeError(`${name} must be defined`)
       expect(job.concurrency).toBeUndefined()
     }
-    // Both drills run only when dispatched: on push they waited for runners that were not online.
+    // Both drills run only when dispatched from master: on push they waited for
+    // runners that were not online. The ref condition prevents an accidental
+    // dispatch from another branch; it is not a security barrier, because a
+    // dispatch runs the chosen branch's workflow file.
     expect(workflowJob(workflow, 'serial-linux-selfhosted').if)
-      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill'")
+      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'")
     expect(workflowJob(workflow, 'serial-windows').if)
-      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'")
+      .toBe("github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'")
 
     // What bounds the cost of exempting push: a master push may only carry the
     // cache seeder. Any job reachable on push would start accumulating
@@ -211,8 +215,8 @@ describe('CI workflow', () => {
     const NOT_PUSH_REACHABLE = new Set([
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'larger-runner-benchmark'",
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'consolidated-runner-benchmark'",
-      "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill'",
-      "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'",
+      "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'",
+      "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'",
     ])
     const pushReachable = Object.entries(workflow.jobs)
       .filter(([, job]) => {

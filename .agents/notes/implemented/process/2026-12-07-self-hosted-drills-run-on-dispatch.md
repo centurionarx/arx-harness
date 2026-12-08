@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-Both drills run only on `workflow_dispatch`, through two new values of the existing `suite` input: `self-hosted-linux-drill` and `self-hosted-windows-drill`, gated the same way as the runner benchmarks. They are two values rather than one because the two pools are independent machines: a responder checking the Linux pool before setting `ARX_CI_FAILOVER_LINUX` should not queue a Windows job on a runner that may be offline, and the reverse. Dispatching on master drills the master workflow definition, which is what the push trigger used to guarantee.
+Both drills run only on `workflow_dispatch`, through two new values of the existing `suite` input: `self-hosted-linux-drill` and `self-hosted-windows-drill`, gated the same way as the runner benchmarks. They are two values rather than one because the two pools are independent machines: a responder checking the Linux pool before setting `ARX_CI_FAILOVER_LINUX` should not queue a Windows job on a runner that may be offline, and the reverse. Both conditions also require `github.ref == 'refs/heads/master'`, so a drill runs only when dispatched from master, which drills the master workflow definition as the push trigger used to. The ref condition prevents an accidental dispatch from another branch. It is not a security barrier, because a `workflow_dispatch` runs the workflow file of the chosen branch, which can change the condition; the barrier is the runner group, which is owner infrastructure.
 
 The workflow-level concurrency group now includes the dispatched suite (`push` for a master push), and `cancel-in-progress` stays `${{ github.event_name != 'push' }}`. A re-dispatch replaces a stale run of the same suite; a benchmark dispatch no longer cancels a drill in progress, and a master push no longer waits behind a drill that can run for hours. The failover switches, runner labels, and drill steps are unchanged; [the failover runbook](2026-07-26-ci-failover-runbook.md) states the current cadence.
 
@@ -21,4 +21,4 @@ The workflow-level concurrency group now includes the dispatched suite (`push` f
 
 ## Consequences
 
-Pool readiness is no longer re-proven automatically; a responder dispatches the drill before or during a failover. A master push run now contains only `wine-apt-cache`, so its result reflects that job. [ci-workflow.spec.ts](../../../../scripts/ci-workflow.spec.ts) pins the drills' dispatch conditions, the per-suite concurrency group, and the push-reachable set, which is now `wine-apt-cache` alone.
+Pool readiness is no longer re-proven automatically; a responder dispatches the drill before or during a failover. A master push run now contains only `wine-apt-cache`, so its result reflects that job. [ci-workflow.spec.ts](../../../../scripts/ci-workflow.spec.ts) pins the drills' dispatch and ref conditions, the per-suite concurrency group, and the push-reachable set, which is now `wine-apt-cache` alone.

@@ -73,13 +73,16 @@ jobs:
   # switch is then setting the writer-manageable ARX_CI_FAILOVER_LINUX variable
   # — see the failover runbook, no merge required). It does not run on master
   # pushes, because a push run waits up to 24 hours for a runner that is not
-  # online. Dispatch it on master to drill the master workflow definition. This
-  # workflow never listens to pull_request, so the drill does not appear in PR
-  # checks. No cache steps because the VM's
+  # online. It runs only when dispatched from master: the ref condition prevents
+  # an accidental dispatch from another branch. It is not a security barrier,
+  # because a workflow_dispatch runs the workflow file of the chosen branch,
+  # which can change the condition; the barrier is the runner group, which is
+  # owner infrastructure. This workflow never listens to pull_request, so the
+  # drill does not appear in PR checks. No cache steps because the VM's
   # persistent pnpm store and tool caches make them redundant (and saving here
   # would poison the hosted cache namespace with self-hosted paths).
   serial-linux-selfhosted:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill'
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'
     name: serial / linux (self-hosted standby)
     runs-on: [self-hosted, linux, x64, vm-backup]
     steps:
@@ -161,14 +164,15 @@ jobs:
   # that environment can take over the required `windows` lane if the hosted
   # pool degrades (the switch is setting the writer-manageable
   # ARX_CI_FAILOVER_WINDOWS variable — see the failover runbook, no merge
-  # required). It does not run on master pushes, for the same reason as the
-  # Linux drill. This workflow never listens to pull_request, so the drill does
-  # not appear in PR checks. No cache steps
+  # required). It does not run on master pushes, and it runs only when
+  # dispatched from master, for the same reasons as the Linux drill. This
+  # workflow never listens to pull_request, so the drill does not appear in PR
+  # checks. No cache steps
   # because the VM's persistent pnpm store and tool caches make them redundant
   # (and saving here would poison the hosted cache namespace with self-hosted
   # paths).
   serial-windows:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill'
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'
     name: serial / windows (self-hosted standby)
     runs-on: [self-hosted, arx-win-ci, windows]
     timeout-minutes: 120
