@@ -102,7 +102,7 @@ export function apply(ctx: Context, config: Config): void {
   const openSteps = new WeakMap<Session, boolean>()
   const stepTouches = new WeakMap<Session, ProjectionTouch[]>()
 
-  // One warning per session and marker path; after a completed search the next failure warns again.
+  // Warn when a session's failing marker path changes; after a completed search the next failure warns again.
   const unavailableMarkers = new WeakMap<Session, string>()
   const reportRootSearch = (session: Session, unavailableMarker: UnavailableRootMarker | undefined): void => {
     if (unavailableMarker === undefined) {
@@ -112,7 +112,7 @@ export function apply(ctx: Context, config: Config): void {
     if (unavailableMarkers.get(session) === unavailableMarker.path) return
     unavailableMarkers.set(session, unavailableMarker.path)
     ctx.logger.warn(
-      'project root marker %s could not be checked, so the project-root search stopped at the session cwd: %o',
+      'project root marker %s could not be checked, so the session cwd is used as the project root: %o',
       unavailableMarker.path,
       unavailableMarker.cause,
     )

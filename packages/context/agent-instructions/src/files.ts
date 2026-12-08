@@ -199,7 +199,8 @@ export interface ProjectRootSearch {
  * @param markers - child names that identify a project root.
  * @param fileSystem - optional provider used instead of host filesystem probes.
  * @param signal - cancellation for provider and host probes.
- * @returns the discovered project root, or `cwd` when no marker exists or a marker probe fails.
+ * @returns the directory of the first confirmed marker, or `cwd` when no marker exists. When a probe
+ *   failed in a directory without a confirmed marker, the root is `cwd` and `unavailableMarker` is set.
  */
 export async function findProjectRoot(
   cwd: string,
