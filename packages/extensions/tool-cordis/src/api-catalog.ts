@@ -882,7 +882,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'pause\') pause(agent: Agent, ref: GoalRef): GoalView',
-        description: 'Pause an active goal and disarm automatic continuation.',
+        description: 'Pause an active goal, disarm automatic continuation, and cancel the running turn of a runtime-root agent, so no model request or tool call starts after the pause. The pause commits first; a rejected ref cancels nothing. The cancellation records the `user` cause, so a caller acts for a human control, and it keeps pending inbox input. A live child agent keeps its turn, which its parent owns. Called from inside a running turn of a root agent, this verb ends that turn: a plugin or tool that pauses and then continues its turn calls pauseKeepingTurn, the phase-only transition.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
+        returns: 'the paused view.',
+      },
+      {
+        signature: 'pauseKeepingTurn(agent: Agent, ref: GoalRef): GoalView',
+        description: 'Pause an active goal and disarm automatic continuation without cancelling the agent\'s running turn. A tool executing inside that turn and a policy acting at quiescence use this verb; a human control uses pause.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the paused view.',
       },
@@ -3206,8 +3212,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async create(path: string, title?: string): Promise<Workspace>',
-        description: 'Create or reuse a workspace for an existing directory. The path is canonicalized through `fs.realpath`; a nonexistent path rejects with the original error and a non-directory rejects. Repeated calls for the same canonical path return the existing entity without changing its title. A newly created workspace is prepended to the durable registry order. Different canonical paths may share a display title.',
-        parameters: [{ name: 'path', description: 'Existing directory to own, in any path spelling.' }, { name: 'title', description: 'Display title used only when a new record is created.' }],
+        description: 'Create or reuse a workspace for an existing directory. A path that is not fully qualified rejects before any file-system access; otherwise the path is canonicalized through `fs.realpath`, a nonexistent path rejects with the original error, and a non-directory rejects. Repeated calls for the same canonical path return the existing entity without changing its title. A newly created workspace is prepended to the durable registry order. Different canonical paths may share a display title.',
+        parameters: [{ name: 'path', description: 'Existing directory to own: any spelling of a fully qualified path (symlinks, `..`, trailing separators).' }, { name: 'title', description: 'Display title used only when a new record is created.' }],
         returns: 'the existing or newly durable workspace.',
       },
       {
@@ -3242,8 +3248,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async resolveByPath(path: string): Promise<Workspace | undefined>',
-        description: 'Resolve by canonical directory path without creating or mutating a workspace. A missing path rejects during `realpath`; an existing unowned directory returns `undefined`.',
-        parameters: [{ name: 'path', description: 'Existing directory path in any spelling.' }],
+        description: 'Resolve by canonical directory path without creating or mutating a workspace. A path that is not fully qualified rejects before any file-system access; a missing path rejects during `realpath`; an existing unowned directory returns `undefined`.',
+        parameters: [{ name: 'path', description: 'Existing directory: any spelling of a fully qualified path.' }],
         returns: 'the workspace owning the canonical path, when one exists.',
       },
     ],
@@ -4482,7 +4488,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GoalChanged',
-    declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n}',
+    declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n    readonly cancelsRunningTurn?: true;\n}',
   },
   {
     name: 'GoalOperation',

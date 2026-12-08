@@ -5669,6 +5669,12 @@ importers:
       '@arx-ai/arx-agent-loop-testkit':
         specifier: workspace:^
         version: link:../../test-support/agent-loop-testkit
+      '@arx-ai/arx-command-goal':
+        specifier: workspace:^
+        version: link:../command-goal
+      '@arx-ai/arx-commands':
+        specifier: workspace:^
+        version: link:../../interaction/commands
       '@arx-ai/arx-goal':
         specifier: workspace:^
         version: link:../goal
@@ -5684,9 +5690,15 @@ importers:
       '@arx-ai/arx-system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt
+      '@arx-ai/arx-tool-goal':
+        specifier: workspace:^
+        version: link:../tool-goal
       '@arx-ai/arx-tools':
         specifier: workspace:^
         version: link:../../core/tools
+      '@arx-ai/arx-typert-protocol':
+        specifier: workspace:^
+        version: link:../../typert/protocol
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
