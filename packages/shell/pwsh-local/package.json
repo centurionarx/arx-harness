@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-pwsh-local",
   "description": "Local PowerShell implementation of the arx Harness bash executor seam",
-  "version": "1.0.94",
+  "version": "1.0.100",
   "publishConfig": {
     "access": "public"
   },

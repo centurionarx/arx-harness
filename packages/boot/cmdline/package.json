@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-cmdline",
   "description": "Immutable command-line handoff from a arx launcher to any app plugin that injects cmdlineArgs",
-  "version": "1.0.94",
+  "version": "1.0.100",
   "publishConfig": {
     "access": "public"
   },
