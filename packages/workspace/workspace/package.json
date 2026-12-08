@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-workspace",
   "description": "Workspace entity registry (ctx.workspaceRegistry): durable workspace records with validated session attachment over the domain data form for the arx Harness",
-  "version": "1.0.98",
+  "version": "1.0.100",
   "publishConfig": {
     "access": "public"
   },
@@ -37,9 +37,11 @@
   ],
   "license": "MIT",
   "peerDependencies": {
+    "@arx-ai/arx-agent": "workspace:^",
     "@arx-ai/arx-brand": "workspace:^",
     "@arx-ai/arx-storage-domain": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-jobs": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-storage": "workspace:^",
@@ -49,9 +51,11 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@arx-ai/arx-agent": "workspace:^",
     "@arx-ai/arx-brand": "workspace:^",
     "@arx-ai/arx-storage-domain": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-jobs": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-storage": "workspace:^",

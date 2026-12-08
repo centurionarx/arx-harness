@@ -2149,7 +2149,7 @@ export interface Config {
 export type JsonlCompression = 'zstd' | 'none'
 ```
 
-Source: [`packages/session/session-persistence-jsonl/src/index.ts:63`](../packages/session/session-persistence-jsonl/src/index.ts)
+Source: [`packages/session/session-persistence-jsonl/src/index.ts:69`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 <a id="arx-aiarx-session-persistence-sqlite"></a>
 

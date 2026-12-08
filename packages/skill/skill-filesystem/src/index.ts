@@ -10,7 +10,7 @@
  */
 
 import { access, lstat, readdir, readFile, stat } from 'node:fs/promises'
-import { unwatchFile, watchFile, type Stats } from 'node:fs'
+import { stat as statWithCallback } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -451,17 +451,28 @@ class SkillWatchManager {
   }
 
   private openAncestorWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'ancestor' }>): WatchHandle {
-    const listener = (_current: Stats, _previous: Stats): void => {
-      void this.handleAncestorWatchEvent(state, mode)
-    }
-    watchFile(mode.nextPath, {
-      persistent: false,
-      interval: this.config.pollIntervalMs,
-    }, listener)
+    // The probe that selected this mode found no directory at `nextPath`; that probe, not a
+    // later host poll, is the baseline, so a directory created before the first poll is a change.
+    // See .agents/notes/implemented/bug-fix/2026-12-07-missing-skill-root-polls-from-its-probe-baseline.md.
+    let previous: AncestorPathState = 'absent'
+    let probing = false
+    let closed = false
+    const timer = setInterval(() => {
+      if (probing) return
+      probing = true
+      void probeAncestorPath(mode.nextPath).then((current) => {
+        probing = false
+        if (closed || current === previous) return
+        previous = current
+        void this.handleAncestorWatchEvent(state, mode)
+      })
+    }, this.config.pollIntervalMs)
+    timer.unref()
     return {
       mode,
       close() {
-        unwatchFile(mode.nextPath, listener)
+        closed = true
+        clearInterval(timer)
       },
     }
   }
@@ -648,6 +659,21 @@ async function resolveRootWatchMode(root: string, followSymlinks: boolean): Prom
     if (parent === candidate) return { kind: 'ancestor', anchor: candidate, nextPath: root }
     candidate = parent
   }
+}
+
+/** What an ancestor poll observed at the next missing path segment. */
+type AncestorPathState = 'absent' | 'directory' | 'other' | 'unreadable'
+
+function probeAncestorPath(path: string): Promise<AncestorPathState> {
+  return new Promise((resolve) => {
+    statWithCallback(path, (error, info) => {
+      if (error === null) {
+        resolve(info.isDirectory() ? 'directory' : 'other')
+        return
+      }
+      resolve(isAbsentPathError(error) ? 'absent' : 'unreadable')
+    })
+  })
 }
 
 function sameWatchMode(left: RootWatchMode, right: RootWatchMode): boolean {

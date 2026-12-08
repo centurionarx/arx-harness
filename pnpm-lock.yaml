@@ -7650,9 +7650,15 @@ importers:
         specifier: ^3.1.0 <3.3.2 || ^3.3.4
         version: 3.1.1
     devDependencies:
+      '@arx-ai/arx-atomic-write':
+        specifier: workspace:^
+        version: link:../../util/atomic-write
       '@arx-ai/arx-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-loader-smoke':
+        specifier: workspace:^
+        version: link:../../test-support/loader-smoke
       '@arx-ai/arx-session':
         specifier: workspace:^
         version: link:../../core/session
@@ -10143,12 +10149,18 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@arx-ai/arx-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@arx-ai/arx-brand':
         specifier: workspace:^
         version: link:../../util/brand
       '@arx-ai/arx-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-jobs':
+        specifier: workspace:^
+        version: link:../../jobs/jobs
       '@arx-ai/arx-session':
         specifier: workspace:^
         version: link:../../core/session

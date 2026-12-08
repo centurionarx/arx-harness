@@ -13,14 +13,18 @@ on:
         options:
           - larger-runner-benchmark
           - consolidated-runner-benchmark
+          - self-hosted-linux-drill
+          - self-hosted-windows-drill
 
-# A master push may carry only the two self-hosted standby drills and the Wine
-# apt cache seeder; those drills outlast the interval between master merges, so
-# push is exempt from cancellation (see ci-failover-runbook). workflow_dispatch
-# keeps cancelling: a re-dispatched runner benchmark holds up to 12 larger
-# runners for 15 minutes in this same group.
+# A master push carries only the Wine apt cache seeder, and push is exempt from
+# cancellation so a newer merge does not cancel a seeding run in progress (a
+# newer pending push run still displaces an older pending one). Each
+# workflow_dispatch suite has its own group and keeps cancelling: a
+# re-dispatched runner benchmark holds up to 12 larger runners for 15 minutes,
+# and a re-dispatched self-hosted drill replaces the stale one, while neither
+# cancels nor queues behind a different suite or a master push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.suite || 'push' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -62,18 +66,24 @@ jobs:
           cp /var/cache/apt/archives/*.deb "$HOME/wine-debs/"
           du -sh "$HOME/wine-debs"
 
-  # Hot-standby drill for the in-house self-hosted pool: every master move
-  # re-runs the complete unsharded aggregate on the persistent 64-core VM,
-  # continuously proving that environment can take over a required lane if
-  # the hosted pools degrade (the switch is then setting the writer-manageable
-  # ARX_CI_FAILOVER_LINUX variable — see the failover runbook, no merge required).
-  # Push-triggered, so this lane always executes the base branch's own
-  # workflow definition. This workflow never listens to pull_request, so the
-  # drill does not appear in PR checks. No cache steps because the VM's
+  # Standby drill for the in-house self-hosted pool, run on demand through
+  # workflow_dispatch with suite `self-hosted-linux-drill`: it re-runs the
+  # complete unsharded aggregate on the persistent 64-core VM, proving that
+  # environment can take over a required lane if the hosted pools degrade (the
+  # switch is then setting the writer-manageable ARX_CI_FAILOVER_LINUX variable
+  # — see the failover runbook, no merge required). It does not run on master
+  # pushes, because a push run waits up to 24 hours for a runner that is not
+  # online. It runs only when dispatched from master: the ref condition prevents
+  # an accidental dispatch from another branch. It is not a security barrier,
+  # because a workflow_dispatch runs the workflow file of the chosen branch,
+  # which can change the condition; the runner groups admit every workflow of
+  # this repository, and the boundary against untrusted code is repository
+  # membership (see the failover runbook's trust boundary). This workflow never
+  # listens to pull_request, so the drill does not appear in PR checks. No cache steps because the VM's
   # persistent pnpm store and tool caches make them redundant (and saving here
   # would poison the hosted cache namespace with self-hosted paths).
   serial-linux-selfhosted:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'
     name: serial / linux (self-hosted standby)
     runs-on: [self-hosted, linux, x64, vm-backup]
     steps:
@@ -149,19 +159,20 @@ jobs:
           ARX_SNAPSHOT_MAX_CONCURRENCY: '1'
         run: pnpm run check:ci
 
-  # Hot-standby drill for the in-house self-hosted Windows pool: every master
-  # move re-runs the complete unsharded Windows gate inventory on the persistent
-  # VM, continuously proving that environment can take over the required
-  # `windows` lane if the hosted pool degrades (the switch is setting the
-  # writer-manageable ARX_CI_FAILOVER_WINDOWS variable — see the failover
-  # runbook, no merge required). Push-triggered, so this lane always executes
-  # the base branch's own workflow definition. This workflow never listens to
-  # pull_request, so the drill does not appear in PR checks. No cache steps
-  # because the VM's persistent pnpm store and tool caches make them redundant
-  # (and saving here would poison the hosted cache namespace with self-hosted
-  # paths).
+  # Standby drill for the in-house self-hosted Windows pool, run on demand
+  # through workflow_dispatch with suite `self-hosted-windows-drill`: it re-runs
+  # the complete unsharded Windows gate inventory on the persistent VM, proving
+  # that environment can take over the required `windows` lane if the hosted
+  # pool degrades (the switch is setting the writer-manageable
+  # ARX_CI_FAILOVER_WINDOWS variable — see the failover runbook, no merge
+  # required). It does not run on master pushes, and it runs only when
+  # dispatched from master, for the same reasons as the Linux drill. This
+  # workflow never listens to pull_request, so the drill does not appear in PR
+  # checks. No cache steps because the VM's persistent pnpm store and tool
+  # caches make them redundant (and saving here would poison the hosted cache
+  # namespace with self-hosted paths).
   serial-windows:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'
     name: serial / windows (self-hosted standby)
     runs-on: [self-hosted, arx-win-ci, windows]
     timeout-minutes: 120

@@ -16,6 +16,7 @@ import { LlmAdapter } from '@arx-ai/arx-llm'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as tool from '../src/index.ts'
 import { parkParent } from './park-parent.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
 
 /** One scripted response that may wait on a caller-released gate before streaming. */
 interface GatedEntry {
@@ -51,9 +52,13 @@ const testToolSignal = new AbortController().signal
  * default. The lane raises the case, hook, and `expect.poll` budgets, but a
  * `vi.waitFor` deadline is per call and nothing from the lane reaches it.
  */
-const LANE_TIMEOUT_MS = Number.parseInt(process.env.ARX_COVERAGE_TEST_TIMEOUT_MS ?? '', 10)
-const CASE_TIMEOUT_MS = Number.isSafeInteger(LANE_TIMEOUT_MS) && LANE_TIMEOUT_MS > 0 ? LANE_TIMEOUT_MS : 5_000
-/** Part of the case budget no wait may spend, so a timed-out wait reports its assertion before the case times out. */
+const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
+const CASE_TIMEOUT_MS = LANE_TIMEOUT_MS ?? 5_000
+/**
+ * Part of the case budget no wait may spend, so a timed-out wait reports its
+ * assertion before the case times out when the event loop runs between the
+ * two deadlines; one block that outlasts both may fire the case timer first.
+ */
 const WAIT_MARGIN_MS = Math.floor(CASE_TIMEOUT_MS / 10)
 
 let caseStartedAt = 0
