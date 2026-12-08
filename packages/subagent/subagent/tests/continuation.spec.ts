@@ -792,7 +792,12 @@ describe('continuable durability and teardown', () => {
   it('cancels a running one-shot child at once instead of flushing before its release', async () => {
     const adapter = new HoldUntilAbortAdapter()
     const { ctx, parent } = await setupWith(adapter, { releaseFlushTimeoutMs: 60_000 })
-    ctx.on('session/flush', session => session.header.parentSession === undefined ? undefined : new Promise<void>(() => {}))
+    let childFlushes = 0
+    ctx.on('session/flush', (session) => {
+      if (session.header.parentSession === undefined) return undefined
+      childFlushes += 1
+      return new Promise<void>(() => {})
+    })
     const run = await ctx.subagents.start('spawn', {
       prompt: [{ type: 'text', text: 'run until cancelled' }],
       parent,
@@ -802,6 +807,7 @@ describe('continuable durability and teardown', () => {
     // A flush first would hold the child's turn open for the 60 s bound.
     await run.dispose()
     await adapter.aborted.promise
+    expect(childFlushes).toBe(0)
     expect(ctx.agents.get(run.id)).toBeUndefined()
   })
 
