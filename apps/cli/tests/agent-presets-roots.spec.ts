@@ -58,6 +58,7 @@ describe('shipped preset root at boot', () => {
     expect(mounted).toMatchObject({ default: 'code', roots: [SHIPPED_ROOT, TEAM_ROOT] })
   })
 
+  // Premise: the shipped `web` bundles configure no roster root of their own.
   it('adds the shipped root alone when no layer configures roots', () => {
     const composed = composeProfile('web', [])
 

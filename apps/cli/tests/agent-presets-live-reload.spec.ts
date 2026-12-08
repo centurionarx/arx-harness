@@ -20,6 +20,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await booted?.fiber.dispose()
   booted = undefined
+  // `runProfile` registers anonymous signal handlers on the process; this
+  // process-bound suite owns the only ones, so removing all of them detaches them.
   process.removeAllListeners('SIGTERM')
   process.removeAllListeners('SIGINT')
   vi.unstubAllEnvs()

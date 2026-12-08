@@ -122,9 +122,10 @@ export interface ComposedProfile {
  * patch by id replaces the row's whole `config`, so the patch carries the
  * composed config with the shipped root placed before every configured root:
  * roots configured by any layer stay scanned, and the shipped root keeps
- * winning a duplicate id. A composition without the roster row, or whose
- * `roots` is not a list, gets no patch, so the roster's own schema reports
- * the misconfiguration.
+ * winning a duplicate id. The roster row is read at the top level of the
+ * composed tree, where the shipped bundles insert it. A composition without
+ * that row, or whose `roots` is not a list, gets no patch, so the roster's
+ * own schema reports the misconfiguration.
  * @param layers - the source patch layers of one generation, in application order.
  * @param shippedRoot - the shipped preset directory.
  * @returns the roster patch, or `undefined` when none applies.
