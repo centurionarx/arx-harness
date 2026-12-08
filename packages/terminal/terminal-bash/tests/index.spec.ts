@@ -418,7 +418,7 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
-    expect(sends[1]).toMatchObject({ text: '', submit: true })
+    expect(sends[1]).toMatchObject({ text: '', submit: false })
     expect(session.motd).toBe('arx> ')
   })
 
@@ -438,7 +438,7 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
-    expect(sends[1]).toMatchObject({ text: '', submit: true })
+    expect(sends[1]).toMatchObject({ text: '', submit: false })
     expect(session.motd).toBe(" ' }\narx> ")
   })
 
@@ -518,6 +518,28 @@ describe('BashTerminalBackend startup rollback', () => {
     }
   })
 
+  it('presses Enter only while the retained output ends at the echoed setup line', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const echo = `PS> ${ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP}`
+    const steps: { viewport: string; waitReason: TerminalWaitReason; marker?: boolean }[] = [
+      { viewport: echo, waitReason: 'inferred_idle' },
+      { viewport: '\n', waitReason: 'inferred_idle' },
+      { viewport: 'arx> ', waitReason: 'stdin_read', marker: true },
+    ]
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => steps[index] ?? steps[2]!)
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends.map(send => send.submit)).toEqual([true, true, false])
+  })
+
   it('stops pressing Enter once a prompt marker has arrived after the setup write', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
@@ -542,7 +564,8 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
-    const session = scriptedStartupSession(sends, () => ({ viewport: '', waitReason: 'inferred_idle' }), 20)
+    const echo = `PS> ${ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP}`
+    const session = scriptedStartupSession(sends, index => ({ viewport: index === 0 ? echo : '', waitReason: 'inferred_idle' }), 20)
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },

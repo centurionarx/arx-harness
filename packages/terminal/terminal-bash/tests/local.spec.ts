@@ -341,37 +341,41 @@ setInterval(() => {}, 1 << 30)
 }
 
 /**
- * Source of a pwsh stand-in that echoes the submitted setup line without a
- * line break and runs it on Enter number `runsOnEnter`, printing the marker
- * prompt glued to the echo `runDelayMs` later. Every further Enter prints an
- * empty prompt line, as pwsh does for an empty command; one that arrives
- * before the run prints it right after the run's prompt.
+ * Source of a pwsh stand-in that echoes the submitted setup line and runs it
+ * on Enter number `runsOnEnter`. Accepting a line writes a line break, so a
+ * setup accepted on its own Enter is followed by one at once, while a setup
+ * left for the second Enter stays an echo with nothing after it, as real pwsh
+ * on Linux was measured to do. The run prints the marker prompt `runDelayMs`
+ * after the accepting Enter; every later Enter prints an empty prompt line,
+ * after the run's prompt when it arrives before the run ends.
+ * The PTY line discipline turns an Enter written before the stand-in switches
+ * to raw mode into a line feed, so a line feed also counts as Enter.
  */
 function enterCountingShell(runsOnEnter: 1 | 2, runDelayMs: number): string {
   return `
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdout.write('PS> ')
 const runsOnEnter = ${runsOnEnter}
+const prompt = '\\x1b]133;D;0\\x07arx> '
 let input = ''
 let enters = 0
 let ran = false
 let pending = 0
-const emptyPrompt = () => { process.stdout.write('\\r\\n\\x1b]133;D;0\\x07arx> ') }
 process.stdin.on('data', (chunk) => {
   input += chunk.toString('utf8')
-  for (let at = input.indexOf('\\r'); at >= 0; at = input.indexOf('\\r')) {
+  for (let at = input.search(/[\\r\\n]/); at >= 0; at = input.search(/[\\r\\n]/)) {
     const line = input.slice(0, at)
     input = input.slice(at + 1)
     enters += 1
     if (enters === 1) process.stdout.write(line)
     if (enters === runsOnEnter) {
+      process.stdout.write('\\r\\n')
       setTimeout(() => {
         ran = true
-        process.stdout.write(" ' }\\x1b]133;D;0\\x07arx> ")
-        for (; pending > 0; pending -= 1) emptyPrompt()
+        process.stdout.write(prompt + ('\\r\\n' + prompt).repeat(pending))
       }, ${runDelayMs})
     } else if (enters > runsOnEnter) {
-      if (ran) emptyPrompt()
+      if (ran) process.stdout.write('\\r\\n' + prompt)
       else pending += 1
     }
   }
@@ -395,17 +399,16 @@ describe('terminal-bash pwsh startup readiness', () => {
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 
-  it('accepts the prompt when the setup runs on its own Enter and the extra Enter only prints an empty prompt', async () => {
+  it('presses no extra Enter while an accepted setup line is still running', async () => {
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
       shellPath: process.execPath,
       shellArgs: ['-e', enterCountingShell(1, 1_000)],
     })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
     expect(created.motd).toMatch(/arx> $/)
-    // After the setup's prompt, each extra Enter adds only an empty prompt line.
+    // An extra Enter would have printed an empty prompt line after the run's prompt.
     const scrollback = ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 20 }).text
-    const afterRun = scrollback.slice(scrollback.indexOf("' }arx> ") + "' }arx> ".length)
-    expect(afterRun).toMatch(/^(?:\n+arx> )+$/)
+    expect(scrollback.match(/(?:^|\n)arx> /g)).toHaveLength(1)
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 

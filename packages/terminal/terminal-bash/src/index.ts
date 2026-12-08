@@ -189,20 +189,24 @@ async function startupSession(
     // scrollback ends at the shell's prompt; it holds every viewport and any
     // output that arrived between sends, and the echoed setup line can span
     // sends. No follow-up send starts once the send timeout has elapsed
-    // since the first one, which also bounds the extra Enters below. Only
+    // since the first one, which also bounds the Enters below. Only
     // markers counted after the setup write prove that the installed prompt
     // function ran.
     const startedAt = Date.now()
     let setupSent = false
     let markersBeforeSetup = 0
+    let retained = ''
     let viewport = ''
     for (;;) {
       if (!setupSent) markersBeforeSetup = session.promptMarkers
-      // Until a marker proves the installed prompt function ran, each
-      // follow-up presses Enter: real pwsh on Linux can echo the whole setup
-      // line without accepting its Enter, and runs it only on a later one.
-      // Once the setup has run, an extra Enter only prints another prompt.
-      const pressEnter = !setupSent || session.promptMarkers === markersBeforeSetup
+      // Real pwsh on Linux can echo the whole setup line and stop there,
+      // without the line break that accepting it writes, until a later Enter.
+      // A follow-up presses Enter only in that state: no marker since the
+      // setup write and retained output ending exactly at the echoed setup
+      // source. An accepted setup, even a slow one, is followed by a line
+      // break, so no extra Enter can queue an empty command behind it.
+      const pressEnter = !setupSent
+        || (session.promptMarkers === markersBeforeSetup && retained.endsWith(PWSH_PROMPT_SETUP))
       const operation = session.startSend({
         text: setupSent ? '' : ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP,
         submit: pressEnter,
@@ -211,7 +215,7 @@ async function startupSession(
       setupSent = true
       const result = await operation.done
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
-      const retained = session.read({ offset: 0, count: 20 }).text
+      retained = session.read({ offset: 0, count: 20 }).text
       const markersSinceSetup = session.promptMarkers - markersBeforeSetup
       if (result.waitReason === 'timeout') throw startupTimeoutError(retained, markersSinceSetup)
       viewport = result.viewport
