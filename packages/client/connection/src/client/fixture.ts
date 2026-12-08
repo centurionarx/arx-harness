@@ -1942,11 +1942,14 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       }))
     },
     pause(id: SessionId, ref: FxGoalRef): RpcResult<FxGoalView> {
-      return mutateGoal(id, ref, current => (
+      const paused = mutateGoal(id, ref, current => (
         current.goal.phase === 'active'
           ? { ...current.goal, revision: current.goal.revision + 1, phase: 'paused' }
           : undefined
       ))
+      // Host parity: an accepted pause cancels the session's running turn.
+      if (paused.ok) cancelRunningTurn(id)
+      return paused
     },
     resume(id: SessionId, ref: FxGoalRef): RpcResult<FxGoalView> {
       return mutateGoal(id, ref, current => (
@@ -2020,6 +2023,17 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
 
   /** At most one in-flight replay per session; cancel clears it. */
   const replays = new Map<SessionId, { timer: ReturnType<typeof setTimeout>; finish(aborted: boolean): void }>()
+
+  /** Stop the session's in-flight replay as interrupted, or clear its running flag when none is in flight. */
+  function cancelRunningTurn(id: SessionId): void {
+    const replay = replays.get(id)
+    if (replay !== undefined) {
+      clearTimeout(replay.timer)
+      replay.finish(true)
+    } else {
+      setRunning(id, false)
+    }
+  }
 
   /** history transit delay (timing hooks below); the page snapshot is taken at request time, like a real host. */
   let historyDelayMs = 0
@@ -2591,13 +2605,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         details: { itemId: request.payload.itemId },
       }),
       cancel: (request) => {
-        const replay = replays.get(request.payload.sessionId)
-        if (replay !== undefined) {
-          clearTimeout(replay.timer)
-          replay.finish(true)
-        } else {
-          setRunning(request.payload.sessionId, false)
-        }
+        cancelRunningTurn(request.payload.sessionId)
         return ok(request, { accepted: true as const })
       },
     },
