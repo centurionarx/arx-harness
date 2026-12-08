@@ -129,6 +129,13 @@ async function scratch(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'arx-atomic-write-'))
 }
 
+/** Wait until the lock at `lockPath` holds a complete record, which ends in a newline. */
+async function waitForRecord(lockPath: string): Promise<void> {
+  while (!(await readFile(lockPath, 'utf8').catch(() => '')).endsWith('\n')) {
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+}
+
 /** Resolve once the lockfile exists, so contention is measured against a held lock. */
 async function waitForLock(lockPath: string): Promise<void> {
   for (;;) {
@@ -695,15 +702,41 @@ describe('acquireFileLease', () => {
     state.lockCloseGate = new Promise<void>((resolve) => { finishClose = resolve })
     const creating = acquireFileLease(target)
     // The record is complete on disk while its creator's close is still pending.
-    while (!(await readFile(`${target}.lock`, 'utf8').catch(() => '')).endsWith('\n')) {
-      await new Promise(resolve => setTimeout(resolve, 2))
-    }
+    await waitForRecord(`${target}.lock`)
 
     await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: true } })
     finishClose()
     const lease = await creating
     await lease.release()
     expect(await readdir(dir)).toEqual([])
+  })
+
+  it('counts only leases as this process\'s, not a writer lock it holds', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    let finish = (): void => {}
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    const holding = withFileLock(target, () => gate)
+    await waitForRecord(`${target}.lock`)
+
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: false } })
+    finish()
+    await holding
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('forgets the record of a failed lease create whose cleanup also failed', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.lockCloseFailure = Object.assign(new Error('EDQUOT: injected quota failure'), { code: 'EDQUOT' })
+    state.lockRemoveFailure = Object.assign(new Error('EIO: injected removal failure'), { code: 'EIO' })
+    vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ code: 'EDQUOT' })
+    state.lockRemoveFailure = undefined
+
+    // The complete record left behind belongs to no lease, so the next contender names no lease of this process.
+    await expect(acquireFileLease(target)).rejects.toMatchObject({ holder: { pid: process.pid, thisProcess: false } })
+    await rm(`${target}.lock`)
   })
 
   it('names this process as the holder of a lease whose release failed', async () => {
