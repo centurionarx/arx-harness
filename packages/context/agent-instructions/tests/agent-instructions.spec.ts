@@ -2637,7 +2637,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'pkg rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
       await composeBaselinePrefix(ctx, agent)
 
@@ -2670,7 +2670,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
       fs.entries.set(join(cwd, 'sub/AGENTS.md'), { type: 'file', content: 'pending nested rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
       await composeBaselinePrefix(ctx, agent)
       const touch = (callId: string, filePath: string): void => {
