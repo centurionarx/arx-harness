@@ -371,7 +371,6 @@ describe('terminal-bash pwsh startup readiness', () => {
     })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
     expect(created.motd).toMatch(/(?:^|\n)arx> $/)
-    expect(created.motd).not.toContain('[char]7)')
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 })

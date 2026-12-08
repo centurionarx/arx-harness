@@ -38,6 +38,36 @@ class RecordingSandbox extends SandboxProvider {
   }
 }
 
+/**
+ * A pwsh startup session stub that answers its sends from `step`; like a real
+ * session, its retained scrollback holds every viewport in send order.
+ */
+function scriptedStartupSession(
+  sends: TerminalSendRequest[],
+  step: (index: number) => { viewport: string; waitReason: TerminalWaitReason },
+  settleMs = 0,
+): LocalPtySession {
+  let scrollback = ''
+  return {
+    motd: '',
+    startSend: (request: TerminalSendRequest) => {
+      const { viewport, waitReason } = step(sends.length)
+      sends.push(request)
+      scrollback += viewport
+      const result = { viewport, waitReason, sessionStatus: { kind: 'running' as const }, truncated: false }
+      return {
+        done: new Promise((resolve) => {
+          setTimeout(() => { resolve(result) }, settleMs)
+        }),
+        readOutput: () => ({ delta: '', truncated: false }),
+        cancel: () => false,
+      }
+    },
+    read: () => ({ text: scrollback, totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false }),
+    close: () => Promise.resolve(),
+  } as unknown as LocalPtySession
+}
+
 function config(): ResolvedConfig {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
@@ -347,22 +377,8 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     let spawned: SubprocessTerminalSpawnSpec | undefined
-    let sent: TerminalSendRequest | undefined
-    const session = {
-      motd: '',
-      startSend: (request: TerminalSendRequest) => {
-        sent = request
-        return {
-          done: Promise.resolve({
-            viewport: 'setup-echo\narx> ', waitReason: 'stdin_read' as const,
-            sessionStatus: { kind: 'running' as const }, truncated: false,
-          }),
-          readOutput: () => ({ delta: '', truncated: false }),
-          cancel: () => false,
-        }
-      },
-      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
-    } as unknown as LocalPtySession
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, () => ({ viewport: 'setup-echo\narx> ', waitReason: 'stdin_read' }))
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
@@ -370,7 +386,8 @@ describe('BashTerminalBackend startup rollback', () => {
       () => session,
     )
     expect(await backend.spawn(spec(agent(ctx)))).toBe(session)
-    expect(sent).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP, submit: true })
+    expect(sends).toHaveLength(1)
+    expect(sends[0]).toMatchObject({ text: ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP, submit: true })
     expect(session.motd).toBe('setup-echo\narx> ')
     expect(spawned?.env).toMatchObject({
       TERM: 'dumb', NO_COLOR: '1', ARX_SHELL: '1', ARX_SESSION_ID: 'agent', ARX_PTY_SESSION_ID: 'pty-1',
@@ -384,23 +401,9 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
-    const session = {
-      motd: '',
-      startSend: (request: TerminalSendRequest) => {
-        sends.push(request)
-        const second = sends.length > 1
-        return {
-          done: Promise.resolve({
-            viewport: second ? 'arx> ' : 'PowerShell 7.6.4\n',
-            waitReason: 'inferred_idle' as const,
-            sessionStatus: { kind: 'running' as const }, truncated: false,
-          }),
-          readOutput: () => ({ delta: '', truncated: false }),
-          cancel: () => false,
-        }
-      },
-      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
-    } as unknown as LocalPtySession
+    const session = scriptedStartupSession(sends, index => ({
+      viewport: index > 0 ? 'arx> ' : 'PowerShell 7.6.4\n', waitReason: 'inferred_idle',
+    }))
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
@@ -418,22 +421,9 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
-    const session = {
-      motd: '',
-      startSend: (request: TerminalSendRequest) => {
-        sends.push(request)
-        return {
-          done: Promise.resolve({
-            viewport: sends.length > 1 ? '\narx> ' : "PS> function prompt { 'arx>",
-            waitReason: 'inferred_idle' as const,
-            sessionStatus: { kind: 'running' as const }, truncated: false,
-          }),
-          readOutput: () => ({ delta: '', truncated: false }),
-          cancel: () => false,
-        }
-      },
-      read: () => ({ text: "PS> function prompt { 'arx>", totalLines: 1, lineBegin: 0, lineEnd: 1, truncated: false }),
-    } as unknown as LocalPtySession
+    const session = scriptedStartupSession(sends, index => ({
+      viewport: index > 0 ? " ' }\narx> " : "PS> function prompt { 'arx>", waitReason: 'inferred_idle',
+    }))
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
@@ -443,7 +433,7 @@ describe('BashTerminalBackend startup rollback', () => {
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
     expect(sends[1]).toMatchObject({ text: '', submit: false })
-    expect(session.motd).toBe('\narx> ')
+    expect(session.motd).toBe(" ' }\narx> ")
   })
 
   it('keeps waiting when a row break leaves the echoed prompt text on its own line', async () => {
@@ -452,22 +442,9 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const echoLead = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf("'arx>") + 1)
     const sends: TerminalSendRequest[] = []
-    const session = {
-      motd: '',
-      startSend: (request: TerminalSendRequest) => {
-        sends.push(request)
-        return {
-          done: Promise.resolve({
-            viewport: sends.length > 1 ? ' }\narx> ' : `PS> ${echoLead}\narx>`,
-            waitReason: 'inferred_idle' as const,
-            sessionStatus: { kind: 'running' as const }, truncated: false,
-          }),
-          readOutput: () => ({ delta: '', truncated: false }),
-          cancel: () => false,
-        }
-      },
-      read: () => ({ text: `PS> ${echoLead}\narx>`, totalLines: 2, lineBegin: 0, lineEnd: 2, truncated: false }),
-    } as unknown as LocalPtySession
+    const session = scriptedStartupSession(sends, index => ({
+      viewport: index > 0 ? " ' }\narx> " : `PS> ${echoLead}\narx>`, waitReason: 'inferred_idle',
+    }))
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
@@ -476,7 +453,27 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
-    expect(session.motd).toBe(' }\narx> ')
+    expect(session.motd).toBe(" ' }\narx> ")
+  })
+
+  it('keeps waiting when the echoed setup line splits across sends before the prompt text', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const echoLead = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf("'arx>") + 1)
+    const cut = echoLead.length - 4
+    const steps = [`PS> ${echoLead.slice(0, cut)}`, `${echoLead.slice(cut)}\narx>`, " ' }\narx> "]
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => ({ viewport: steps[index] ?? '', waitReason: 'inferred_idle' }))
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(3)
+    expect(session.motd).toBe(" ' }\narx> ")
   })
 
   it('bounds the whole pwsh bootstrap by the send timeout and writes the setup once', async () => {
@@ -484,26 +481,7 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
-    const session = {
-      motd: '',
-      startSend: (request: TerminalSendRequest) => {
-        sends.push(request)
-        return {
-          done: new Promise((resolve) => {
-            setTimeout(() => {
-              resolve({
-                viewport: '', waitReason: 'inferred_idle' as const,
-                sessionStatus: { kind: 'running' as const }, truncated: false,
-              })
-            }, 20)
-          }),
-          readOutput: () => ({ delta: '', truncated: false }),
-          cancel: () => false,
-        }
-      },
-      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
-      close: () => Promise.resolve(),
-    } as unknown as LocalPtySession
+    const session = scriptedStartupSession(sends, () => ({ viewport: '', waitReason: 'inferred_idle' }), 20)
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
@@ -542,21 +520,7 @@ describe('BashTerminalBackend startup rollback', () => {
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
-    const session = {
-      motd: '',
-      startSend: (request: TerminalSendRequest) => {
-        sends.push(request)
-        return {
-          done: Promise.resolve({
-            viewport: 'arx> ', waitReason: 'stdin_read' as const,
-            sessionStatus: { kind: 'running' as const }, truncated: false,
-          }),
-          readOutput: () => ({ delta: '', truncated: false }),
-          cancel: () => false,
-        }
-      },
-      read: () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false }),
-    } as unknown as LocalPtySession
+    const session = scriptedStartupSession(sends, () => ({ viewport: 'arx> ', waitReason: 'stdin_read' }))
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },

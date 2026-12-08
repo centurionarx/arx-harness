@@ -102,21 +102,22 @@ export const PWSH_READLINE_SETUP =
 const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf(`'${CONTROLLED_PROMPT}'`) + 1)
 
 /**
- * Whether the last rendered line is the controlled prompt and nothing else,
- * and is not the tail of the echoed prompt function. The bootstrap echoes its
+ * Whether retained output ends at a prompt the shell printed. The trailing
+ * line, without trailing whitespace, must be exactly the controlled prompt,
+ * and the text before it, with line breaks removed, must not end with the
+ * setup source that leads into the prompt literal. The bootstrap echoes its
  * own prompt function, whose source contains the prompt text, and a redraw
- * stalled at that literal ends with the prompt text: in the middle of the
- * echoed line when the terminal wraps by cursor movement, as PSReadLine does,
- * or at the start of a line when a CR or LF row break falls right before it.
- * The shell prints its real prompt after the whole setup line, so the text
- * before a real prompt never ends with the source that leads into the literal.
- * @param rendered - viewport or retained scrollback text.
- * @returns true when the trailing line, without trailing whitespace, is the
- *   controlled prompt and the text before it, without line breaks, does not
- *   end with the echoed source that precedes the prompt literal.
+ * stalled at that literal ends with the prompt text: mid-line when the
+ * terminal wraps by cursor movement, as PSReadLine does, or at a line start
+ * when a CR or LF row break falls right before it. The shell prints its real
+ * prompt after the whole setup line, so neither condition rejects it. Only
+ * complete retained output proves the second condition: one send's viewport
+ * can begin inside the echoed source.
+ * @param retained - retained scrollback text, oldest first.
+ * @returns true when the output ends at the controlled prompt and not at the echoed literal.
  */
-function promptIsLastLine(rendered: string): boolean {
-  const trimmed = rendered.trimEnd()
+function endsAtShellPrompt(retained: string): boolean {
+  const trimmed = retained.trimEnd()
   const lineStart = trimmed.lastIndexOf('\n') + 1
   if (trimmed.slice(lineStart) !== CONTROLLED_PROMPT.trimEnd()) return false
   return !trimmed.slice(0, lineStart).replaceAll('\n', '').endsWith(PROMPT_LITERAL_LEAD)
@@ -154,14 +155,13 @@ async function startupSession(
     // before anything runs: the session decode path treats PTY bytes as
     // UTF-8, and an un-pinned console writes its host code page for
     // non-ASCII output. The banner-to-prompt gap can outlast the silence
-    // bound, so the wait loops over follow-up sends until the controlled
-    // prompt ends the rendered output (the viewport, or the retained
-    // scrollback when it landed between sends); no follow-up send starts once
-    // the send timeout has elapsed since the first one. The prompt must be the whole last line and must not follow the
-    // echoed source that leads into the prompt literal: the echoed setup line
-    // contains the prompt text and can stall mid-redraw ending at it. The
-    // prompt marker is not required because a host that denies `[Console]::`
-    // (the Windows read-only sandbox) prints the prompt without it.
+    // bound, so the wait loops over follow-up sends until the retained
+    // scrollback ends at the shell's prompt; it holds every viewport and any
+    // output that arrived between sends, and the echoed setup line can span
+    // sends. No follow-up send starts once the send timeout has elapsed
+    // since the first one. The prompt marker is not required because a host
+    // that denies `[Console]::` (the Windows read-only sandbox) prints the
+    // prompt without it.
     const startedAt = Date.now()
     let setupSent = false
     let viewport = ''
@@ -176,8 +176,7 @@ async function startupSession(
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
       if (result.waitReason === 'timeout') throw new Error('PTY shell did not reach readiness before startup timeout')
       viewport = result.viewport
-      const scrollback = session.read({ offset: 0, count: 20 }).text
-      if (promptIsLastLine(viewport) || promptIsLastLine(scrollback)) break
+      if (endsAtShellPrompt(session.read({ offset: 0, count: 20 }).text)) break
       if (Date.now() - startedAt >= timeoutMs) {
         throw new Error('PTY shell did not reach readiness before startup timeout')
       }
