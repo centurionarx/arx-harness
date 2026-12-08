@@ -80,15 +80,17 @@ function gated(response: StreamChunk[]): { entry: ScriptEntry; release: () => vo
 
 const readGoal = toolCallResponse('read', 'get_goal', {})
 
-/** Ask to resume the exact revision returned by the preceding `get_goal` call. */
-function resumeGoalJustRead(options: GenerateOptions): StreamChunk[] {
-  const block = options.messages
-    .flatMap(message => message.content)
-    .filter(candidate => candidate.type === 'tool-result')
-    .at(-1)?.content[0]
-  if (block?.type !== 'text') throw new Error('expected a text tool result')
-  const { goal } = JSON.parse(block.text) as { goal: { id: string; revision: number } }
-  return toolCallResponse('resume', 'update_goal', { goal_id: goal.id, revision: goal.revision, action: 'resume' })
+/** Ask for one lifecycle action on the exact revision returned by the preceding `get_goal` call. */
+function updateGoalJustRead(action: 'pause' | 'resume'): (options: GenerateOptions) => StreamChunk[] {
+  return (options) => {
+    const block = options.messages
+      .flatMap(message => message.content)
+      .filter(candidate => candidate.type === 'tool-result')
+      .at(-1)?.content[0]
+    if (block?.type !== 'text') throw new Error('expected a text tool result')
+    const { goal } = JSON.parse(block.text) as { goal: { id: string; revision: number } }
+    return toolCallResponse(action, 'update_goal', { goal_id: goal.id, revision: goal.revision, action })
+  }
 }
 
 interface Harness {
@@ -170,7 +172,7 @@ describe('a human pause control used while a turn is running', () => {
     const test = await harness([
       toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
       inFlight.entry,
-      resumeGoalJustRead,
+      updateGoalJustRead('resume'),
       textResponse('Resumed the goal and kept working.'),
       // Round 1 of a goal the model rearmed.
       textResponse('Round one finished.'),
@@ -223,6 +225,22 @@ describe('a human pause control used while a turn is running', () => {
     expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'pause'])
   })
 
+  it('keeps the turn running when the model pauses the goal at the human request of that turn', async () => {
+    const { ctx, adapter, agent } = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      readGoal,
+      updateGoalJustRead('pause'),
+      textResponse('Created the goal and paused it as you asked.'),
+    ])
+
+    humanPrompt(agent, 'Create a goal to refactor the parser, then pause it.')
+    await turnsClosed(agent, 1)
+
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason)).toEqual([{ kind: 'completed' }])
+    expect(adapter.requests).toHaveLength(4)
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'paused', activation: 'disarmed' })
+  })
+
   it('keeps a paused goal resumable by the model in a later direct human turn', async () => {
     const inFlight = gated(textResponse('Round one finished.'))
     const afterResume = gated(textResponse('Round two finished.'))
@@ -231,7 +249,7 @@ describe('a human pause control used while a turn is running', () => {
       textResponse('Goal created.'),
       inFlight.entry,
       readGoal,
-      resumeGoalJustRead,
+      updateGoalJustRead('resume'),
       textResponse('Resumed at your request.'),
       afterResume.entry,
     ])

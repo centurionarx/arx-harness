@@ -881,14 +881,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the edited view.',
       },
       {
-        signature: 'pause(agent: Agent, ref: GoalRef): GoalView',
-        description: 'Pause an active goal and disarm automatic continuation. The agent\'s running turn continues: a caller inside that turn, or a policy acting at quiescence, uses this verb. A human control uses pauseAndCancelTurn.',
+        signature: '@Remote(\'pause\') pause(agent: Agent, ref: GoalRef): GoalView',
+        description: 'Pause an active goal, disarm automatic continuation, and cancel the running turn of a runtime-root agent, so no model request or tool call starts after the pause. The pause commits first; a rejected ref cancels nothing. The cancellation carries the `user` cause and keeps pending inbox input. A live child agent keeps its turn, which its parent owns. A caller inside the turn that must continue uses pauseKeepingTurn.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the paused view.',
       },
       {
-        signature: '@Remote(\'pause\') pauseAndCancelTurn(agent: Agent, ref: GoalRef): GoalView',
-        description: 'Pause an active goal for a human control and cancel the running turn of a runtime-root agent, so no model request or tool call starts after the pause. The pause commits first; a rejected ref cancels nothing. The cancellation carries the `user` cause and keeps pending inbox input. A live child agent keeps its turn, which its parent owns.',
+        signature: 'pauseKeepingTurn(agent: Agent, ref: GoalRef): GoalView',
+        description: 'Pause an active goal and disarm automatic continuation without cancelling the agent\'s running turn. A tool executing inside that turn and a policy acting at quiescence use this verb; a human control uses pause.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the paused view.',
       },

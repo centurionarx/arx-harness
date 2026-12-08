@@ -266,7 +266,7 @@ export function apply(ctx: Context): void {
           && goal?.phase === 'active' && goal.activation === 'armed') {
           state.attempt = undefined
           try {
-            ctx.goals.pause(agent, goalRef(goal))
+            ctx.goals.pauseKeepingTurn(agent, goalRef(goal))
           } catch (error: unknown) {
             ctx.logger.warn(`goal-round-driver: could not pause cancelled goal for agent "${agent.id}": ${renderThrown(error)}`)
             disarm(state)
