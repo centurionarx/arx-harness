@@ -17,7 +17,7 @@ The [workspace instruction loader](../feature/2026-06-24-workspace-context.md) r
   - A project limit too small for a frame leaves the frame to the user-global file and contributes only the project budget notice, when that notice fits `projectMaxBytes`.
   - When neither limit can hold a frame, the project chain's frameless notice is the whole message.
 - The rendered bytes never exceed the sum of the two limits. When every file fits, the text is byte-identical to the text under one shared budget.
-- Each chain that loses content emits its own `Workspace instruction budget <limit> bytes: ...` notice.
+- Each chain that loses content emits its own `Workspace instruction budget <limit> bytes: ...` notice when the notice fits that chain's limit. A user-global limit below about 70 bytes cannot hold its own omission notice, so the file is omitted without one.
 - The repository's `cordis.yml` files set both limits to 65536.
 - Evidence:
   - [agent-instructions.spec.ts](../../../../packages/context/agent-instructions/tests/agent-instructions.spec.ts) fails on the earlier source when the project chain alone fills the budget: the user-global file is listed in `omitted`. It also sweeps tiny, exact, and multibyte limits for the byte bound, and covers the removed key, each disabled chain, and a dynamic batch. [agent-core.spec.ts](../../../../packages/examples/agent-spine-demo/tests/agent-core.spec.ts) covers the removed key through the nesting bundle.
@@ -40,3 +40,5 @@ The [workspace instruction loader](../feature/2026-06-24-workspace-context.md) r
 - An existing external configuration fails at load until it sets the two keys.
 - The limits are part of `baselineIdentity`, so a session recorded under `maxBytes` receives one superseding baseline when it resumes.
 - With both limits below about 350 bytes only the project notice is rendered, and the user-global file is listed as omitted without its own notice.
+- Disabling a chain in the configuration of a resumed session stops reconciliation of that chain's scopes. A nested project instruction that is already visible stays visible without a removal notice, as the whole plugin did under a non-positive `maxBytes`.
+- An empty `maxBytes:` entry is a null value, which the schema treats as an unset key, so it is not rejected.
