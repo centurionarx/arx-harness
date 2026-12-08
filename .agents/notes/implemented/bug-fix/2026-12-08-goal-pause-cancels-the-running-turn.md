@@ -17,7 +17,7 @@ In a direct human turn the pause could also be undone. The [goal tools](../featu
 - The cancelling verb keeps the name `pause` and the `@Remote('pause')` export. The Web goal bar, the API proxy's `goal.pause`, and `/goal pause` therefore receive the new behavior without a change to their own call sites, and a future caller that pauses on a human's behalf receives it by default.
 - The cancellation targets whatever turn the root agent is running. That includes a human turn unrelated to the goal: the service cannot tell whether a turn is working toward the objective, and the turn that created the goal is a human turn. Pending inbox input stays queued, which matches the Web stop control.
 - The Client [connection fixture](../../../../packages/client/connection/src/client/fixture.ts) used for standalone UI development mirrors the host: an accepted `goals/pause` interrupts its replayed turn.
-- A live child agent keeps its turn. Its parent owns that turn, and the Web cancel request refuses owned children for the same reason.
+- A live child agent keeps its turn, which its parent owns. The test is the live ownership graph (`ctx.agents.roots()`), the one the goal tools use for human authority. The Web cancel request applies a wider test: it also refuses a session whose header records a subagent origin, even when no live parent owns it.
 - No durable marker records who paused. Once the running turn is cancelled, the existing rule is sufficient: the model can call `resume` only in a later turn that holds a direct human message, and that message was admitted after the pause.
 
 ## Testing
@@ -39,5 +39,7 @@ The keyless Web journey [`goal-pause-running-turn.e2e.ts`](../../../../apps/web/
 - A human pause stops the agent's work at once on all three entry points, and the model cannot resume the goal in the turn that was running.
 - A human turn unrelated to the goal is cancelled too when the goal is paused while it runs. Its queued follow-ups stay queued until the next waking input.
 - Later requests carry what any user cancellation leaves: the interrupted assistant message and the recovery results of its unfinished tool calls.
+- While the pause owns the cancellation, the driver ignores every `aborted` ending until the next idle edge. A stop request issued after a pause and a resume, while the cancelled turn is still ending, therefore does not disarm the goal: it stays active and armed and the next round starts. Telling that stop apart needs a signal the agent does not publish.
+- The pause cancels only the root agent's own running turn. With the root idle and a background subagent still running, the pause cancels nothing.
 - The meaning of `pause` changed for every caller: a plugin that pauses from inside a turn that must continue calls `pauseKeepingTurn`, because `pause` ends that turn.
 - `complete`, `clear`, and `edit` from a human control still leave the running turn untouched. After a clear in a direct human turn the model can create a goal again. That behavior is outside this decision.
