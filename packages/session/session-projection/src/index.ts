@@ -49,7 +49,7 @@ export interface ProjectionDefinition<
   key: K
   /**
    * Validates persisted state before it seeds a fold. State keyed by event
-   * data uses {@link jsonValue} or {@link plainRecord}, which keep own
+   * data uses `jsonValue` or `plainRecord` from this package, which keep own
    * `__proto__` keys.
    */
   stateSchema: ZodType<S>

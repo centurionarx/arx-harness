@@ -48,12 +48,13 @@ export const jsonValue: ZodType<JsonValue> = z.custom<JsonValue>(isJsonValue, { 
 
 /**
  * A string-keyed record schema that returns the parsed input unchanged, own
- * `__proto__` keys included. `value` only validates each entry: its output is
- * discarded, so it must be a schema without transforms or defaults.
+ * `__proto__` keys included. `value` only validates each entry and its output
+ * is discarded: the matching input and output types reject a transform, and
+ * the schema must not set a default either, which the types still accept.
  * @param value - the schema every own enumerable value must satisfy.
  * @returns the record schema.
  */
-export function plainRecord<T>(value: ZodType<T>): ZodType<Record<string, T>> {
+export function plainRecord<T>(value: ZodType<T, T>): ZodType<Record<string, T>> {
   return z.custom<Record<string, T>>(
     input => isPlainRecord(input) && Object.values(input).every(entry => value.safeParse(entry).success),
     { message: 'Expected a record of valid values' },
