@@ -302,6 +302,10 @@ describe('GoalService mutations', () => {
     const cancels: unknown[][] = []
     const live = agent as { status: Agent['status']; cancel: Agent['cancel'] }
     live.cancel = (...args) => { cancels.push(args) }
+    const pauseNotices: (true | undefined)[] = []
+    ctx.on('goal/changed', ({ change }) => {
+      if (change.operation === 'pause') pauseNotices.push(change.cancelsRunningTurn)
+    })
 
     let goal = ctx.goals.create(agent, { objective: 'idle root' })
     goal = ctx.goals.pause(agent, goal)
@@ -323,6 +327,8 @@ describe('GoalService mutations', () => {
     goal = ctx.goals.pauseKeepingTurn(agent, goal)
     expect(goal).toMatchObject({ phase: 'paused', activation: 'disarmed', revision: 6 })
     expect(cancels).toHaveLength(1)
+    // Idle pause, running-root pause, turn-keeping pause: only the second announces a cancellation.
+    expect(pauseNotices).toEqual([undefined, true, undefined])
 
     const child = stubAgent(`goal-child-${Math.random()}`)
     const childCancel = vi.fn()
@@ -343,6 +349,8 @@ describe('GoalService mutations', () => {
         ? ctx.goals.pause(agent, goal)
         : ctx.goals.block(agent, goal, { code: 'test-blocker', message: 'Blocked for the test.' })
       const complete = ctx.goals.complete(agent, goal)
+      expect(() => ctx.goals.complete(agent, complete))
+        .toThrow(expect.objectContaining({ code: 'GOAL_INVALID_TRANSITION' }))
       const replacement = ctx.goals.create(agent, { objective: `after ${phase}` })
       expect(complete.phase).toBe('complete')
       expect(replacement.id).not.toBe(complete.id)

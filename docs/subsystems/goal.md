@@ -135,6 +135,13 @@ interface GoalChanged {
   readonly ref: GoalRef
   /** Absent for a clear tombstone. */
   readonly goal?: GoalView
+  /**
+   * Present on a pause that cancels the agent's running turn right after this
+   * notification. A continuation consumer treats the `aborted` ending of that
+   * turn as accounted for by this pause, so a later mutation such as a human
+   * resume stays in effect.
+   */
+  readonly cancelsRunningTurn?: true
 }
 ```
 
@@ -196,10 +203,12 @@ create(agent: Agent, request: CreateGoalRequest): GoalView
  * Pause an active goal, disarm automatic continuation, and cancel the
  * running turn of a runtime-root agent, so no model request or tool call
  * starts after the pause. The pause commits first; a rejected ref cancels
- * nothing. The cancellation carries the `user` cause and keeps pending
- * inbox input. A live child agent keeps its turn, which its parent owns.
- * A caller inside the turn that must continue uses
- * {@link pauseKeepingTurn}.
+ * nothing. The cancellation records the `user` cause, so a caller acts for
+ * a human control, and it keeps pending inbox input. A live child agent
+ * keeps its turn, which its parent owns. Called from inside a running turn
+ * of a root agent, this verb ends that turn: a plugin or tool that pauses
+ * and then continues its turn calls {@link pauseKeepingTurn}, the
+ * phase-only transition.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @returns the paused view.

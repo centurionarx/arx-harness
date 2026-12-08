@@ -40,6 +40,12 @@ interface DriverState {
   attempt: RoundAttempt | undefined
   competingQueued: boolean
   needsCheckpoint: boolean
+  /**
+   * A goal pause cancelled the running activity. Until the next idle edge the
+   * driver leaves that cancellation to the pause, so a mutation committed
+   * after it, such as a human resume, stays in effect.
+   */
+  pauseCancelledActivity: boolean
   requested: boolean
   run: Promise<void> | undefined
   stopping: boolean
@@ -85,6 +91,7 @@ export function apply(ctx: Context): void {
       attempt: undefined,
       competingQueued: false,
       needsCheckpoint: false,
+      pauseCancelledActivity: false,
       requested: false,
       run: undefined,
       stopping: false,
@@ -255,6 +262,7 @@ export function apply(ctx: Context): void {
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
+      state.pauseCancelledActivity = false
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -262,7 +270,10 @@ export function apply(ctx: Context): void {
         state.competingQueued = false
         const attempt = state.attempt
         const goal = currentGoal(state)
-        if ((attempt?.phase === 'queued' || attempt?.phase === 'claimed' || attempt?.cancelled)
+        const pauseCancelledActivity = state.pauseCancelledActivity
+        state.pauseCancelledActivity = false
+        if (!pauseCancelledActivity
+          && (attempt?.phase === 'queued' || attempt?.phase === 'claimed' || attempt?.cancelled)
           && goal?.phase === 'active' && goal.activation === 'armed') {
           state.attempt = undefined
           try {
@@ -275,8 +286,9 @@ export function apply(ctx: Context): void {
         requestDrive(state)
       }
     })
-    ctx.on('goal/changed', ({ agent }) => {
+    ctx.on('goal/changed', ({ agent, change }) => {
       const state = stateFor(agent)
+      if (change.cancelsRunningTurn) state.pauseCancelledActivity = true
       state.needsCheckpoint = true
       requestDrive(state)
     })
@@ -319,7 +331,7 @@ export function apply(ctx: Context): void {
             disarm(state)
             return
           }
-          if (event.data.reason.kind !== 'aborted') return
+          if (event.data.reason.kind !== 'aborted' || state.pauseCancelledActivity) return
           if (state.attempt?.phase === 'claimed' || state.attempt?.phase === 'admitted') {
             state.attempt.cancelled = true
           }

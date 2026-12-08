@@ -8,7 +8,7 @@ The `/client` exports are the plugin body (`apply`/`inject`), the `GoalBar`/`Goa
 
 ## Model Experience
 
-Indirectly, through the `goals/edit`, `goals/pause`, `goals/resume`, and `goals/clear` Remote methods the strip invokes: each accepted mutation commits in a durable `agent/inbox/spliced` insertion, which the goal projection folds immediately, and queues a `goal/change` context message. The model sees that context only if a later pre-step admits it; discarding the queued message does not roll back the projected state. The strip itself adds no prompt content.
+Indirectly, through the `goals/edit`, `goals/pause`, `goals/resume`, and `goals/clear` Remote methods the strip invokes: each accepted mutation commits in a durable `agent/inbox/spliced` insertion, which the goal projection folds immediately, and queues a `goal/change` context message. The model sees that context only if a later pre-step admits it; discarding the queued message does not roll back the projected state. The strip itself adds no prompt content. A pause during a running turn cancels that turn on the host, so later requests carry what any user cancellation leaves: the interrupted assistant message and the recovery results of its unfinished tool calls.
 
 #### KV Cache effect
 

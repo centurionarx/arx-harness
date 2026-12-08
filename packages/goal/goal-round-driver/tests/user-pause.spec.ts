@@ -78,6 +78,14 @@ function gated(response: StreamChunk[]): { entry: ScriptEntry; release: () => vo
   }
 }
 
+/** A request that stays open and, once aborted, takes `unwindMs` to end its turn. */
+function slowToAbort(unwindMs: number): ScriptEntry {
+  return async (options) => {
+    await abortOf(options).catch(() => new Promise(resolve => setTimeout(resolve, unwindMs)))
+    throw new Error('aborted')
+  }
+}
+
 const readGoal = toolCallResponse('read', 'get_goal', {})
 
 /** Ask for one lifecycle action on the exact revision returned by the preceding `get_goal` call. */
@@ -125,15 +133,20 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   return { ctx, adapter, agent }
 }
 
-/** The pause endpoint the Web goal bar invokes through the Remote gateway. */
-function pauseThroughRemote({ ctx, agent }: Harness): Promise<void> {
-  const marker = remoteMethods(ctx.goals).find(entry => (entry.exportName ?? entry.method) === 'pause')
-  if (marker === undefined) throw new Error('goal service exports no Remote pause endpoint')
+/** Invoke one goal endpoint the Web goal bar reaches through the Remote gateway. */
+function callGoalRemote({ ctx, agent }: Harness, exportName: 'pause' | 'resume'): void {
+  const marker = remoteMethods(ctx.goals).find(entry => (entry.exportName ?? entry.method) === exportName)
+  if (marker === undefined) throw new Error(`goal service exports no Remote ${exportName} endpoint`)
   const current = ctx.goals.get(agent)
   if (current === undefined) throw new Error('expected a current goal')
   const endpoint = (ctx.goals as unknown as Record<string, (agent: Agent, ref: GoalRef) => GoalView>)[marker.method]
   if (endpoint === undefined) throw new Error(`goal service lacks Remote method "${marker.method}"`)
   endpoint.call(ctx.goals, agent, { id: current.id, revision: current.revision })
+}
+
+/** The pause endpoint the Web goal bar invokes through the Remote gateway. */
+function pauseThroughRemote(test: Harness): Promise<void> {
+  callGoalRemote(test, 'pause')
   return Promise.resolve()
 }
 
@@ -239,6 +252,55 @@ describe('a human pause control used while a turn is running', () => {
     expect(eventsOf(agent, 'turn/end').map(event => event.data.reason)).toEqual([{ kind: 'completed' }])
     expect(adapter.requests).toHaveLength(4)
     expect(ctx.goals.get(agent)).toMatchObject({ phase: 'paused', activation: 'disarmed' })
+  })
+
+  it('keeps a human resume issued while the cancelled goal round is still ending', async () => {
+    const nextRound = gated(textResponse('Round two finished.'))
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      textResponse('Goal created.'),
+      slowToAbort(100),
+      nextRound.entry,
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(3) })
+    callGoalRemote(test, 'pause')
+    callGoalRemote(test, 'resume')
+    expect(agent.status).toBe('running')
+
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(4) })
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason))
+      .toEqual([{ kind: 'completed' }, { kind: 'aborted', reason: { kind: 'user' } }])
+    expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'pause', 'resume'])
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'armed', roundsStarted: 2 })
+    agent.cancel({ kind: 'user' })
+    await agent.whenIdle()
+  })
+
+  it('keeps a human resume issued while the cancelled human turn is still ending', async () => {
+    const firstRound = gated(textResponse('Round one finished.'))
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      slowToAbort(100),
+      firstRound.entry,
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    callGoalRemote(test, 'pause')
+    callGoalRemote(test, 'resume')
+    expect(agent.status).toBe('running')
+
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(3) })
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason))
+      .toEqual([{ kind: 'aborted', reason: { kind: 'user' } }])
+    expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'pause', 'resume'])
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'armed', roundsStarted: 1 })
+    agent.cancel({ kind: 'user' })
+    await agent.whenIdle()
   })
 
   it('keeps a paused goal resumable by the model in a later direct human turn', async () => {
