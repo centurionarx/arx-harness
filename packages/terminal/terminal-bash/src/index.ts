@@ -99,14 +99,18 @@ export const PWSH_READLINE_SETUP =
   'if (Get-Module PSReadLine) { Set-PSReadLineOption -PredictionSource None -HistorySaveStyle SaveNothing }; '
 
 /**
- * Whether rendered text ends at the controlled prompt. The bootstrap echoes
- * its own prompt function, whose source contains the prompt text, so only a
- * prompt at the end of the rendered output proves the shell is reading.
+ * Whether the last rendered line is the controlled prompt and nothing else.
+ * The bootstrap echoes its own prompt function, whose source contains the
+ * prompt text, and PSReadLine redraws that echo in place with cursor
+ * movement rather than line breaks; a redraw stalled at the prompt literal
+ * therefore ends with the prompt text in the middle of the echoed line,
+ * while the shell prints its real prompt at the start of a line.
  * @param rendered - viewport or retained scrollback text.
- * @returns true when the trailing printable text is the controlled prompt.
+ * @returns true when the trailing line, without trailing whitespace, is the controlled prompt.
  */
 function promptAtEnd(rendered: string): boolean {
-  return rendered.trimEnd().endsWith(CONTROLLED_PROMPT.trimEnd())
+  const trimmed = rendered.trimEnd()
+  return trimmed.slice(trimmed.lastIndexOf('\n') + 1) === CONTROLLED_PROMPT.trimEnd()
 }
 
 function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutionPolicy): string[] {
@@ -126,6 +130,7 @@ function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutio
 async function startupSession(
   session: LocalPtySession,
   dialect: ShellDialect,
+  timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<void> {
   const start = async (): Promise<void> => {
@@ -142,23 +147,30 @@ async function startupSession(
     // non-ASCII output. The banner-to-prompt gap can outlast the silence
     // bound, so the wait loops over follow-up sends until the controlled
     // prompt ends the rendered output (the viewport, or the retained
-    // scrollback when it landed between sends), bounded by the send
-    // deadline. The echoed setup line also contains the prompt text, which
-    // is why presence alone is not readiness.
+    // scrollback when it landed between sends), bounded in total by the send
+    // timeout. The prompt must be the whole last line: the echoed setup line
+    // contains the prompt text and can stall mid-redraw ending at it. The
+    // prompt marker is not required because a host that denies `[Console]::`
+    // (the Windows read-only sandbox) prints the prompt without it.
+    const startedAt = Date.now()
+    let setupSent = false
     let viewport = ''
     for (;;) {
-      const first = viewport.length === 0
       const operation = session.startSend({
-        text: first ? ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP : '',
-        submit: first,
+        text: setupSent ? '' : ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP,
+        submit: !setupSent,
         ...signal !== undefined ? { signal } : {},
       })
+      setupSent = true
       const result = await operation.done
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
       if (result.waitReason === 'timeout') throw new Error('PTY shell did not reach readiness before startup timeout')
       viewport = result.viewport
       const scrollback = session.read({ offset: 0, count: 20 }).text
       if (promptAtEnd(viewport) || promptAtEnd(scrollback)) break
+      if (Date.now() - startedAt >= timeoutMs) {
+        throw new Error('PTY shell did not reach readiness before startup timeout')
+      }
     }
     session.motd = viewport
   }
@@ -212,7 +224,7 @@ export class BashTerminalBackend implements TerminalBackend {
     })
     const session = this.createSession(terminal, this.config)
     try {
-      await startupSession(session, this.config.shellDialect, spec.signal)
+      await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal)
       return session
     } catch (error) {
       try {

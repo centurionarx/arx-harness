@@ -52,6 +52,7 @@ async function harness(
   mode: 'danger-full-access' | 'workspace-write',
   timing: { idleSilenceMs?: number; handoffGraceMs?: number; timeoutMs?: number } = {},
   dialect: 'bash' | 'pwsh' = 'bash',
+  shell?: { path: string; args: string[] },
 ) {
   const root = mkdtempSync(join(tmpdir(), 'arx-pty-local-'))
   roots.push(root)
@@ -64,6 +65,7 @@ async function harness(
   await ctx.plugin(LocalSubprocessRuntime)
   const fiber = await ctx.plugin(ptyLocal, {
     shellDialect: dialect,
+    ...shell !== undefined ? { shellPath: shell.path, shellArgs: shell.args } : {},
     pollIntervalMs: 10,
     exactProbeAfterMs: 20,
     idleSilenceMs: timing.idleSilenceMs ?? 250,
@@ -292,6 +294,41 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     expectReadyForNextSend((await after.done).waitReason)
     await ctx.terminals.kill(agent, created.sessionId)
   }, 35_000)
+})
+
+/**
+ * A pwsh stand-in that reproduces PSReadLine stalling mid-redraw: it echoes the
+ * submitted setup line only up to the quoted prompt literal inside the prompt
+ * function, stays silent past the readiness silence bound, then prints the
+ * real marker prompt on its own line.
+ */
+const STALLED_ECHO_SHELL = `
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdout.write('PS> ')
+let input = ''
+let echoed = false
+process.stdin.on('data', (chunk) => {
+  input += chunk.toString('utf8')
+  const at = input.indexOf("'arx>")
+  if (echoed || at < 0) return
+  echoed = true
+  process.stdout.write(input.slice(0, at + 5))
+  setTimeout(() => { process.stdout.write('\\r\\n\\x1b]133;D;0\\x07arx> ') }, 1_000)
+})
+setInterval(() => {}, 1 << 30)
+`
+
+describe('terminal-bash pwsh startup readiness', () => {
+  it('does not take the echoed setup line for the prompt when the echo stalls at the prompt text', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', {
+      idleSilenceMs: 300,
+      handoffGraceMs: 300,
+      timeoutMs: 8_000,
+    }, 'pwsh', { path: process.execPath, args: ['-e', STALLED_ECHO_SHELL] })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
 })
 
 const hasPwsh = spawnSync(
