@@ -384,6 +384,16 @@ describe('arx-agent-spine-demo bundle', () => {
     }
   })
 
+  it('fails to load a workspaceContext config that still sets the removed maxBytes key', async () => {
+    const stale = { maxBytes: 65536 } as unknown as agentCore.Config['workspaceContext']
+
+    const loading = mount({ workspaceContext: stale })
+
+    await expect(loading).rejects.toThrow(
+      /maxBytes\?: never.*userGlobalMaxBytes: number, projectMaxBytes: number.*but got \{"maxBytes":65536\}/,
+    )
+  })
+
   it('forwards agent-instructions config to the bundled loader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'arx-agent-spine-demo-workspace-context-disabled-'))
     try {

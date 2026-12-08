@@ -52,12 +52,17 @@ export interface Config {
 
 const REMOVED_MAX_BYTES_MESSAGE = '$.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead'
 
+const RemovedMaxBytes: z<never> = z.transform(z.any(), (): never => {
+  throw new z.ValidationError(REMOVED_MAX_BYTES_MESSAGE, { path: ['maxBytes'] })
+})
+// A schema that nests this one in a union reports the union's field listing
+// instead of the message above; the listing then shows the key as `never`.
+RemovedMaxBytes.toString = () => 'never'
+
 export const Config: z<Config> = z.object({
   // Listed first: object keys validate in order, so a configuration that still
-  // sets the removed key fails with this message before the required-key checks.
-  maxBytes: z.transform(z.any(), (): never => {
-    throw new z.ValidationError(REMOVED_MAX_BYTES_MESSAGE, { path: ['maxBytes'] })
-  }),
+  // sets the removed key fails with the removal message before the required-key checks.
+  maxBytes: RemovedMaxBytes,
   arxHome: z.string(),
   projectRootMarkers: z.array(z.string()).default([...DEFAULT_PROJECT_ROOT_MARKERS]),
   userGlobalMaxBytes: z.number().required(),

@@ -1159,6 +1159,10 @@ describe('workspace context request injection', () => {
       .rejects.toThrow('$.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead')
   })
 
+  it('lists the removed maxBytes key as never in the schema description a nesting union reports', () => {
+    expect(workspaceContext.Config.toString()).toContain('{ maxBytes?: never, ')
+  })
+
   it('loads only the project chain when the user-global byte limit is zero', async () => {
     const root = join(await tempRepo(), 'virtual-repo')
     const home = join(await tempRepo(), 'virtual-home')
