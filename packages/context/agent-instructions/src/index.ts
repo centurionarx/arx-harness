@@ -102,7 +102,7 @@ export function apply(ctx: Context, config: Config): void {
   const openSteps = new WeakMap<Session, boolean>()
   const stepTouches = new WeakMap<Session, ProjectionTouch[]>()
 
-  // One warning per session and marker path; a completed search re-arms it.
+  // One warning per session and marker path; after a completed search the next failure warns again.
   const unavailableMarkers = new WeakMap<Session, string>()
   const reportRootSearch = (session: Session, unavailableMarker: string | undefined): void => {
     if (unavailableMarker === undefined) {
