@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, parse, relative } from 'node:path'
 import { Context } from '@arx-ai/cordis'
 import Storage from '@arx-ai/arx-storage'
 import type { StorageBackend } from '@arx-ai/arx-storage'
@@ -407,6 +407,24 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(first.title).toBe('Shared')
     expect(second.title).toBe('Shared')
     expect(registry.list()).toEqual([second, first])
+  })
+
+  it('rejects a path that is not fully qualified at create and lookup', async () => {
+    const dir = await makeDir('relative-target')
+    const spelling = relative(process.cwd(), dir)
+    const { registry } = await harness()
+    // The same text would name another directory under another process cwd.
+    await expect(registry.create(spelling)).rejects.toThrow(/not a fully qualified path/)
+    await expect(registry.resolveByPath(spelling)).rejects.toThrow(/not a fully qualified path/)
+    expect(registry.list()).toEqual([])
+  })
+
+  it('titles a filesystem root by its path, not an empty base name', async () => {
+    const root = parse(await makeDir('root-probe')).root
+    const { registry } = await harness()
+    const workspace = await registry.create(root)
+    expect(workspace.path).toBe(root)
+    expect(workspace.title).toBe(root)
   })
 
   it('rejects nonexistent and non-directory paths without changing order', async () => {
