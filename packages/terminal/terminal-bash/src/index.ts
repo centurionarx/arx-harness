@@ -103,21 +103,27 @@ const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf
 
 /**
  * Whether retained output ends at a prompt the shell printed. The trailing
- * line, without trailing whitespace, must be exactly the controlled prompt,
- * and the text before it, with line breaks removed, must not end with the
- * setup source that leads into the prompt literal. The bootstrap echoes its
- * own prompt function, whose source contains the prompt text, and a redraw
- * stalled at that literal ends with the prompt text: mid-line when the
- * terminal wraps by cursor movement, as PSReadLine does, or at a line start
- * when a CR or LF row break falls right before it. The shell prints its real
- * prompt after the whole setup line, so neither condition rejects it. Only
- * complete retained output proves the second condition: one send's viewport
- * can begin inside the echoed source.
+ * text, without trailing whitespace, must end with the controlled prompt.
+ * The bootstrap echoes its own prompt function, whose source contains the
+ * prompt text, and a redraw stalled at that literal also ends with it, so
+ * one of two proofs must hold. With a prompt marker received since the setup
+ * write, the installed prompt function has run: the echo carries the marker
+ * only as printable source, and PSReadLine on Linux prints the real prompt
+ * right after the echo with no line break, moving the cursor instead.
+ * Without a marker, as on a host that denies `[Console]::` (the Windows
+ * read-only sandbox, whose console breaks rows with CR LF), the prompt must
+ * be the whole last line and the text before it, with line breaks removed,
+ * must not end with the setup source that leads into the prompt literal.
+ * Only complete retained output proves that: one send's viewport can begin
+ * inside the echoed source.
  * @param retained - retained scrollback text, oldest first.
+ * @param markerSinceSetup - whether a prompt marker arrived after the setup write.
  * @returns true when the output ends at the controlled prompt and not at the echoed literal.
  */
-function endsAtShellPrompt(retained: string): boolean {
+function endsAtShellPrompt(retained: string, markerSinceSetup: boolean): boolean {
   const trimmed = retained.trimEnd()
+  if (!trimmed.endsWith(CONTROLLED_PROMPT.trimEnd())) return false
+  if (markerSinceSetup) return true
   const lineStart = trimmed.lastIndexOf('\n') + 1
   if (trimmed.slice(lineStart) !== CONTROLLED_PROMPT.trimEnd()) return false
   return !trimmed.slice(0, lineStart).replaceAll('\n', '').endsWith(PROMPT_LITERAL_LEAD)
@@ -159,13 +165,14 @@ async function startupSession(
     // scrollback ends at the shell's prompt; it holds every viewport and any
     // output that arrived between sends, and the echoed setup line can span
     // sends. No follow-up send starts once the send timeout has elapsed
-    // since the first one. The prompt marker is not required because a host
-    // that denies `[Console]::` (the Windows read-only sandbox) prints the
-    // prompt without it.
+    // since the first one. Only markers counted after the setup write prove
+    // that the installed prompt function ran.
     const startedAt = Date.now()
     let setupSent = false
+    let markersBeforeSetup = 0
     let viewport = ''
     for (;;) {
+      if (!setupSent) markersBeforeSetup = session.promptMarkers
       const operation = session.startSend({
         text: setupSent ? '' : ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP,
         submit: !setupSent,
@@ -176,7 +183,8 @@ async function startupSession(
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
       if (result.waitReason === 'timeout') throw new Error('PTY shell did not reach readiness before startup timeout')
       viewport = result.viewport
-      if (endsAtShellPrompt(session.read({ offset: 0, count: 20 }).text)) break
+      const retained = session.read({ offset: 0, count: 20 }).text
+      if (endsAtShellPrompt(retained, session.promptMarkers > markersBeforeSetup)) break
       if (Date.now() - startedAt >= timeoutMs) {
         throw new Error('PTY shell did not reach readiness before startup timeout')
       }

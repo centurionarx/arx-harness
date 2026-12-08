@@ -298,21 +298,27 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
   }, 35_000)
 })
 
+/** The real prompt as PSReadLine prints it on Linux: right after the echo, no line break. */
+const GLUED_MARKER_PROMPT = " ' }\x1b]133;D;0\x07arx> "
+/** The real prompt on a host that denies `[Console]::`: no marker, on its own CR LF row. */
+const MARKERLESS_LINE_PROMPT = " ' }\r\narx> "
+
 /**
  * Source of a pwsh stand-in that reproduces PSReadLine stalling mid-redraw: it
  * echoes the submitted setup line only up to the quoted prompt literal inside
  * the prompt function, stays silent past the readiness silence bound, then
- * prints the real marker prompt on its own line. With `wrap`, the echo also
- * crosses a terminal row exactly between the quote and the prompt text: the
- * stand-in writes `wrap` there when the PTY width puts the row break at that
- * column, and refuses to echo at all otherwise, so the case cannot pass on an
+ * writes `after` when it is not null. With `wrap`, the echo also crosses a
+ * terminal row exactly between the quote and the prompt text: the stand-in
+ * writes `wrap` there when the PTY width puts the row break at that column,
+ * and refuses to echo at all otherwise, so the case cannot pass on an
  * unforced width.
  */
-function stalledEchoShell(wrap?: string): string {
+function stalledEchoShell(after: string | null, wrap?: string): string {
   return `
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 const prompt = 'PS> '
 const wrap = ${JSON.stringify(wrap ?? null)}
+const after = ${JSON.stringify(after)}
 process.stdout.write(prompt)
 let input = ''
 let echoed = false
@@ -328,7 +334,7 @@ process.stdin.on('data', (chunk) => {
     echo = echo.slice(0, cut) + wrap + echo.slice(cut)
   }
   process.stdout.write(echo)
-  setTimeout(() => { process.stdout.write('\\r\\n\\x1b]133;D;0\\x07arx> ') }, 1_000)
+  if (after !== null) setTimeout(() => { process.stdout.write(after) }, 1_000)
 })
 setInterval(() => {}, 1 << 30)
 `
@@ -336,41 +342,61 @@ setInterval(() => {}, 1 << 30)
 
 describe('terminal-bash pwsh startup readiness', () => {
   const timing = { idleSilenceMs: 300, handoffGraceMs: 300, timeoutMs: 8_000 }
+  const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
+  const cutBeforePromptText = 'PS> '.length + setup.indexOf("'arx>") + 1
 
-  it('does not take the echoed setup line for the prompt when the echo stalls at the prompt text', async () => {
+  it('waits past an echo stalled at the prompt text for the marker prompt glued to the echo', async () => {
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
       shellPath: process.execPath,
-      shellArgs: ['-e', stalledEchoShell()],
+      shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT)],
     })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
-    expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    expect(created.motd).toMatch(/arx> $/)
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 
-  it('does not take the echo for the prompt when a terminal row breaks right before the prompt text', async () => {
-    const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
+  it('waits for the marker prompt when a cursor-positioned row break falls right before the prompt text', async () => {
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
       shellPath: process.execPath,
       // On the measured Linux host PSReadLine moves to the next row by cursor
       // positioning: the echo in a failed CI motd spans several 160-column
       // rows per copy and holds no CR or LF.
-      shellArgs: ['-e', stalledEchoShell('\x1b[2;1H')],
-      cols: 'PS> '.length + setup.indexOf("'arx>") + 1,
+      shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT, '\x1b[2;1H')],
+      cols: cutBeforePromptText,
     })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
-    expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    expect(created.motd).toMatch(/arx> $/)
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 
-  it('does not take the echo for the prompt when a CR LF row break leaves the prompt text on its own line', async () => {
-    const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
+  it('waits for the marker prompt when a CR LF row break leaves the prompt text on its own line', async () => {
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
       shellPath: process.execPath,
-      shellArgs: ['-e', stalledEchoShell('\r\n')],
-      cols: 'PS> '.length + setup.indexOf("'arx>") + 1,
+      shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT, '\r\n')],
+      cols: cutBeforePromptText,
     })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
-    expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    expect(created.motd).toMatch(/arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('rejects an echo cut by a CR LF row break before the prompt text when no prompt follows', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', { ...timing, timeoutMs: 2_000 }, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell(null, '\r\n')],
+      cols: cutBeforePromptText,
+    })
+    await expect(ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root }))
+      .rejects.toThrow('did not reach readiness before startup timeout')
+  }, 20_000)
+
+  it('accepts a marker-less prompt on its own line after the stalled echo', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell(MARKERLESS_LINE_PROMPT)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/\narx> $/)
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 })
