@@ -3148,7 +3148,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async pause(request) {
-        return mutateGoal(request, (goals, agent) => goals.pause(agent, request.payload.ref))
+        return mutateGoal(request, (goals, agent) => goals.pauseAndCancelTurn(agent, request.payload.ref))
       },
 
       async resume(request) {

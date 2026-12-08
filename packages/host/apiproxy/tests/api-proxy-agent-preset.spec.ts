@@ -268,7 +268,7 @@ describe('a capability the session\'s preset mounts', () => {
     const ref = { id: GoalId('goal-1'), revision: 1 }
     const paused: unknown[] = []
     services.set('g1', {
-      goals: { pause: (agent: { id: unknown }, r: unknown) => { paused.push([String(agent.id), r]); return ref } },
+      goals: { pauseAndCancelTurn: (agent: { id: unknown }, r: unknown) => { paused.push([String(agent.id), r]); return ref } },
     })
 
     const response = await api.goals.pause(request({ sessionId: SessionId('g1'), ref }))

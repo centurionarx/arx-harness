@@ -290,14 +290,35 @@ export class GoalService extends TypertRemoteService {
   }
 
   /**
-   * Pause an active goal and disarm automatic continuation.
+   * Pause an active goal and disarm automatic continuation. The agent's
+   * running turn continues: a caller inside that turn, or a policy acting at
+   * quiescence, uses this verb. A human control uses
+   * {@link pauseAndCancelTurn}.
+   * @param agent - owning live agent.
+   * @param ref - expected current revision.
+   * @returns the paused view.
+   */
+  pause(agent: Agent, ref: GoalRef): GoalView {
+    return this.transition(agent, ref, 'pause', ['active'], 'paused', 'disarmed')
+  }
+
+  /**
+   * Pause an active goal for a human control and cancel the running turn of
+   * a runtime-root agent, so no model request or tool call starts after the
+   * pause. The pause commits first; a rejected ref cancels nothing. The
+   * cancellation carries the `user` cause and keeps pending inbox input. A
+   * live child agent keeps its turn, which its parent owns.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
    * @returns the paused view.
    */
   @Remote('pause')
-  pause(agent: Agent, ref: GoalRef): GoalView {
-    return this.transition(agent, ref, 'pause', ['active'], 'paused', 'disarmed')
+  pauseAndCancelTurn(agent: Agent, ref: GoalRef): GoalView {
+    const paused = this.pause(agent, ref)
+    if (agent.status === 'running' && this.ctx.agents.roots().includes(agent)) {
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+    }
+    return paused
   }
 
   /**

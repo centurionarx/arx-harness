@@ -297,6 +297,38 @@ describe('GoalService mutations', () => {
     expect(() => ctx.goals.resume(agent, goal)).toThrow(expect.objectContaining({ code: 'GOAL_INVALID_TRANSITION' }))
   })
 
+  it('cancels only the running turn of a runtime root after a human-control pause commits', async () => {
+    const { ctx, agent } = await harness()
+    const cancels: unknown[][] = []
+    const live = agent as { status: Agent['status']; cancel: Agent['cancel'] }
+    live.cancel = (...args) => { cancels.push(args) }
+
+    let goal = ctx.goals.create(agent, { objective: 'idle root' })
+    goal = ctx.goals.pauseAndCancelTurn(agent, goal)
+    expect(goal).toMatchObject({ phase: 'paused', activation: 'disarmed', revision: 2 })
+    expect(cancels).toEqual([])
+
+    live.status = 'running'
+    const stale: GoalRef = { id: goal.id, revision: 1 }
+    expect(() => ctx.goals.pauseAndCancelTurn(agent, stale))
+      .toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+    expect(cancels).toEqual([])
+
+    goal = ctx.goals.resume(agent, goal)
+    goal = ctx.goals.pauseAndCancelTurn(agent, goal)
+    expect(goal).toMatchObject({ phase: 'paused', activation: 'disarmed', revision: 4 })
+    expect(cancels).toEqual([[{ kind: 'user' }, { keepInbox: true }]])
+
+    const child = stubAgent(`goal-child-${Math.random()}`)
+    const childCancel = vi.fn()
+    Object.assign(child.agent, { status: 'running', cancel: childCancel })
+    ctx.agents.enter(child.agent, agent)
+    ctx.agents.announce(child.agent)
+    const childGoal = ctx.goals.create(child.agent, { objective: 'owned child' })
+    expect(ctx.goals.pauseAndCancelTurn(child.agent, childGoal)).toMatchObject({ phase: 'paused' })
+    expect(childCancel).not.toHaveBeenCalled()
+  })
+
   it('allows completion from every stopped phase and replacement only after completion', async () => {
     const phases = ['paused', 'blocked'] as const
     for (const phase of phases) {

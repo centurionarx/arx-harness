@@ -163,7 +163,7 @@ function executeGoalCommand(ctx: Context, invocation: CommandInvocation): Comman
       }
       case 'pause':
         if (current === undefined) return missingGoal('pause')
-        return renderGoal('Goal paused', ctx.goals.pause(invocation.agent, goalRef(current)))
+        return renderGoal('Goal paused', ctx.goals.pauseAndCancelTurn(invocation.agent, goalRef(current)))
       case 'resume':
         if (current === undefined) return missingGoal('resume')
         return renderGoal('Goal resumed', ctx.goals.resume(invocation.agent, goalRef(current)))
