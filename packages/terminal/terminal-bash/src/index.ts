@@ -114,8 +114,8 @@ const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf
  * Without a marker, the prompt must be the whole last line and the text
  * before it, with line breaks removed, must not end with the setup source
  * that leads into the prompt literal. That proof serves a host that prints
- * the prompt without the marker, which the package README expects of the
- * Windows read-only sandbox; no lane measures such a host.
+ * the prompt without the marker, as the Windows read-only sandbox may when
+ * it denies `[Console]::`; no real pwsh host of that kind is measured.
  * Only complete retained output proves that: one send's viewport can begin
  * inside the echoed source.
  * @param retained - retained scrollback text, oldest first.
