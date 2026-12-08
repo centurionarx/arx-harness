@@ -278,7 +278,7 @@ export function apply(ctx: Context, config: Config): void {
           )
         }
         const goal = args.action === 'pause'
-          ? ctx.goals.pause(execution.agent, ref)
+          ? ctx.goals.pauseKeepingTurn(execution.agent, ref)
           : ctx.goals.resume(execution.agent, ref)
         return Promise.resolve(goalValue(goal))
       }

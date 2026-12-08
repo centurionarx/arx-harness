@@ -234,7 +234,8 @@ export interface UserPatchWatchOptions {
  * @param ctx - settled app context containing the root Include and an active HMR service.
  * @param options - diagnostic, file, and patch-composition inputs.
  * @returns an asynchronous disposer after the exact-path watcher is ready.
- * @throws when HMR or the root Include is absent, watcher setup fails, or initial path resolution fails.
+ * @throws when HMR or the root Include is absent, watcher setup fails, initial path resolution
+ *   fails, or reading the patch file's initial state fails.
  */
 export async function watchUserPatches(
   ctx: Context,

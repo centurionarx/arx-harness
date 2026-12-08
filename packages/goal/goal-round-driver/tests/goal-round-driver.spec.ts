@@ -395,7 +395,7 @@ describe('same-session goal driving', () => {
       }
       const goal = test.ctx.goals.get(agent)
       if (goal === undefined) throw new Error('missing goal before downstream pause')
-      test.ctx.goals.pause(agent, { id: goal.id, revision: goal.revision })
+      test.ctx.goals.pauseKeepingTurn(agent, { id: goal.id, revision: goal.revision })
       return { kind: 'reject' as const }
     })
     test.ctx.goals.create(test.agent, { objective: 'pause before rejection' })
@@ -795,7 +795,7 @@ describe('same-session goal driving', () => {
     const cancel = onInboxMessage(test.ctx, test.agent, (message) => {
       if (message.source.kind !== 'goal' || message.source.round <= 0) return
       cancel()
-      vi.spyOn(test.ctx.goals, 'pause').mockImplementationOnce(() => {
+      vi.spyOn(test.ctx.goals, 'pauseKeepingTurn').mockImplementationOnce(() => {
         throw new Error('pause failed')
       })
       test.agent.cancel({ kind: 'user' })
