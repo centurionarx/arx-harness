@@ -15,6 +15,8 @@ import SandboxPolicyService from '@arx-ai/arx-sandbox-policy'
 import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
 import { resolvePwshPath } from '@arx-ai/arx-pwsh-local/src/resolve.ts'
 import * as ptyLocal from '@arx-ai/arx-terminal-bash'
+import { PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from '@arx-ai/arx-terminal-bash'
+import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -52,7 +54,7 @@ async function harness(
   mode: 'danger-full-access' | 'workspace-write',
   timing: { idleSilenceMs?: number; handoffGraceMs?: number; timeoutMs?: number } = {},
   dialect: 'bash' | 'pwsh' = 'bash',
-  shell?: { path: string; args: string[] },
+  overrides: { shellPath?: string; shellArgs?: string[]; cols?: number } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'arx-pty-local-'))
   roots.push(root)
@@ -65,7 +67,7 @@ async function harness(
   await ctx.plugin(LocalSubprocessRuntime)
   const fiber = await ctx.plugin(ptyLocal, {
     shellDialect: dialect,
-    ...shell !== undefined ? { shellPath: shell.path, shellArgs: shell.args } : {},
+    ...overrides,
     pollIntervalMs: 10,
     exactProbeAfterMs: 20,
     idleSilenceMs: timing.idleSilenceMs ?? 250,
@@ -297,14 +299,21 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
 })
 
 /**
- * A pwsh stand-in that reproduces PSReadLine stalling mid-redraw: it echoes the
- * submitted setup line only up to the quoted prompt literal inside the prompt
- * function, stays silent past the readiness silence bound, then prints the
- * real marker prompt on its own line.
+ * Source of a pwsh stand-in that reproduces PSReadLine stalling mid-redraw: it
+ * echoes the submitted setup line only up to the quoted prompt literal inside
+ * the prompt function, stays silent past the readiness silence bound, then
+ * prints the real marker prompt on its own line. With `wrap`, the echo also
+ * crosses a terminal row exactly between the quote and the prompt text: the
+ * stand-in writes `wrap` there when the PTY width puts the row break at that
+ * column, and refuses to echo at all otherwise, so the case cannot pass on an
+ * unforced width.
  */
-const STALLED_ECHO_SHELL = `
+function stalledEchoShell(wrap?: string): string {
+  return `
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
-process.stdout.write('PS> ')
+const prompt = 'PS> '
+const wrap = ${JSON.stringify(wrap ?? null)}
+process.stdout.write(prompt)
 let input = ''
 let echoed = false
 process.stdin.on('data', (chunk) => {
@@ -312,19 +321,42 @@ process.stdin.on('data', (chunk) => {
   const at = input.indexOf("'arx>")
   if (echoed || at < 0) return
   echoed = true
-  process.stdout.write(input.slice(0, at + 5))
+  let echo = input.slice(0, at + 5)
+  if (wrap !== null) {
+    const cut = process.stdout.columns - prompt.length
+    if (cut !== at + 1) return
+    echo = echo.slice(0, cut) + wrap + echo.slice(cut)
+  }
+  process.stdout.write(echo)
   setTimeout(() => { process.stdout.write('\\r\\n\\x1b]133;D;0\\x07arx> ') }, 1_000)
 })
 setInterval(() => {}, 1 << 30)
 `
+}
 
 describe('terminal-bash pwsh startup readiness', () => {
+  const timing = { idleSilenceMs: 300, handoffGraceMs: 300, timeoutMs: 8_000 }
+
   it('does not take the echoed setup line for the prompt when the echo stalls at the prompt text', async () => {
-    const { ctx, root, agent } = await harness('danger-full-access', {
-      idleSilenceMs: 300,
-      handoffGraceMs: 300,
-      timeoutMs: 8_000,
-    }, 'pwsh', { path: process.execPath, args: ['-e', STALLED_ECHO_SHELL] })
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell()],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('does not take the echo for the prompt when a terminal row breaks right before the prompt text', async () => {
+    const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      // PSReadLine moves to the next row by cursor positioning, never by a
+      // line break: the echo in a failed CI motd spans several 160-column
+      // rows per copy and holds no CR or LF.
+      shellArgs: ['-e', stalledEchoShell('\x1b[2;1H')],
+      cols: 'PS> '.length + setup.indexOf("'arx>") + 1,
+    })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
     expect(created.motd).toMatch(/(?:^|\n)arx> $/)
     await ctx.terminals.kill(agent, created.sessionId)
