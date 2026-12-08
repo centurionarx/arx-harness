@@ -3080,10 +3080,13 @@ export interface Config {
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
-   * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input (default 3).
-   * Bounds the self-exciting chain where a woken turn starts the job whose
-   * completion wakes it again.
+   * Depth of the self-exciting chain completion wakes may extend (default 3).
+   * A job started outside a completion-opened turn has depth 0; a job started
+   * inside a turn opened by the notice of a depth-`d` job has depth `d + 1`.
+   * A settled job wakes its idle owner only while its depth is below this
+   * value; otherwise its notice is injected and stays pending in the owner's
+   * logged inbox until other input wakes the owner. Independent jobs started
+   * by one turn share a depth, so each wakes the owner.
    */
   maxConsecutiveWakes?: number
 }

@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "op": "initialize"
+    },
+    {
+      "op": "newSession"
+    },
+    {
+      "op": "prompt",
+      "text": "Start four independent background Bash jobs that finish one second apart, reply with exactly STARTED, and stop. When a job finishes, reply with exactly NOTED."
+    },
+    {
+      "op": "waitForTurnEnd",
+      "minimumTurn": 5,
+      "timeoutMs": 20000
+    }
+  ]
+}
