@@ -14,6 +14,7 @@ let home: string
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'arx-preset-roots-'))
   vi.stubEnv('ARX_HOME', home)
+  vi.stubEnv('ARX_TELEMETRY_DISABLED', '')
 })
 
 afterEach(async () => {
@@ -63,6 +64,16 @@ describe('shipped preset root at boot', () => {
     const composed = composeProfile('web', [])
 
     expect(roster(profilePatchStack(composed, [], []))['roots']).toEqual([SHIPPED_ROOT])
+  })
+
+  it.each([0, 1, 2, 3])('keeps a root configured in layer %i (bundle, profile, home, overlay)', (position) => {
+    const row: PatchOptions = { insert: [{ id: 'agent-presets', name: 'x', config: { default: 'standard' } }] }
+    const configured: PatchOptions = { id: 'agent-presets', config: { default: 'standard', roots: [TEAM_ROOT] } }
+    const layers: PatchOptions[][] = [[row], [], [], []]
+    layers[position]?.push(configured)
+
+    expect(resolveAgentPresetsPatch(layers, '/shipped')?.config)
+      .toEqual({ default: 'standard', roots: [{ path: '/shipped', trust: 'system' }, TEAM_ROOT] })
   })
 
   it('patches nothing without a roster row, or over roots that are not a list', () => {

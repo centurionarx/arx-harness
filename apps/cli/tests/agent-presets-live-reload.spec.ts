@@ -2,38 +2,35 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Context } from '@arx-ai/cordis'
 import type {} from '@arx-ai/arx-agent-presets'
-import { createLaunchEnvironmentSnapshot } from '@arx-ai/arx-launch-environment'
-import { runProfile } from '../src/profile-boot.ts'
+import { bootProfile } from './profile-process.ts'
 
 const PROFILE = 'presets-only'
+const SHIPPED_ROOT = expect.stringMatching(/agent-presets[\\/]$/) as string
 
 let home: string
-let booted: Context | undefined
+let dispose: (() => Promise<void>) | undefined
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'arx-preset-reload-'))
   vi.stubEnv('ARX_HOME', home)
+  vi.stubEnv('ARX_TELEMETRY_DISABLED', '')
 })
 
 afterEach(async () => {
-  await booted?.fiber.dispose()
-  booted = undefined
-  // `runProfile` registers anonymous signal handlers on the process; this
-  // process-bound suite owns the only ones, so removing all of them detaches them.
-  process.removeAllListeners('SIGTERM')
-  process.removeAllListeners('SIGINT')
+  await dispose?.()
+  dispose = undefined
   vi.unstubAllEnvs()
   await rm(home, { recursive: true, force: true })
 })
 
 /**
- * The profile's own patch layer: one roster row with the given default.
+ * The profile's own patch layer: one roster row.
  * @param defaultId - the roster's `default`.
+ * @param root - the one configured root.
  * @returns the `cordis.patch.yml` text.
  */
-function rosterLayer(defaultId: string): string {
+function rosterLayer(defaultId: string, root: string): string {
   return [
     '- insert:',
     '    - id: agent-presets',
@@ -41,12 +38,14 @@ function rosterLayer(defaultId: string): string {
     '      config:',
     `        default: ${defaultId}`,
     '        includeUserRoot: false',
+    '        roots:',
+    `          - path: ${root}`,
     '',
   ].join('\n')
 }
 
 /**
- * Poll until `test` holds.
+ * Poll until `test` holds. The reload arrives through a file watcher.
  * @param test - the condition.
  * @param message - the failure when it never holds.
  */
@@ -59,27 +58,24 @@ async function eventually(test: () => boolean, message: string): Promise<void> {
 }
 
 describe('agent-presets roster across a live profile reload', () => {
-  it('mounts the edited roster config, still beside the shipped root', { timeout: 30_000 }, async () => {
+  it('mounts the edited roster config, configured roots after the shipped root', { timeout: 30_000 }, async () => {
     const dir = join(home, 'profiles', PROFILE)
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'package.json'), JSON.stringify({
       name: `arx-profile-${PROFILE}`, private: true, dependencies: {}, arx: { profile: { bundles: [] } },
     }))
-    await writeFile(join(dir, 'cordis.patch.yml'), rosterLayer('standard'))
-    const { ctx } = await runProfile({
-      environment: createLaunchEnvironmentSnapshot([]),
-      profile: PROFILE,
-      patchFiles: [],
-      args: [],
-      version: '0.0.0-test',
-    })
-    booted = ctx
-    const roots = (): string[] => ctx.get('agentPresets')?.roots.map(root => root.path) ?? []
-    expect(ctx.get('agentPresets')?.config.default).toBe('standard')
+    await writeFile(join(dir, 'cordis.patch.yml'), rosterLayer('standard', '/srv/team-presets'))
+    const booted = await bootProfile(PROFILE)
+    dispose = booted.dispose
+    const roster = (): { default: string | undefined; roots: string[] } => {
+      const presets = booted.ctx.get('agentPresets')
+      return { default: presets?.config.default, roots: presets?.roots.map(root => root.path) ?? [] }
+    }
+    expect(roster().default).toBe('standard')
 
-    await writeFile(join(dir, 'cordis.patch.yml'), rosterLayer('code'))
+    await writeFile(join(dir, 'cordis.patch.yml'), rosterLayer('code', '/srv/other-presets'))
 
-    await eventually(() => ctx.get('agentPresets')?.config.default === 'code', 'the edited default never mounted')
-    expect(roots()).toEqual([expect.stringMatching(/agent-presets[\\/]$/)])
+    await eventually(() => roster().default === 'code', 'the edited default never mounted')
+    expect(roster()).toEqual({ default: 'code', roots: [SHIPPED_ROOT, '/srv/other-presets'] })
   })
 })

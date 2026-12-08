@@ -3,24 +3,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Context } from '@arx-ai/cordis'
 import type {} from '@arx-ai/arx-agent-presets'
-import { createLaunchEnvironmentSnapshot } from '@arx-ai/arx-launch-environment'
-import { runProfile } from '../src/profile-boot.ts'
+import { prepareProfile } from '../src/profile-boot.ts'
+import { bootProfile } from './profile-process.ts'
 
 const SHIPPED_ROOT = fileURLToPath(new URL('../config/agent-presets/', import.meta.url))
-const PROFILE = 'shared-presets'
 
 let home: string | undefined
-let booted: Context | undefined
+let dispose: (() => Promise<void>) | undefined
 
 afterEach(async () => {
-  await booted?.fiber.dispose()
-  booted = undefined
-  // `runProfile` registers anonymous signal handlers on the process; this
-  // suite owns the process's only ones, so removing all of them detaches them.
-  process.removeAllListeners('SIGTERM')
-  process.removeAllListeners('SIGINT')
+  await dispose?.()
+  dispose = undefined
   vi.unstubAllEnvs()
   if (home !== undefined) await rm(home, { recursive: true, force: true })
   home = undefined
@@ -39,40 +33,53 @@ async function writePreset(root: string, id: string, name: string): Promise<void
 }
 
 describe('agent-presets roster through the arx launcher', () => {
-  it('lists the shipped presets first, then a shared root configured in the profile patch', async () => {
+  it('lists the shipped presets first, then a shared root configured in the web profile patch', async () => {
     home = await realpath(await mkdtemp(join(tmpdir(), 'arx-roster-snapshot-')))
     vi.stubEnv('ARX_HOME', home)
+    vi.stubEnv('ARX_TELEMETRY_DISABLED', '1')
     const shared = join(home, 'team-presets')
     await writePreset(shared, 'team-review', 'Team review')
     // Claims a shipped id: the shipped root is scanned first, so it keeps the id.
     await writePreset(shared, 'standard', 'Team standard')
-    const dir = join(home, 'profiles', PROFILE)
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, 'package.json'), JSON.stringify({
-      name: `arx-profile-${PROFILE}`, private: true, dependencies: {}, arx: { profile: { bundles: [] } },
-    }))
-    await writeFile(join(dir, 'cordis.patch.yml'), [
+    // The shipped `web` profile, with the shared root in its own patch file.
+    const profile = prepareProfile('web')
+    await writeFile(profile.patchPath, [
+      '- id: agent-presets',
+      '  config:',
+      '    default: standard',
+      '    roots:',
+      `      - path: ${shared}`,
+      '        trust: user',
+      '',
+    ].join('\n'))
+    // Only rows with effects outside this process: a bound port and the rows
+    // that wait for it; the browse directory picker replaces the chooser that
+    // resolves its interaction from the running host.
+    const overlay = join(home, 'no-host.patch.yml')
+    await writeFile(overlay, [
+      '- id: webserver',
+      '  disabled: true',
+      '- id: web-runtime',
+      '  disabled: true',
+      '- id: modules',
+      '  disabled: true',
+      '- id: connection',
+      '  disabled: true',
+      '- id: client-hmr',
+      '  disabled: true',
+      '- id: open-in-app',
+      '  disabled: true',
+      '- id: directory-picker',
+      '  disabled: true',
       '- insert:',
-      '    - id: agent-presets',
-      "      name: '@arx-ai/arx-agent-presets'",
-      '      config:',
-      '        default: standard',
-      '        includeUserRoot: false',
-      '        roots:',
-      `          - path: ${shared}`,
-      '            trust: user',
+      '    - id: directory-picker-browse',
+      "      name: '@arx-ai/arx-host-directory-picker-browse'",
       '',
     ].join('\n'))
 
-    const { ctx } = await runProfile({
-      environment: createLaunchEnvironmentSnapshot([]),
-      profile: PROFILE,
-      patchFiles: [],
-      args: [],
-      version: '0.0.0-test',
-    })
-    booted = ctx
-    const roster = (await ctx.get('agentPresets')?.list() ?? []).map(preset => ({
+    const booted = await bootProfile('web', [overlay])
+    dispose = booted.dispose
+    const roster = (await booted.ctx.get('agentPresets')?.list() ?? []).map(preset => ({
       id: preset.id,
       trust: preset.trust,
       name: preset.name,
