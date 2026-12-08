@@ -16,7 +16,8 @@ The waits on the service instance and on the callback counter stay at the defaul
 
 ## Alternatives considered
 
-- **Raise only the failing wait.** The same latency fails the other four waits that each cover one publish; the injected delay fails three of them.
+- **Raise only the failing wait.** The other four waits each follow one publish, so the same latency can exceed them; the injected delay failed the earlier wait in the reported case and one wait in each of two other cases.
+- **Await the domain's `domain/changed` event instead of polling.** The event fires after the commit, but a test still needs a deadline for an event that never arrives, and the helper would grow a listener and a filter per status without changing what a failure reports.
 - **Use `expect.poll`.** The lane sets its timeout to the whole case budget, so a poll that never settles loses to the case timer and the report drops the assertion diff.
 - **Change the runtime.** Publishing a status before its write commits would break the ledger's durability contract; the measurement shows no defect to fix there.
 

@@ -257,11 +257,11 @@ it.each(['rule', 'runtime'] as const)('drains an in-flight durable reservation b
   await writing.promise
   const disposing = owner === 'rule' ? dispose() : ctx.fiber.dispose()
   const again = owner === 'rule' ? dispose() : disposing
-  let settled = false
-  void Promise.all([disposing, again]).then(() => { settled = true })
+  let disposed = false
+  void Promise.all([disposing, again]).then(() => { disposed = true })
   try {
     await new Promise<void>(resolve => setImmediate(resolve))
-    expect(settled).toBe(false)
+    expect(disposed).toBe(false)
   } finally {
     release.resolve(undefined)
     await Promise.allSettled([admission, disposing, again])
