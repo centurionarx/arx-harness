@@ -749,6 +749,18 @@ describe('Workspace session ordering', () => {
     expect(workspace.sessionIds).toEqual([])
   })
 
+  it('treats a session cwd that is not fully qualified as unresolvable', async () => {
+    const dir = await makeDir('relative-cwd')
+    const result = await harness({ sessions: [header('relative', relative(process.cwd(), dir))] })
+    // Bootstrap groups only resolvable directories, so the relative header founds no workspace.
+    expect(result.registry.list()).toEqual([])
+    const workspace = await result.registry.create(dir)
+    const attach = workspace.attachSession(SessionId('relative'))
+    await expect(attach).rejects.toThrow(/does not resolve/)
+    await expect(attach).rejects.toMatchObject({ cause: { message: expect.stringMatching(/not a fully qualified path/) } })
+    expect(workspace.sessionIds).toEqual([])
+  })
+
   it('decides detach/attach membership at domain write-chain slots', async () => {
     const dir = await makeDir('race')
     const result = await harness({ sessions: [header('s1', dir)] })
