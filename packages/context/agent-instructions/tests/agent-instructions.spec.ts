@@ -40,6 +40,7 @@ import {
   type InstructionVersionCache,
 } from '../src/state.ts'
 import { resolveConfig } from '../src/config.ts'
+import { findProjectRoot } from '../src/files.ts'
 import { candidateScopeKey, renderInstructionChanges, renderWorkspaceInstructionSet, USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE } from '../src/render.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
@@ -2599,8 +2600,9 @@ describe('workspace context request injection', () => {
       await composeBaselinePrefix(ctx, agent)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(warn).toHaveBeenCalledWith(
-        'project root marker %s could not be checked; instructions above the session cwd are not loaded',
+        'project root marker %s could not be checked, so the project-root search stopped at the session cwd: %o',
         marker,
+        expect.objectContaining({ message: `stat failed: ${marker}` }),
       )
 
       fs.throwOnStat.delete(marker)
@@ -2612,6 +2614,94 @@ describe('workspace context request injection', () => {
       await ctx.fiber.dispose()
       await rm(dirname(root), { recursive: true, force: true })
       await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('keeps reconciling nested scopes while a root marker probe keeps failing', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(root, 'pkg')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
+      fs.entries.set(join(cwd, 'sub/AGENTS.md'), { type: 'file', content: 'nested rule under a failing marker' })
+      fs.throwOnStat.add(join(root, '.git'))
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const agent = stubAgent(cwd)
+      await composeBaselinePrefix(ctx, agent)
+      expect(baselineEvents(agent)).toHaveLength(1)
+
+      ctx.emit('tools/result', stubToolExecution({
+        signal: testToolSignal,
+        callId: CallId('read-under-failing-root-marker'),
+        name: 'read',
+        arguments: { file_path: join('sub', 'file.txt') },
+        agent,
+      }), { content: [{ type: 'text', text: 'ok' }], isError: false, value: null })
+
+      expect(blocksText((await workspaceContextOf(agent)).content)).toContain('nested rule under a failing marker')
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('selects a directory whose second marker is confirmed although its first marker probe fails', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      const root = resolve('/virtual-outer/repo')
+      const cwd = join(root, 'pkg')
+      fs.entries.set(join(root, '.hg'), { type: 'directory' })
+      fs.throwOnStat.add(join(root, '.git'))
+
+      await expect(findProjectRoot(cwd, ['.git', '.hg'], fs)).resolves.toEqual({ root })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reports the first failed marker of a directory where no marker is confirmed', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      const root = resolve('/virtual-outer/repo')
+      const cwd = join(root, 'pkg')
+      fs.entries.set(join(resolve('/virtual-outer'), '.git'), { type: 'directory' })
+      fs.throwOnStat.add(join(root, '.git'))
+      fs.throwOnStat.add(join(root, '.hg'))
+
+      const search = await findProjectRoot(cwd, ['.git', '.hg'], fs)
+
+      expect(search.root).toBe(cwd)
+      expect(search.unavailableMarker?.path).toBe(join(root, '.git'))
+      expect(search.unavailableMarker?.cause).toEqual(new Error(`stat failed: ${join(root, '.git')}`))
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('rejects with the abort reason when a marker probe fails after cancellation', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      const controller = new AbortController()
+      fs.stat = async () => {
+        controller.abort(new Error('root search cancelled'))
+        throw new Error('stat failed after cancellation')
+      }
+
+      await expect(findProjectRoot(resolve('/virtual-outer/repo'), ['.git'], fs, controller.signal))
+        .rejects.toThrow('root search cancelled')
+    } finally {
+      await ctx.fiber.dispose()
     }
   })
 

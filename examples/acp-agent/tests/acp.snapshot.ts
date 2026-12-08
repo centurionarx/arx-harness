@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
+import { afterAll } from 'vitest'
 import {
   defineAcpSnapshotSuite,
   type Scenario,
@@ -102,11 +103,14 @@ async function prepareDelimiterPathWorkspace(cwd: string): Promise<void> {
 /**
  * Directory above the generated cwd of the root-marker scenario. It holds a
  * project marker and an instruction file, so a root search that continued past
- * the cwd would select it and load that file. The path is fixed and the writes
- * are idempotent, so repeated and concurrent runs share one directory.
+ * the cwd would select it and load that file. The scenario table needs the path
+ * when this file is collected, so each run creates its own directory and
+ * removes it after the suite.
  */
-const ANCESTOR_PROJECT = join(tmpdir(), 'arx-acp-snap-ancestor-project')
-mkdirSync(ANCESTOR_PROJECT, { recursive: true })
+const ANCESTOR_PROJECT = mkdtempSync(join(tmpdir(), 'acp-snap-ancestor-'))
+afterAll(() => {
+  rmSync(ANCESTOR_PROJECT, { recursive: true, force: true })
+})
 writeFileSync(join(ANCESTOR_PROJECT, '.arx-project'), 'ancestor project marker\n')
 writeFileSync(join(ANCESTOR_PROJECT, 'AGENTS.md'), 'Ancestor project snapshot instruction.\n')
 
