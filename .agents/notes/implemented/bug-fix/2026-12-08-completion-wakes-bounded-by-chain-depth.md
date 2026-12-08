@@ -30,7 +30,7 @@ N independent jobs that settle while the owner is idle open up to N turns, one m
 
 Two limits remain and are listed in the [package README](../../../../packages/jobs/tool-jobs/README.md#known-limitations-and-deferred-work):
 
-- Depth lives only in memory. A resumed session or a replacement agent starts every job at depth 0, so a chain that crosses a resume gets a fresh limit. The counter it replaces had the same property.
+- Depth lives only in memory. A resumed session, a replacement agent, or a remounted plugin starts every job at depth 0, so a chain that crosses a resume or reload gets a fresh limit. The counter it replaces had the same property.
 - A job started outside any turn, for example by a host while the owner is idle, inherits the depth of the owner's latest turn, because the plugin cannot tell it from a job that turn started. Such a job may wake less often than an independent one would.
 
 Unit tests cover independent fan-out, fan-out from a woken turn, the depth limit on a chain, chain end on user input, plugin input that does not end the chain, a discarded notice, and unowned jobs. The keyless ACP scenario `background-job-wake-fanout` replays four staggered background jobs through the assembled application and waits for the fourth wake turn to close; with the per-owner counter that turn never opens.

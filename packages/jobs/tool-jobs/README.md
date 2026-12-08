@@ -89,7 +89,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 - **A settlement inside the driver's retirement window still strands its notice** — between the turn loop's last inbox check and the driver committing its idle phase the owner still reads as busy, so the notice is injected and nothing wakes. Steering has the same hole; closing it belongs to `agent-loop`.
 - **A chain stopped at the depth limit is not resumed by time** — only user-authored input ends the chain, so an unattended agent collects the stopped notice on the next turn something else opens.
-- **Chain depth lives only in memory** — a resumed session or a replacement agent starts every job at depth 0, so a chain that crosses a resume gets a fresh limit.
+- **Chain depth lives only in memory** — a resumed session, a replacement agent, or a remounted plugin starts every job at depth 0, so a chain that crosses a resume or reload gets a fresh limit.
 - **A job started outside any turn inherits the depth of the owner's latest turn** — the plugin records depth when the job becomes visible and cannot tell a turn's job from one a host started while the owner was idle, so such a job may wake less than an independent one would.
 - **A notice pending on an idle owner does not survive that owner's disposal** — the disposal cancel clears the unclaimed inbox, and the log keeps the insert/cancel pair as the record.
 - **Stream reads are single-consumer** — independent observers need another runtime API.
