@@ -75,6 +75,7 @@ describe('SubagentRuntime', () => {
     expect(SubagentRuntime.Config({ releaseFlushTimeoutMs: 250 })).toEqual({ releaseFlushTimeoutMs: 250 })
     expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 0 })).toThrow()
     expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 1.5 })).toThrow()
+    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 2_147_483_648 })).toThrow()
   })
 
   it('registers, lists, looks up, starts, and removes providers', async () => {

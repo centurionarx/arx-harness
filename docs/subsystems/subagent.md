@@ -653,8 +653,9 @@ list(): string[]
  * checks run before delegation. Provider ownership lasts until its promise
  * fulfills; a rejection therefore has no run for the caller to dispose and
  * emits no run lifecycle events. Post-publication turn and infrastructure
- * failures settle through the returned run. Disposing a local run first
- * awaits the child's durability flush, bounded by `releaseFlushTimeoutMs`.
+ * failures settle through the returned run. Disposing a local run whose
+ * result has settled first awaits the child's durability flush, bounded by
+ * `releaseFlushTimeoutMs`; disposing one still running cancels it at once.
  * @param name - the provider to use.
  * @param request - child label, prompt, parent, signal, and optional capabilities.
  * @returns the published holder-owned run.

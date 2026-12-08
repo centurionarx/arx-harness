@@ -2625,13 +2625,14 @@ export interface SubagentRuntimeConfig {
    * flush before the runtime releases it: one-shot run disposal and
    * continuable Activation teardown. On expiry the release logs a warning and
    * proceeds, and session persistence still drains the child when it
-   * observes the disposal. A positive integer; 5000 when omitted.
+   * observes the disposal. A positive integer no greater than the largest
+   * timer delay (2147483647); 5000 when omitted.
    */
   releaseFlushTimeoutMs: number
 }
 ```
 
-Source: [`packages/subagent/subagent/src/index.ts:173`](../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:174`](../packages/subagent/subagent/src/index.ts)
 
 <a id="arx-aiarx-subagent-acp"></a>
 

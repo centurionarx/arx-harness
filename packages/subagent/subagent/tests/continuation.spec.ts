@@ -51,6 +51,22 @@ class GatedAdapter extends LlmAdapter {
   }
 }
 
+/** Adapter whose only call stays open until its request signal aborts. */
+class HoldUntilAbortAdapter extends LlmAdapter {
+  readonly started = Promise.withResolvers<undefined>()
+  readonly aborted = Promise.withResolvers<undefined>()
+
+  async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.started.resolve(undefined)
+    await new Promise<void>((resolve) => {
+      options.signal?.addEventListener('abort', () => { resolve() }, { once: true })
+    })
+    this.aborted.resolve(undefined)
+    yield* [] as StreamChunk[]
+    throw new Error('aborted')
+  }
+}
+
 // Each persistence-backed temp root cleans up by closing its handle before
 // removing the directory: Windows rmSync over a dir holding a still-open handle
 // fails with EPERM.
@@ -771,6 +787,22 @@ describe('continuable durability and teardown', () => {
     expect(peerFlushed).toBe(true)
     expect(warnings.some(warning => warning.includes('session flush before release failed'))).toBe(true)
     expect(ends.at(-1)?.stopReason).toBe('completed')
+  })
+
+  it('cancels a running one-shot child at once instead of flushing before its release', async () => {
+    const adapter = new HoldUntilAbortAdapter()
+    const { ctx, parent } = await setupWith(adapter, { releaseFlushTimeoutMs: 60_000 })
+    ctx.on('session/flush', session => session.header.parentSession === undefined ? undefined : new Promise<void>(() => {}))
+    const run = await ctx.subagents.start('spawn', {
+      prompt: [{ type: 'text', text: 'run until cancelled' }],
+      parent,
+      signal: new AbortController().signal,
+    })
+    await adapter.started.promise
+    // A flush first would hold the child's turn open for the 60 s bound.
+    await run.dispose()
+    await adapter.aborted.promise
+    expect(ctx.agents.get(run.id)).toBeUndefined()
   })
 
   it('releases the Activation when its final flush never settles', async () => {

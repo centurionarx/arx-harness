@@ -8760,6 +8760,9 @@ importers:
       '@arx-ai/arx-storage-domain':
         specifier: workspace:^
         version: link:../../storage/storage-domain
+      '@arx-ai/arx-timeout':
+        specifier: workspace:^
+        version: link:../../util/timeout
       '@arx-ai/arx-tools':
         specifier: workspace:^
         version: link:../../core/tools
@@ -14401,7 +14404,6 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
-    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   globals@17.7.0:
     resolution: {integrity: sha512-Czmyns5dUsq4seFBR/Kdydhmo8y9kC79hiSkPn0YcGtNnYWnrgt0vjrSjx9tspoDGWm2CMarffRuLjM4xUz8xg==}
