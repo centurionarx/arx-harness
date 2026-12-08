@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { composeEntries } from '@arx-ai/arx-app-boot'
 import type { PatchOptions } from '@arx-ai/cordis-plugin-include'
+import { interpolate } from '@arx-ai/cordis-plugin-loader'
 import { composeProfile, profilePatchStack, resolveAgentPresetsPatch } from '../src/profile-boot.ts'
 
 const SHIPPED_ROOT = { path: expect.stringMatching(/agent-presets[\\/]$/) as string, trust: 'system' }
@@ -76,7 +77,20 @@ describe('shipped preset root at boot', () => {
       .toEqual({ default: 'standard', roots: [{ path: '/shipped', trust: 'system' }, TEAM_ROOT] })
   })
 
-  it('patches nothing without a roster row, or over roots that are not a list', () => {
+  it('prepends the shipped root to a !!js roots expression', () => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { default: 'standard', roots: { __jsExpr: 'shared' } } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+    const shared = [{ path: '/srv/team-presets', trust: 'user' }]
+
+    expect(interpolate({ shared }, config)).toEqual({
+      default: 'standard',
+      roots: [{ path: '/shipped', trust: 'system' }, ...shared],
+    })
+  })
+
+  it('patches nothing without a roster row, or over literal roots that are not a list', () => {
     expect(resolveAgentPresetsPatch([[]], '/shipped')).toBeUndefined()
     const malformed: PatchOptions[] = [{ insert: [{ id: 'agent-presets', name: 'x', config: { roots: 'nope' } }] }]
     expect(resolveAgentPresetsPatch([malformed], '/shipped')).toBeUndefined()

@@ -12,7 +12,7 @@ The same patch was computed once at boot and appended to every live-reload gener
 
 [`profile-boot.ts`](../../../../apps/cli/src/profile-boot.ts) derives the roster patch from the source layers of each generation. `resolveAgentPresetsPatch` composes those layers, takes the roster row config, and places the shipped root, with `system` trust, before every configured root. `profilePatchStack` builds the full stack for the boot from the parsed user layers and for each live reload from fresh reads of both user patch files, so the roster patch follows the edited config. The telemetry switch stays a boot-time launcher patch applied after the roster patch.
 
-The shipped root comes first so it keeps winning a duplicate preset id, the same precedence the roster already gives it over the harness-home user root ([agent-presets README](../../../../packages/preset/agent-presets/README.md)). When the composition has no roster row, or its `roots` is not a list, no patch is applied and the roster's own config schema reports a malformed `roots`.
+The shipped root comes first so it keeps winning a duplicate preset id, the same precedence the roster already gives it over the harness-home user root ([agent-presets README](../../../../packages/preset/agent-presets/README.md)). A `!!js` expression in place of `roots` becomes an expression that prepends the shipped root to its value, so an expression that does not yield a list fails when the Loader evaluates it. When the composition has no top-level roster row, or a literal `roots` is not a list, no patch is applied and the roster's own config schema reports a malformed `roots`.
 
 ## Alternatives considered
 

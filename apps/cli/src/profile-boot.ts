@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FiberState, type Context } from '@arx-ai/cordis'
 import type { PatchOptions } from '@arx-ai/cordis-plugin-include'
+import { isJsExpr } from '@arx-ai/cordis-plugin-loader'
 import {
   boot,
   composeEntries,
@@ -123,9 +124,11 @@ export interface ComposedProfile {
  * composed config with the shipped root placed before every configured root:
  * roots configured by any layer stay scanned, and the shipped root keeps
  * winning a duplicate id. The roster row is read at the top level of the
- * composed tree, where the shipped bundles insert it. A composition without
- * that row, or whose `roots` is not a list, gets no patch, so the roster's
- * own schema reports the misconfiguration.
+ * composed tree, where the shipped bundles insert it. A `!!js` expression in
+ * place of `roots` becomes an expression that prepends the shipped root to
+ * its value, so a value that is not a list fails when the Loader evaluates
+ * it. A composition without that row gets no patch, and neither does a
+ * literal `roots` that is not a list, so the roster's own schema reports it.
  * @param layers - the source patch layers of one generation, in application order.
  * @param shippedRoot - the shipped preset directory.
  * @returns the roster patch, or `undefined` when none applies.
@@ -138,11 +141,13 @@ export function resolveAgentPresetsPatch(
   if (row === undefined) return undefined
   const config = (row.config ?? {}) as Record<string, unknown>
   const roots: unknown = config['roots'] ?? []
-  if (!Array.isArray(roots)) return undefined
-  return {
-    id: AGENT_PRESETS_ROW_ID,
-    config: { ...config, roots: [{ path: shippedRoot, trust: 'system' }, ...roots as unknown[]] },
+  const shipped = { path: shippedRoot, trust: 'system' }
+  if (isJsExpr(roots)) {
+    const prepended = { __jsExpr: `[${JSON.stringify(shipped)}, ...(${roots.__jsExpr})]` }
+    return { id: AGENT_PRESETS_ROW_ID, config: { ...config, roots: prepended } }
   }
+  if (!Array.isArray(roots)) return undefined
+  return { id: AGENT_PRESETS_ROW_ID, config: { ...config, roots: [shipped, ...roots as unknown[]] } }
 }
 
 /**
