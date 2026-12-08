@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, utimes, writeFile } from 'node:fs/promises'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFile, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { afterAll } from 'vitest'
 import {
   defineAcpSnapshotSuite,
   type Scenario,
@@ -95,6 +97,25 @@ async function prepareDelimiterPathWorkspace(cwd: string): Promise<void> {
     writeFile(join(dir, 'AGENTS.md'), 'Delimiter path snapshot instruction.\n'),
     writeFile(join(dir, 'task.txt'), 'delimiter path snapshot task\n'),
   ])
+}
+
+/**
+ * Directory above the generated cwd of the root-marker scenario. It holds a
+ * project marker and an instruction file, so a root search that continued past
+ * the cwd would select it and load that file. The scenario table needs the path
+ * when this file is collected, so each run creates its own directory and
+ * removes it after the suite.
+ */
+const ANCESTOR_PROJECT = mkdtempSync(join(tmpdir(), 'acp-snap-ancestor-'))
+afterAll(() => {
+  rmSync(ANCESTOR_PROJECT, { recursive: true, force: true })
+})
+writeFileSync(join(ANCESTOR_PROJECT, '.arx-project'), 'ancestor project marker\n')
+writeFileSync(join(ANCESTOR_PROJECT, 'AGENTS.md'), 'Ancestor project snapshot instruction.\n')
+
+/** Make the cwd marker a symlink to itself, so its probe fails with ELOOP instead of ENOENT. */
+async function prepareUnavailableRootMarkerWorkspace(cwd: string): Promise<void> {
+  await symlink('.arx-project', join(cwd, '.arx-project'))
 }
 
 /**
@@ -441,6 +462,19 @@ const SCENARIOS: Scenario[] = [
     toolSchemasSource: 'text-turn',
     configPath: WORKSPACE_CONTEXT_CONFIG,
     prepareWorkspace: prepareDelimiterPathWorkspace,
+    posixOnly: true,
+  },
+  // The cwd marker probe fails with ELOOP below a directory that holds a marker
+  // and an AGENTS.md. The transcript carries the cwd instruction file only.
+  {
+    name: 'agent-instructions-root-marker-unavailable',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    headerClass: 'agent-instructions',
+    configPath: WORKSPACE_CONTEXT_CONFIG,
+    prepareWorkspace: prepareUnavailableRootMarkerWorkspace,
+    workspaceParent: ANCESTOR_PROJECT,
     posixOnly: true,
   },
   { name: 'cancel', hasModelTurn: true, recorded: false, overridden: true },
