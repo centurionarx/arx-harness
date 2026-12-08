@@ -76,9 +76,10 @@ jobs:
   # online. It runs only when dispatched from master: the ref condition prevents
   # an accidental dispatch from another branch. It is not a security barrier,
   # because a workflow_dispatch runs the workflow file of the chosen branch,
-  # which can change the condition; the barrier is the runner group, which is
-  # owner infrastructure. This workflow never listens to pull_request, so the
-  # drill does not appear in PR checks. No cache steps because the VM's
+  # which can change the condition; the runner groups admit every workflow of
+  # this repository, and the boundary against untrusted code is repository
+  # membership (see the failover runbook's trust boundary). This workflow never
+  # listens to pull_request, so the drill does not appear in PR checks. No cache steps because the VM's
   # persistent pnpm store and tool caches make them redundant (and saving here
   # would poison the hosted cache namespace with self-hosted paths).
   serial-linux-selfhosted:
@@ -167,10 +168,9 @@ jobs:
   # required). It does not run on master pushes, and it runs only when
   # dispatched from master, for the same reasons as the Linux drill. This
   # workflow never listens to pull_request, so the drill does not appear in PR
-  # checks. No cache steps
-  # because the VM's persistent pnpm store and tool caches make them redundant
-  # (and saving here would poison the hosted cache namespace with self-hosted
-  # paths).
+  # checks. No cache steps because the VM's persistent pnpm store and tool
+  # caches make them redundant (and saving here would poison the hosted cache
+  # namespace with self-hosted paths).
   serial-windows:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'
     name: serial / windows (self-hosted standby)
