@@ -2359,6 +2359,7 @@ describe('workspace context request injection', () => {
       await ctx.plugin(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(marker, { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule above the cwd' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
       fs.throwOnStat.add(marker)
       await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
@@ -2368,16 +2369,92 @@ describe('workspace context request injection', () => {
       await composeBaselinePrefix(ctx, agent)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(warn).toHaveBeenCalledWith(
-        'project root marker %s could not be checked, so the project-root search stopped at the session cwd: %o',
+        'project root marker %s could not be checked, so the session cwd is used as the project root: %o',
         marker,
         expect.objectContaining({ message: `stat failed: ${marker}` }),
       )
 
       fs.throwOnStat.delete(marker)
       await composeBaselinePrefix(ctx, agent)
+      expect(baselineEvents(agent)).toHaveLength(2)
+      expect(blocksText(agent.session.deriveMessages().at(-1)?.content)).toContain('repo rule above the cwd')
+
       fs.throwOnStat.add(marker)
       await composeBaselinePrefix(ctx, agent)
       expect(warn).toHaveBeenCalledTimes(2)
+      expect(baselineEvents(agent)).toHaveLength(2)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('queues no replacement baseline when a file touch arrives while a root marker probe fails', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(root, 'pkg')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'pkg rule' })
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const agent = stubAgent(cwd)
+      await composeBaselinePrefix(ctx, agent)
+
+      fs.throwOnStat.add(join(root, '.git'))
+      ctx.emit('tools/result', stubToolExecution({
+        signal: testToolSignal,
+        callId: CallId('read-while-root-marker-fails'),
+        name: 'read',
+        arguments: { file_path: join('sub', 'file.txt') },
+        agent,
+      }), { content: [{ type: 'text', text: 'ok' }], isError: false, value: null })
+      await syncWorkspaceContext(ctx, agent)
+
+      expect(agent.inbox.nextStep.filter(message => message.source.kind === 'agent-instructions')).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a pending nested context when a file touch arrives while a root marker probe fails', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(root, 'pkg')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
+      fs.entries.set(join(cwd, 'sub/AGENTS.md'), { type: 'file', content: 'pending nested rule' })
+      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const agent = stubAgent(cwd)
+      await composeBaselinePrefix(ctx, agent)
+      const touch = (callId: string, filePath: string): void => {
+        ctx.emit('tools/result', stubToolExecution({
+          signal: testToolSignal,
+          callId: CallId(callId),
+          name: 'read',
+          arguments: { file_path: filePath },
+          agent,
+        }), { content: [{ type: 'text', text: 'ok' }], isError: false, value: null })
+      }
+      touch('read-nested-before-failure', join('sub', 'file.txt'))
+      const pending = await workspaceContextOf(agent)
+
+      fs.throwOnStat.add(join(root, '.git'))
+      touch('read-other-while-root-marker-fails', join('other', 'file.txt'))
+      await syncWorkspaceContext(ctx, agent)
+
+      expect(agent.inbox.nextStep.filter(message => message.source.kind === 'agent-instructions')).toEqual([pending])
+      expect(blocksText(pending.content)).toContain('pending nested rule')
     } finally {
       await ctx.fiber.dispose()
       await rm(dirname(root), { recursive: true, force: true })
