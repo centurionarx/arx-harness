@@ -98,19 +98,28 @@ export const PWSH_PROMPT_SETUP =
 export const PWSH_READLINE_SETUP =
   'if (Get-Module PSReadLine) { Set-PSReadLineOption -PredictionSource None -HistorySaveStyle SaveNothing }; '
 
+/** The setup source that precedes the quoted prompt literal, ending at its opening quote. */
+const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf(`'${CONTROLLED_PROMPT}'`) + 1)
+
 /**
- * Whether the last rendered line is the controlled prompt and nothing else.
- * The bootstrap echoes its own prompt function, whose source contains the
- * prompt text, and PSReadLine redraws that echo in place with cursor
- * movement rather than line breaks; a redraw stalled at the prompt literal
- * therefore ends with the prompt text in the middle of the echoed line,
- * while the shell prints its real prompt at the start of a line.
+ * Whether the last rendered line is the controlled prompt and nothing else,
+ * and is not the tail of the echoed prompt function. The bootstrap echoes its
+ * own prompt function, whose source contains the prompt text, and a redraw
+ * stalled at that literal ends with the prompt text: in the middle of the
+ * echoed line when the terminal wraps by cursor movement, as PSReadLine does,
+ * or at the start of a line when a CR or LF row break falls right before it.
+ * The shell prints its real prompt after the whole setup line, so the text
+ * before a real prompt never ends with the source that leads into the literal.
  * @param rendered - viewport or retained scrollback text.
- * @returns true when the trailing line, without trailing whitespace, is the controlled prompt.
+ * @returns true when the trailing line, without trailing whitespace, is the
+ *   controlled prompt and the text before it, without line breaks, does not
+ *   end with the echoed source that precedes the prompt literal.
  */
-function promptAtEnd(rendered: string): boolean {
+function promptIsLastLine(rendered: string): boolean {
   const trimmed = rendered.trimEnd()
-  return trimmed.slice(trimmed.lastIndexOf('\n') + 1) === CONTROLLED_PROMPT.trimEnd()
+  const lineStart = trimmed.lastIndexOf('\n') + 1
+  if (trimmed.slice(lineStart) !== CONTROLLED_PROMPT.trimEnd()) return false
+  return !trimmed.slice(0, lineStart).replaceAll('\n', '').endsWith(PROMPT_LITERAL_LEAD)
 }
 
 function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutionPolicy): string[] {
@@ -147,8 +156,9 @@ async function startupSession(
     // non-ASCII output. The banner-to-prompt gap can outlast the silence
     // bound, so the wait loops over follow-up sends until the controlled
     // prompt ends the rendered output (the viewport, or the retained
-    // scrollback when it landed between sends), bounded in total by the send
-    // timeout. The prompt must be the whole last line: the echoed setup line
+    // scrollback when it landed between sends); no follow-up send starts once
+    // the send timeout has elapsed since the first one. The prompt must be the whole last line and must not follow the
+    // echoed source that leads into the prompt literal: the echoed setup line
     // contains the prompt text and can stall mid-redraw ending at it. The
     // prompt marker is not required because a host that denies `[Console]::`
     // (the Windows read-only sandbox) prints the prompt without it.
@@ -167,7 +177,7 @@ async function startupSession(
       if (result.waitReason === 'timeout') throw new Error('PTY shell did not reach readiness before startup timeout')
       viewport = result.viewport
       const scrollback = session.read({ offset: 0, count: 20 }).text
-      if (promptAtEnd(viewport) || promptAtEnd(scrollback)) break
+      if (promptIsLastLine(viewport) || promptIsLastLine(scrollback)) break
       if (Date.now() - startedAt >= timeoutMs) {
         throw new Error('PTY shell did not reach readiness before startup timeout')
       }

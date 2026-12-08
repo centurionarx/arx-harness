@@ -351,14 +351,27 @@ describe('terminal-bash pwsh startup readiness', () => {
     const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
       shellPath: process.execPath,
-      // PSReadLine moves to the next row by cursor positioning, never by a
-      // line break: the echo in a failed CI motd spans several 160-column
+      // On the measured Linux host PSReadLine moves to the next row by cursor
+      // positioning: the echo in a failed CI motd spans several 160-column
       // rows per copy and holds no CR or LF.
       shellArgs: ['-e', stalledEchoShell('\x1b[2;1H')],
       cols: 'PS> '.length + setup.indexOf("'arx>") + 1,
     })
     const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
     expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('does not take the echo for the prompt when a CR LF row break leaves the prompt text on its own line', async () => {
+    const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell('\r\n')],
+      cols: 'PS> '.length + setup.indexOf("'arx>") + 1,
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/(?:^|\n)arx> $/)
+    expect(created.motd).not.toContain('[char]7)')
     await ctx.terminals.kill(agent, created.sessionId)
   }, 20_000)
 })

@@ -446,6 +446,39 @@ describe('BashTerminalBackend startup rollback', () => {
     expect(session.motd).toBe('\narx> ')
   })
 
+  it('keeps waiting when a row break leaves the echoed prompt text on its own line', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const echoLead = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf("'arx>") + 1)
+    const sends: TerminalSendRequest[] = []
+    const session = {
+      motd: '',
+      startSend: (request: TerminalSendRequest) => {
+        sends.push(request)
+        return {
+          done: Promise.resolve({
+            viewport: sends.length > 1 ? ' }\narx> ' : `PS> ${echoLead}\narx>`,
+            waitReason: 'inferred_idle' as const,
+            sessionStatus: { kind: 'running' as const }, truncated: false,
+          }),
+          readOutput: () => ({ delta: '', truncated: false }),
+          cancel: () => false,
+        }
+      },
+      read: () => ({ text: `PS> ${echoLead}\narx>`, totalLines: 2, lineBegin: 0, lineEnd: 2, truncated: false }),
+    } as unknown as LocalPtySession
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(2)
+    expect(session.motd).toBe(' }\narx> ')
+  })
+
   it('bounds the whole pwsh bootstrap by the send timeout and writes the setup once', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
