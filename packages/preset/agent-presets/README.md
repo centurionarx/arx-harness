@@ -98,7 +98,7 @@ The roots are resolved once, when the service is constructed. A root set that ch
 
 `includeUserRoot: false` mounts a roster over `roots` alone. A deployment that confines presets to its own directories needs it, and so does any test pinning an exact roster — otherwise the machine's real `<arxHome>` decides what the roster contains.
 
-The SHIPPED root stays an assembly fact: it sits beside the installed app's own config, a path only that app can resolve.
+The SHIPPED root stays an assembly fact: it sits beside the installed app's own config, a path only that app can resolve. The `arx` launcher places it before the roots every patch layer configures, so a shared directory named in `cordis.patch.yml` is scanned after the shipped root.
 
 ### The default preset is a user setting
 

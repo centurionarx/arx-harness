@@ -16,7 +16,6 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FiberState, type Context } from '@arx-ai/cordis'
 import type { PatchOptions } from '@arx-ai/cordis-plugin-include'
-import type { EntryOptions } from '@arx-ai/cordis-plugin-loader'
 import {
   boot,
   composeEntries,
@@ -52,6 +51,9 @@ export function homePatchPath(): string {
 
 /** Absolute path of this arx installation's package.json (both anchors: src/ and lib/ sit one level under apps/cli). */
 export const INSTALL_ANCHOR = fileURLToPath(new URL('../package.json', import.meta.url))
+
+/** The preset roster row id the shipped preset root is patched onto. */
+const AGENT_PRESETS_ROW_ID = 'agent-presets'
 
 /** The session-telemetry row id the ARX_TELEMETRY_DISABLED switch targets. */
 const TELEMETRY_ROW_ID = 'session-telemetry-otel'
@@ -102,34 +104,69 @@ export function prepareProfile(name: string, userLayer = true): Profile {
   return profile
 }
 
-/** One profile's patch layers (application order) and the row index of its pre-flag composition. */
-interface ComposedProfile {
+/** One profile's source patch layers and the launcher switches over them. */
+export interface ComposedProfile {
   profile: Profile
   /** Bundle layers concatenated — the part below the user layers on a live reload. */
   bundlePatches: PatchOptions[]
   /** The home-level user layer (`$ARX_HOME/cordis.patch.yml`), applied after the profile's own. */
   homePatches: PatchOptions[]
-  /** Layers above the user layers on a live reload: `--patch` overlays and the telemetry switch. */
+  /** `--patch` overlays, in argv order; above the user layers on a live reload. */
   overlays: PatchOptions[]
-  /**
-   * id → row of the composed tree (bundles + user layers + overlays), for the
-   * launcher's own row checks.
-   */
-  rows: ReadonlyMap<string, EntryOptions>
-}
-
-/** The full patch stack of one composed profile, in application order. */
-function allPatches(composed: ComposedProfile): PatchOptions[] {
-  return [
-    ...composed.bundlePatches,
-    ...composed.profile.patches,
-    ...composed.homePatches,
-    ...composed.overlays,
-  ]
+  /** Launcher switches applied last on every generation: the telemetry switch when it applies. */
+  switches: PatchOptions[]
 }
 
 /**
- * Load `name` and compose its effective patch stack: bundle layers in
+ * Add the shipped preset root to the roster row that `layers` compose. A
+ * patch by id replaces the row's whole `config`, so the patch carries the
+ * composed config with the shipped root placed before every configured root:
+ * roots configured by any layer stay scanned, and the shipped root keeps
+ * winning a duplicate id. A composition without the roster row, or whose
+ * `roots` is not a list, gets no patch, so the roster's own schema reports
+ * the misconfiguration.
+ * @param layers - the source patch layers of one generation, in application order.
+ * @param shippedRoot - the shipped preset directory.
+ * @returns the roster patch, or `undefined` when none applies.
+ */
+export function resolveAgentPresetsPatch(
+  layers: readonly PatchOptions[][],
+  shippedRoot: string = SHIPPED_PRESET_ROOT,
+): PatchOptions | undefined {
+  const row = composeEntries(layers).find(entry => entry.id === AGENT_PRESETS_ROW_ID)
+  if (row === undefined) return undefined
+  const config = (row.config ?? {}) as Record<string, unknown>
+  const roots: unknown = config['roots'] ?? []
+  if (!Array.isArray(roots)) return undefined
+  return {
+    id: AGENT_PRESETS_ROW_ID,
+    config: { ...config, roots: [{ path: shippedRoot, trust: 'system' }, ...roots as unknown[]] },
+  }
+}
+
+/**
+ * The patch stack of one generation, in application order: bundle layers,
+ * the given user layers, `--patch` overlays, the roster patch derived from
+ * those layers, then the launcher switches. The boot passes the user layers
+ * it parsed; a live reload passes fresh reads, so the roster patch follows a
+ * user edit instead of restoring the boot-time roster config.
+ * @param composed - the composed profile.
+ * @param profilePatches - the profile's own `cordis.patch.yml` layer.
+ * @param homePatches - the home-level user layer.
+ * @returns the patches to apply over the empty root config.
+ */
+export function profilePatchStack(
+  composed: ComposedProfile,
+  profilePatches: PatchOptions[],
+  homePatches: PatchOptions[],
+): PatchOptions[] {
+  const layers = [composed.bundlePatches, profilePatches, homePatches, composed.overlays]
+  const roster = resolveAgentPresetsPatch(layers)
+  return [...layers.flat(), ...roster === undefined ? [] : [roster], ...composed.switches]
+}
+
+/**
+ * Load `name` and compose its source patch layers: bundle layers in
  * `arx.profile.bundles` order (the base bundle gates the shell stacks by
  * platform on its own rows), the profile's user layer, the home-level user
  * layer (`$ARX_HOME/cordis.patch.yml` — machine-local preferences that apply
@@ -137,9 +174,9 @@ function allPatches(composed: ComposedProfile): PatchOptions[] {
  * then the telemetry switch.
  * @param name - the profile name.
  * @param patchFiles - `--patch` overlay paths, in argv order.
- * @returns the profile, its patch layers, and the composed row index.
+ * @returns the profile, its patch layers, and the launcher switches.
  */
-function composeProfile(
+export function composeProfile(
   name: string,
   patchFiles: readonly string[],
 ): ComposedProfile {
@@ -147,27 +184,16 @@ function composeProfile(
   const homePatches = loadOptionalPatches(NAME, homePatchPath()) ?? []
   const overlays = patchFiles.flatMap(file => loadOverlayPatches(NAME, resolve(file)))
   const bundlePatches = profile.layers.flatMap(layer => layer.patches)
-  const rows = new Map<string, EntryOptions>()
-  for (const row of composeEntries([bundlePatches, profile.patches, homePatches, overlays])) {
-    if (typeof row.id === 'string') rows.set(row.id, row)
+  const hasTelemetryRow = composeEntries([bundlePatches, profile.patches, homePatches, overlays])
+    .some(row => row.id === TELEMETRY_ROW_ID)
+  const telemetryPatch = resolveTelemetryPatch(process.env.ARX_TELEMETRY_DISABLED, hasTelemetryRow)
+  return {
+    profile,
+    bundlePatches,
+    homePatches,
+    overlays,
+    switches: telemetryPatch === undefined ? [] : [telemetryPatch],
   }
-  const composedOverlays = [...overlays]
-  // The SHIPPED root is the part of the roster only this app can resolve: it
-  // sits beside this app's own config, in both the source and built layouts.
-  // The writable root the roster appends is `arx-agent-presets`' own, so a
-  // launcher that never reaches this patch still finds a person's presets.
-  if (rows.has('agent-presets')) {
-    composedOverlays.push({
-      id: 'agent-presets',
-      config: {
-        ...(rows.get('agent-presets')?.config ?? {}) as Record<string, unknown>,
-        roots: [{ path: SHIPPED_PRESET_ROOT, trust: 'system' }],
-      },
-    })
-  }
-  const telemetryPatch = resolveTelemetryPatch(process.env.ARX_TELEMETRY_DISABLED, rows.has(TELEMETRY_ROW_ID))
-  if (telemetryPatch !== undefined) composedOverlays.push(telemetryPatch)
-  return { profile, bundlePatches, homePatches, overlays: composedOverlays, rows }
 }
 
 /** Options for {@link runProfile}. */
@@ -245,15 +271,15 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   // objects in place. Reusing one parsed patch object across applications
   // would bake a user override into the bundle's in-memory insert row, so
   // removing the override could never revert the row to the bundle default.
-  const composeLive = (): PatchOptions[] => structuredClone([
-    ...composed.bundlePatches,
-    ...loadOptionalPatches(NAME, composed.profile.patchPath) ?? [],
-    ...loadOptionalPatches(NAME, homePatchPath()) ?? [],
-    ...composed.overlays,
-  ])
+  const composeLive = (): PatchOptions[] => structuredClone(profilePatchStack(
+    composed,
+    loadOptionalPatches(NAME, composed.profile.patchPath) ?? [],
+    loadOptionalPatches(NAME, homePatchPath()) ?? [],
+  ))
   // Cloned for the same insert-aliasing reason as composeLive: the boot
   // application must not mutate the objects later reloads recompose from.
-  const ctx = await boot(NAME, rootConfig, structuredClone(allPatches(composed)), (hostCtx) => {
+  const bootPatches = profilePatchStack(composed, composed.profile.patches, composed.homePatches)
+  const ctx = await boot(NAME, rootConfig, structuredClone(bootPatches), (hostCtx) => {
     app.current = hostCtx
     // Before any config-tree entry mounts, so plugins resolve all launch-time
     // environment values from the same immutable provenance snapshot.

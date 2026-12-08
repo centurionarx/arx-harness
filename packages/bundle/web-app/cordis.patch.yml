@@ -516,8 +516,8 @@
 # as shell access because a preset IS a composition.
 #
 # Only the SHIPPED root is an assembly fact: it sits beside the installed app's
-# own config, so `apps/cli`'s `composeProfile` resolves and patches it in — the
-# same treatment `distIndex` gets on the webserver row. The writable root is
+# own config, so `apps/cli`'s `profilePatchStack` places it before the roots
+# every layer configures here or in `cordis.patch.yml`. The writable root is
 # `arx-agent-presets`' own default (`includeUserRoot`), so a composition that
 # never reaches that patch still finds a person's presets.
 - insert:
