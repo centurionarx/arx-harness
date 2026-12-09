@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-invariants",
   "description": "Registry service for package-owned arx Harness runtime invariants",
-  "version": "1.0.111",
+  "version": "1.0.112",
   "publishConfig": {
     "access": "public"
   },
