@@ -94,16 +94,18 @@ async function harness(
  */
 async function waitForScrollback(
   read: () => string,
-  expected: string,
+  expected: string | RegExp,
   timeoutMs = 10_000,
 ): Promise<string> {
+  const holds = (text: string): boolean => typeof expected === 'string' ? text.includes(expected) : expected.test(text)
   const deadline = Date.now() + timeoutMs
   let text = read()
-  while (!text.includes(expected) && Date.now() < deadline) {
+  while (!holds(text) && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 10))
     text = read()
   }
-  expect(text).toContain(expected)
+  if (typeof expected === 'string') expect(text).toContain(expected)
+  else expect(text).toMatch(expected)
   return text
 }
 
@@ -200,26 +202,62 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     await ctx.terminals.kill(agent, created.sessionId)
   }, 10_000)
 
-  it('signals a foreground command and kills a TERM-ignoring background descendant', async () => {
-    const { ctx, agent } = await harness('danger-full-access')
+  // The send after an interrupt may settle on silence before bash prints its
+  // delayed post-SIGINT prompt and runs the queued line (issue #240), so the
+  // child pid is read from the retained scrollback, not the send's viewport.
+  // The delay is whole seconds because macOS bash 3.2 rejects a fractional `read -t`.
+  async function signalThenKillBackgroundDescendant(postInterruptPromptDelaySeconds?: number): Promise<void> {
+    const { ctx, root, agent } = await harness('danger-full-access')
     const created = await ctx.terminals.spawn(agent, { type: 'shell' })
+    if (postInterruptPromptDelaySeconds !== undefined) {
+      // A builtin read on an idle FIFO delays the prompt after an interrupted
+      // command (status 130) without starting a foreground child, so bash keeps
+      // the terminal foreground.
+      const fifo = join(root, 'prompt-delay.fifo')
+      await ctx.terminals.startSend(agent, created.sessionId, {
+        text: `mkfifo "${fifo}"; exec 9<>"${fifo}"; PROMPT_COMMAND='status=$?; if [ "$status" = 130 ]; then read -t ${postInterruptPromptDelaySeconds} -u 9; fi; (exit $status); '"$PROMPT_COMMAND"`,
+        submit: true,
+      }).done
+    }
 
     const foreground = ctx.terminals.startSend(agent, created.sessionId, { text: 'sleep 60', submit: true })
     await new Promise(resolve => setTimeout(resolve, 50))
     expect((await ctx.terminals.signal(agent, created.sessionId, 'SIGINT')).delivered).toBe(true)
     expectReadyForNextSend((await foreground.done).waitReason)
 
-    const background = ctx.terminals.startSend(agent, created.sessionId, {
+    const background = await ctx.terminals.startSend(agent, created.sessionId, {
       text: 'sh -c \'trap "" TERM; sleep 60\' & echo CHILD=$!',
       submit: true,
-    })
-    const output = (await background.done).viewport
-    const child = /CHILD=(\d+)/.exec(output)?.[1]
-    expect(child).toBeDefined()
-    const pid = Number(child)
-    expect(() => process.kill(pid, 0)).not.toThrow()
-    await ctx.terminals.kill(agent, created.sessionId)
-    expect(() => process.kill(pid, 0)).toThrow()
+    }).done
+    // The delayed case only reproduces the issue when the send settles before the shell runs the line.
+    if (postInterruptPromptDelaySeconds !== undefined) expect(background.waitReason).toBe('inferred_idle')
+    const childLine = /CHILD=(\d+)\r?\n/
+    const scrollback = await waitForScrollback(
+      () => ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 100 }).text,
+      childLine,
+      5_000,
+    )
+    const pid = Number(childLine.exec(scrollback)?.[1])
+    try {
+      expect(() => process.kill(pid, 0)).not.toThrow()
+      await ctx.terminals.kill(agent, created.sessionId)
+      expect(() => process.kill(pid, 0)).toThrow()
+    } catch (error: unknown) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch (_alreadyReaped) {
+        // The child may already be gone; the original assertion failure is rethrown below.
+      }
+      throw error
+    }
+  }
+
+  it('signals a foreground command and kills a TERM-ignoring background descendant', async () => {
+    await signalThenKillBackgroundDescendant()
+  }, 10_000)
+
+  it('collects the background descendant pid when the post-SIGINT prompt arrives late', async () => {
+    await signalThenKillBackgroundDescendant(1)
   }, 10_000)
 
   it('quiesces a disowned same-session descendant after the shell exits naturally', async () => {
