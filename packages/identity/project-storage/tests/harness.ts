@@ -12,8 +12,8 @@ import ProjectStorage from '../src/index.ts'
 import * as ProjectStorageHttp from '../src/http.ts'
 import IsolatedRuntime from '../../../host/isolated-project-runtime/src/index.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
-export const FIXTURE_CREDENTIAL = 'ARX_SUPERVISOR_FIXTURE_KEY'
 import { FIXTURE_EXCHANGE_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
+export const FIXTURE_CREDENTIAL = 'ARX_SUPERVISOR_FIXTURE_KEY'
 export { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 export async function storageHarness(options: { endpoint?: string
   http?: boolean

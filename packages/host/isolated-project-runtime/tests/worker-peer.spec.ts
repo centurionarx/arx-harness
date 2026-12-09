@@ -10,6 +10,7 @@ import { MessageId, freezeMessage } from '@arx-ai/arx-llm'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
+import { FIXTURE_EXCHANGE_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import OwnedWorkerPersistence from '../src/worker-persistence.ts'
 import type { WorkerPersistenceConfig } from '../src/worker-persistence.ts'
@@ -57,7 +58,7 @@ describe('native worker provider over a real private broker transport', () => {
   beforeAll(async () => {
     supervisor = await supervisorFixture()
     // Every worker in a test shares the lease of the prompt held in beforeEach. A unary dispatch ends at
-    // requestTimeoutMs, so the window matches the CI test timeout instead of the harness default, 5 seconds outside a lane budget.
+    // requestTimeoutMs; 30 s keeps that window at the CI case budget off the lane as well, where the harness default is 5 s.
     h = await storageHarness({ endpoint: supervisor.endpoint, readyUsers: 1, runtimeConfig: { requestTimeoutMs: 30000 } })
     own = await seed()
     peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
@@ -87,7 +88,7 @@ describe('native worker provider over a real private broker transport', () => {
   })
   function config(extra: Partial<WorkerPersistenceConfig> = {}): WorkerPersistenceConfig {
     return { controlOrigin: origin, workerId: randomUUID(), ...own.scope, volumePath: own.provision.volumePath,
-      fixtureLoopback: true, requestTimeoutMs: 5000, maxResponseBytes: 16384, rawPageBytes: 400, ...extra }
+      fixtureLoopback: true, requestTimeoutMs: FIXTURE_EXCHANGE_TIMEOUT_MS, maxResponseBytes: 16384, rawPageBytes: 400, ...extra }
   }
   async function worker(extra: Partial<WorkerPersistenceConfig> = {}) {
     const fixture = await identityHarness({ extraPlugins: [
