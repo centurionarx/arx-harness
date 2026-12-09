@@ -298,7 +298,7 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
   }, 35_000)
 })
 
-/** The real prompt as PSReadLine prints it on Linux: right after the echo, no line break. */
+/** A marker prompt printed right after the echo with no line break, which only the marker proof accepts. */
 const GLUED_MARKER_PROMPT = " ' }\x1b]133;D;0\x07arx> "
 /** The real prompt on a host that denies `[Console]::`: no marker, on its own CR LF row. */
 const MARKERLESS_LINE_PROMPT = " ' }\r\narx> "
@@ -342,10 +342,11 @@ setInterval(() => {}, 1 << 30)
 
 /**
  * Source of a pwsh stand-in that echoes the submitted setup line and runs it
- * on Enter number `runsOnEnter`. Accepting a line writes a line break, so a
- * setup accepted on its own Enter is followed by one at once, while a setup
- * left for the second Enter stays an echo with nothing after it, as real pwsh
- * on Linux was measured to do. The run prints the marker prompt `runDelayMs`
+ * on Enter number `runsOnEnter`. It models accepting a line as writing a
+ * line break, which is inferred for pwsh rather than measured, so a setup
+ * accepted on its own Enter is followed by one at once, while a setup left
+ * for the second Enter stays an echo with nothing after it, as real pwsh on
+ * Linux was measured to do. The run prints the marker prompt `runDelayMs`
  * after the accepting Enter; every later Enter prints an empty prompt line,
  * after the run's prompt when it arrives before the run ends.
  * The PTY line discipline turns an Enter written before the stand-in switches

@@ -540,6 +540,25 @@ describe('BashTerminalBackend startup rollback', () => {
     expect(sends.map(send => send.submit)).toEqual([true, true, false])
   })
 
+  it('presses no Enter on a stalled echo once a marker has arrived after the setup write', async () => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const echo = `PS> ${ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP}`
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => index > 0
+      ? { viewport: '\narx> ', waitReason: 'stdin_read' }
+      : { viewport: echo, waitReason: 'inferred_idle', marker: true })
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends.map(send => send.submit)).toEqual([true, false])
+  })
+
   it('stops pressing Enter once a prompt marker has arrived after the setup write', async () => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)

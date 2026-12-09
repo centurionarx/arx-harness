@@ -109,8 +109,8 @@ const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf
  * one of two proofs must hold. With a prompt marker received since the setup
  * write, the installed prompt function has run: under the default
  * `-NoProfile` arguments nothing else writes the marker, the echo carries it
- * only as printable source, and PSReadLine on Linux prints the real prompt
- * right after the echo with no line break, moving the cursor instead.
+ * only as printable source, so the trailing prompt is accepted wherever it
+ * falls relative to the echo.
  * Without a marker, the prompt must be the whole last line and the text
  * before it, with line breaks removed, must not end with the setup source
  * that leads into the prompt literal. That proof serves a host that prints
@@ -199,12 +199,14 @@ async function startupSession(
     let viewport = ''
     for (;;) {
       if (!setupSent) markersBeforeSetup = session.promptMarkers
-      // Real pwsh on Linux can echo the whole setup line and stop there,
-      // without the line break that accepting it writes, until a later Enter.
-      // A follow-up presses Enter only in that state: no marker since the
-      // setup write and retained output ending exactly at the echoed setup
-      // source. An accepted setup, even a slow one, is followed by a line
-      // break, so no extra Enter can queue an empty command behind it.
+      // Real pwsh on Linux was measured to echo the whole setup line with
+      // nothing after it and run it only on a later Enter. A follow-up
+      // presses Enter only in that state: no marker since the setup write
+      // and retained output ending exactly at the echoed setup source.
+      // Accepting a line is inferred, not measured, to write a line break
+      // after the echo, which keeps an accepted but slow setup from drawing
+      // an extra Enter; an accept whose line break is itself delayed past
+      // the silence bound looks like the stall and still draws one.
       const pressEnter = !setupSent
         || (session.promptMarkers === markersBeforeSetup && retained.endsWith(PWSH_PROMPT_SETUP))
       const operation = session.startSend({
