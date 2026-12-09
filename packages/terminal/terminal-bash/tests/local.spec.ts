@@ -15,6 +15,8 @@ import SandboxPolicyService from '@arx-ai/arx-sandbox-policy'
 import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
 import { resolvePwshPath } from '@arx-ai/arx-pwsh-local/src/resolve.ts'
 import * as ptyLocal from '@arx-ai/arx-terminal-bash'
+import { PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from '@arx-ai/arx-terminal-bash'
+import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -52,6 +54,7 @@ async function harness(
   mode: 'danger-full-access' | 'workspace-write',
   timing: { idleSilenceMs?: number; handoffGraceMs?: number; timeoutMs?: number } = {},
   dialect: 'bash' | 'pwsh' = 'bash',
+  overrides: { shellPath?: string; shellArgs?: string[]; cols?: number } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'arx-pty-local-'))
   roots.push(root)
@@ -64,6 +67,7 @@ async function harness(
   await ctx.plugin(LocalSubprocessRuntime)
   const fiber = await ctx.plugin(ptyLocal, {
     shellDialect: dialect,
+    ...overrides,
     pollIntervalMs: 10,
     exactProbeAfterMs: 20,
     idleSilenceMs: timing.idleSilenceMs ?? 250,
@@ -90,16 +94,18 @@ async function harness(
  */
 async function waitForScrollback(
   read: () => string,
-  expected: string,
+  expected: string | RegExp,
   timeoutMs = 10_000,
 ): Promise<string> {
+  const holds = (text: string): boolean => typeof expected === 'string' ? text.includes(expected) : expected.test(text)
   const deadline = Date.now() + timeoutMs
   let text = read()
-  while (!text.includes(expected) && Date.now() < deadline) {
+  while (!holds(text) && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 10))
     text = read()
   }
-  expect(text).toContain(expected)
+  if (typeof expected === 'string') expect(text).toContain(expected)
+  else expect(text).toMatch(expected)
   return text
 }
 
@@ -196,26 +202,62 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     await ctx.terminals.kill(agent, created.sessionId)
   }, 10_000)
 
-  it('signals a foreground command and kills a TERM-ignoring background descendant', async () => {
-    const { ctx, agent } = await harness('danger-full-access')
+  // The send after an interrupt may settle on silence before bash prints its
+  // delayed post-SIGINT prompt and runs the queued line (issue #240), so the
+  // child pid is read from the retained scrollback, not the send's viewport.
+  // The delay is whole seconds because macOS bash 3.2 rejects a fractional `read -t`.
+  async function signalThenKillBackgroundDescendant(postInterruptPromptDelaySeconds?: number): Promise<void> {
+    const { ctx, root, agent } = await harness('danger-full-access')
     const created = await ctx.terminals.spawn(agent, { type: 'shell' })
+    if (postInterruptPromptDelaySeconds !== undefined) {
+      // A builtin read on an idle FIFO delays the prompt after an interrupted
+      // command (status 130) without starting a foreground child, so bash keeps
+      // the terminal foreground.
+      const fifo = join(root, 'prompt-delay.fifo')
+      await ctx.terminals.startSend(agent, created.sessionId, {
+        text: `mkfifo "${fifo}"; exec 9<>"${fifo}"; PROMPT_COMMAND='status=$?; if [ "$status" = 130 ]; then read -t ${postInterruptPromptDelaySeconds} -u 9; fi; (exit $status); '"$PROMPT_COMMAND"`,
+        submit: true,
+      }).done
+    }
 
     const foreground = ctx.terminals.startSend(agent, created.sessionId, { text: 'sleep 60', submit: true })
     await new Promise(resolve => setTimeout(resolve, 50))
     expect((await ctx.terminals.signal(agent, created.sessionId, 'SIGINT')).delivered).toBe(true)
     expectReadyForNextSend((await foreground.done).waitReason)
 
-    const background = ctx.terminals.startSend(agent, created.sessionId, {
+    const background = await ctx.terminals.startSend(agent, created.sessionId, {
       text: 'sh -c \'trap "" TERM; sleep 60\' & echo CHILD=$!',
       submit: true,
-    })
-    const output = (await background.done).viewport
-    const child = /CHILD=(\d+)/.exec(output)?.[1]
-    expect(child).toBeDefined()
-    const pid = Number(child)
-    expect(() => process.kill(pid, 0)).not.toThrow()
-    await ctx.terminals.kill(agent, created.sessionId)
-    expect(() => process.kill(pid, 0)).toThrow()
+    }).done
+    // The delayed case only reproduces the issue when the send settles before the shell runs the line.
+    if (postInterruptPromptDelaySeconds !== undefined) expect(background.waitReason).toBe('inferred_idle')
+    const childLine = /CHILD=(\d+)\r?\n/
+    const scrollback = await waitForScrollback(
+      () => ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 100 }).text,
+      childLine,
+      5_000,
+    )
+    const pid = Number(childLine.exec(scrollback)?.[1])
+    try {
+      expect(() => process.kill(pid, 0)).not.toThrow()
+      await ctx.terminals.kill(agent, created.sessionId)
+      expect(() => process.kill(pid, 0)).toThrow()
+    } catch (error: unknown) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch (_alreadyReaped) {
+        // The child may already be gone; the original assertion failure is rethrown below.
+      }
+      throw error
+    }
+  }
+
+  it('signals a foreground command and kills a TERM-ignoring background descendant', async () => {
+    await signalThenKillBackgroundDescendant()
+  }, 10_000)
+
+  it('collects the background descendant pid when the post-SIGINT prompt arrives late', async () => {
+    await signalThenKillBackgroundDescendant(1)
   }, 10_000)
 
   it('quiesces a disowned same-session descendant after the shell exits naturally', async () => {
@@ -292,6 +334,177 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     expectReadyForNextSend((await after.done).waitReason)
     await ctx.terminals.kill(agent, created.sessionId)
   }, 35_000)
+})
+
+/** A marker prompt printed right after the echo with no line break, which only the marker proof accepts. */
+const GLUED_MARKER_PROMPT = " ' }\x1b]133;D;0\x07arx> "
+/** The real prompt on a host that denies `[Console]::`: no marker, on its own CR LF row. */
+const MARKERLESS_LINE_PROMPT = " ' }\r\narx> "
+
+/**
+ * Source of a pwsh stand-in that reproduces PSReadLine stalling mid-redraw: it
+ * echoes the submitted setup line only up to the quoted prompt literal inside
+ * the prompt function, stays silent past the readiness silence bound, then
+ * writes `after` when it is not null. With `wrap`, the echo also crosses a
+ * terminal row exactly between the quote and the prompt text: the stand-in
+ * writes `wrap` there when the PTY width puts the row break at that column,
+ * and refuses to echo at all otherwise, so the case cannot pass on an
+ * unforced width.
+ */
+function stalledEchoShell(after: string | null, wrap?: string): string {
+  return `
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+const prompt = 'PS> '
+const wrap = ${JSON.stringify(wrap ?? null)}
+const after = ${JSON.stringify(after)}
+process.stdout.write(prompt)
+let input = ''
+let echoed = false
+process.stdin.on('data', (chunk) => {
+  input += chunk.toString('utf8')
+  const at = input.indexOf("'arx>")
+  if (echoed || at < 0) return
+  echoed = true
+  let echo = input.slice(0, at + 5)
+  if (wrap !== null) {
+    const cut = process.stdout.columns - prompt.length
+    if (cut !== at + 1) return
+    echo = echo.slice(0, cut) + wrap + echo.slice(cut)
+  }
+  process.stdout.write(echo)
+  if (after !== null) setTimeout(() => { process.stdout.write(after) }, 1_000)
+})
+setInterval(() => {}, 1 << 30)
+`
+}
+
+/**
+ * Source of a pwsh stand-in that echoes the submitted setup line and runs it
+ * on Enter number `runsOnEnter`. It models accepting a line as writing a
+ * line break, which is inferred for pwsh rather than measured, so a setup
+ * accepted on its own Enter is followed by one at once, while a setup left
+ * for the second Enter stays an echo with nothing after it, as real pwsh on
+ * Linux was measured to do. The run prints the marker prompt `runDelayMs`
+ * after the accepting Enter; every later Enter prints an empty prompt line,
+ * after the run's prompt when it arrives before the run ends.
+ * The PTY line discipline turns an Enter written before the stand-in switches
+ * to raw mode into a line feed, so a line feed also counts as Enter.
+ */
+function enterCountingShell(runsOnEnter: 1 | 2, runDelayMs: number): string {
+  return `
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdout.write('PS> ')
+const runsOnEnter = ${runsOnEnter}
+const prompt = '\\x1b]133;D;0\\x07arx> '
+let input = ''
+let enters = 0
+let ran = false
+let pending = 0
+process.stdin.on('data', (chunk) => {
+  input += chunk.toString('utf8')
+  for (let at = input.search(/[\\r\\n]/); at >= 0; at = input.search(/[\\r\\n]/)) {
+    const line = input.slice(0, at)
+    input = input.slice(at + 1)
+    enters += 1
+    if (enters === 1) process.stdout.write(line)
+    if (enters === runsOnEnter) {
+      process.stdout.write('\\r\\n')
+      setTimeout(() => {
+        ran = true
+        process.stdout.write(prompt + ('\\r\\n' + prompt).repeat(pending))
+      }, ${runDelayMs})
+    } else if (enters > runsOnEnter) {
+      if (ran) process.stdout.write('\\r\\n' + prompt)
+      else pending += 1
+    }
+  }
+})
+setInterval(() => {}, 1 << 30)
+`
+}
+
+describe('terminal-bash pwsh startup readiness', () => {
+  const timing = { idleSilenceMs: 300, handoffGraceMs: 300, timeoutMs: 8_000 }
+  const setup = ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP
+  const cutBeforePromptText = 'PS> '.length + setup.indexOf("'arx>") + 1
+
+  it('presses Enter again when the shell echoes the setup line without running it', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', enterCountingShell(2, 0)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('presses no extra Enter while an accepted setup line is still running', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', enterCountingShell(1, 1_000)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    // An extra Enter would have printed an empty prompt line after the run's prompt.
+    const scrollback = ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 20 }).text
+    expect(scrollback.match(/(?:^|\n)arx> /g)).toHaveLength(1)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('waits past an echo stalled at the prompt text for the marker prompt glued to the echo', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('waits for the marker prompt when a cursor-positioned row break falls right before the prompt text', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      // On the measured Linux host PSReadLine moves to the next row by cursor
+      // positioning: the echo in a failed CI motd spans several 160-column
+      // rows per copy and holds no CR or LF.
+      shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT, '\x1b[2;1H')],
+      cols: cutBeforePromptText,
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('waits for the marker prompt when a CR LF row break leaves the prompt text on its own line', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT, '\r\n')],
+      cols: cutBeforePromptText,
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/arx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
+
+  it('rejects an echo cut by a CR LF row break before the prompt text when no prompt follows', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', { ...timing, timeoutMs: 2_000 }, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell(null, '\r\n')],
+      cols: cutBeforePromptText,
+    })
+    await expect(ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root }))
+      .rejects.toThrow('did not reach readiness before startup timeout')
+  }, 20_000)
+
+  it('accepts a marker-less prompt on its own line after the stalled echo', async () => {
+    const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
+      shellPath: process.execPath,
+      shellArgs: ['-e', stalledEchoShell(MARKERLESS_LINE_PROMPT)],
+    })
+    const created = await ctx.terminals.spawn(agent, { type: 'shell', name: 'main', cwd: root })
+    expect(created.motd).toMatch(/\narx> $/)
+    await ctx.terminals.kill(agent, created.sessionId)
+  }, 20_000)
 })
 
 const hasPwsh = spawnSync(

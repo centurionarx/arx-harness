@@ -1,0 +1,1 @@
+User-global snapshot instruction.

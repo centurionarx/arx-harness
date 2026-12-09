@@ -14,7 +14,8 @@
           persistenceRoot: !!js process.env.ARX_SNAPSHOT_SESSIONS_ROOT ?? './.sessions'
           persistenceCompression: !!js "process.env.ARX_SNAPSHOT === undefined ? 'zstd' : 'none'"
           workspaceContext:
-            maxBytes: 65536
+            userGlobalMaxBytes: 65536
+            projectMaxBytes: 65536
             arxHome: !!js process.cwd() + '/.arx'
             projectRootMarkers:
               - .arx-project

@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, utimes, writeFile } from 'node:fs/promises'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFile, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { afterAll } from 'vitest'
 import {
   defineAcpSnapshotSuite,
   type Scenario,
@@ -41,6 +43,7 @@ const CODE_MODE_IMAGE_CONFIG = fileURLToPath(new URL('../code-mode-image.cordis.
 const CODE_MODE_WORKSPACE_CONTEXT_CONFIG = fileURLToPath(new URL('../code-mode-workspace-context.cordis.yml', import.meta.url))
 const BOTH_MODE_CONFIG = fileURLToPath(new URL('../both-mode.cordis.yml', import.meta.url))
 const WORKSPACE_CONTEXT_CONFIG = fileURLToPath(new URL('../agent-instructions.cordis.yml', import.meta.url))
+const CHAIN_LIMITS_CONFIG = fileURLToPath(new URL('../agent-instructions-chain-limits.cordis.yml', import.meta.url))
 const ADVANCED_CONFIG = fileURLToPath(new URL('../advanced.cordis.yml', import.meta.url))
 const FS_CONFIG = fileURLToPath(new URL('../fs.cordis.yml', import.meta.url))
 const SESSION_QUERY_CONFIG = fileURLToPath(new URL('../session-query.cordis.yml', import.meta.url))
@@ -95,6 +98,25 @@ async function prepareDelimiterPathWorkspace(cwd: string): Promise<void> {
     writeFile(join(dir, 'AGENTS.md'), 'Delimiter path snapshot instruction.\n'),
     writeFile(join(dir, 'task.txt'), 'delimiter path snapshot task\n'),
   ])
+}
+
+/**
+ * Directory above the generated cwd of the root-marker scenario. It holds a
+ * project marker and an instruction file, so a root search that continued past
+ * the cwd would select it and load that file. The scenario table needs the path
+ * when this file is collected, so each run creates its own directory and
+ * removes it after the suite.
+ */
+const ANCESTOR_PROJECT = mkdtempSync(join(tmpdir(), 'acp-snap-ancestor-'))
+afterAll(() => {
+  rmSync(ANCESTOR_PROJECT, { recursive: true, force: true })
+})
+writeFileSync(join(ANCESTOR_PROJECT, '.arx-project'), 'ancestor project marker\n')
+writeFileSync(join(ANCESTOR_PROJECT, 'AGENTS.md'), 'Ancestor project snapshot instruction.\n')
+
+/** Make the cwd marker a symlink to itself, so its probe fails with ELOOP instead of ENOENT. */
+async function prepareUnavailableRootMarkerWorkspace(cwd: string): Promise<void> {
+  await symlink('.arx-project', join(cwd, '.arx-project'))
 }
 
 /**
@@ -269,6 +291,16 @@ const SCENARIOS: Scenario[] = [
     configPath: BACKGROUND_TASK_ADMISSION_CONFIG,
     posixOnly: true,
   },
+  // Authored keyless replay: four independent background jobs started in one
+  // turn settle one second apart while the agent is idle, and each settlement
+  // opens its own turn under the default completion-wake depth limit.
+  {
+    name: 'background-job-wake-fanout',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    posixOnly: true,
+  },
   // The pwsh overlay (pwsh.cordis.yml / pwsh.cordis.snapshot.yml) swaps the
   // bundle's bash tool for the PowerShell twin, so its header class pins its
   // own prompt/tool sidecars and a recorded transcript.
@@ -432,6 +464,30 @@ const SCENARIOS: Scenario[] = [
     configPath: WORKSPACE_CONTEXT_CONFIG,
     prepareWorkspace: prepareDelimiterPathWorkspace,
     posixOnly: true,
+  },
+  // The cwd marker probe fails with ELOOP below a directory that holds a marker
+  // and an AGENTS.md. The transcript carries the cwd instruction file only.
+  {
+    name: 'agent-instructions-root-marker-unavailable',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    headerClass: 'agent-instructions',
+    configPath: WORKSPACE_CONTEXT_CONFIG,
+    prepareWorkspace: prepareUnavailableRootMarkerWorkspace,
+    workspaceParent: ANCESTOR_PROJECT,
+    posixOnly: true,
+  },
+  // A project AGENTS.md larger than projectMaxBytes beside a user-global file:
+  // the transcript keeps the complete user-global section and truncates the
+  // project file under its own limit.
+  {
+    name: 'agent-instructions-chain-limits',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    headerClass: 'agent-instructions',
+    configPath: CHAIN_LIMITS_CONFIG,
   },
   { name: 'cancel', hasModelTurn: true, recorded: false, overridden: true },
   // Cancelling a live bash call relies on POSIX process-group termination;

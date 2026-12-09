@@ -20,7 +20,7 @@ An unreported completion delivers `background job <id> (<kind>: <label>) finishe
 
 Which lane carries it depends on what the owner is doing. A busy owner is injected: the notice joins the next-step inbox, and the turn cannot close while that inbox holds it, so several jobs settling together cost one step rather than one turn each. An idle owner is instead woken with a follow-up turn, because a pending notice nothing claims is a completion the model never learns about. `completionDelivery: quiet` keeps the injection lane for idle owners too, which is what a deterministic transcript needs.
 
-Waking is bounded. Each owner may open `maxConsecutiveWakes` turns this way before further notices degrade to injection, and claiming any user-authored message restores the budget. The bound exists because the chain is self-exciting: a woken turn may start the background job whose completion wakes it again. Notices this plugin queued never refill the budget they spent.
+Waking is bounded by chain depth. A job started outside a completion-opened turn has depth 0; a job started in the turn that a depth-`d` job's notice opened has depth `d + 1`. A settled job wakes its idle owner only while its depth is below `maxConsecutiveWakes`; otherwise its notice is injected and stays pending in the owner's logged inbox until other input opens a turn. The bound exists because the chain is self-exciting: a woken turn may start the background job whose completion wakes it again. Independent jobs started by one turn share a depth, so each of them wakes the owner. Claiming a user-authored message ends the chain; claiming plugin input does not.
 
 One host registry may carry several mounts of this plugin — one per agent preset. The registry routes each settlement to the listeners the owner's scope chain reaches, so a mount under one preset never sees another preset's agents and an agent reads exactly one notice per completion however many presets are mounted. The same routing decides which agents this mount's controller serves: an agent whose composition loads no `tool-jobs` cannot start background work at all.
 
@@ -31,7 +31,7 @@ One host registry may carry several mounts of this plugin — one per agent pres
 | `waitTimeoutMs` | `30000` | wait used when `wait: true` omits `timeout_ms` |
 | `maxWaitTimeoutMs` | `600000` | cap for model-supplied waits |
 | `completionDelivery` | `wakeup` | `wakeup` opens a turn on an idle owner; `quiet` leaves the notice pending |
-| `maxConsecutiveWakes` | `3` | turns one owner may open by wake before notices degrade to injection |
+| `maxConsecutiveWakes` | `3` | chain depth below which a settled job may wake its idle owner |
 
 A default above the cap fails at load.
 
@@ -79,7 +79,7 @@ Reads return output or `(no new output)` followed by `[status: <status>]` and op
 
 #### Token effect
 
-Results and notices remain in parent history until compaction. Stream reads do not repeat consumed output; a producer-supplied `outputLimitBytes` bounds each complete read or notice. Under `wakeup`, a notice reaching an idle owner also buys a model request the user did not ask for, capped per owner by `maxConsecutiveWakes`; a notice reaching a busy owner adds a step to the turn it is already paying for.
+Results and notices remain in parent history until compaction. Stream reads do not repeat consumed output; a producer-supplied `outputLimitBytes` bounds each complete read or notice. Under `wakeup`, a notice reaching an idle owner also buys a model request the user did not ask for, one request per settled job, with chains of woken turns capped by `maxConsecutiveWakes`; a notice reaching a busy owner adds a step to the turn it is already paying for.
 
 #### KV Cache effect
 
@@ -88,7 +88,9 @@ Append-only; newly visible content follows the reusable request prefix and does 
 ## Known Limitations and Deferred Work
 
 - **A settlement inside the driver's retirement window still strands its notice** — between the turn loop's last inbox check and the driver committing its idle phase the owner still reads as busy, so the notice is injected and nothing wakes. Steering has the same hole; closing it belongs to `agent-loop`.
-- **A spent wake budget is not restored by time** — only user-authored input refills it, so an unattended agent whose budget ran out collects its remaining notices on the next turn something else opens.
+- **A chain stopped at the depth limit is not resumed by time** — only user-authored input ends the chain, so an unattended agent collects the stopped notice on the next turn something else opens.
+- **Chain depth lives only in memory** — a resumed session, a replacement agent, or a remounted plugin starts every job at depth 0, so a chain that crosses a resume or reload gets a fresh limit.
+- **A job started outside any turn inherits the depth of the owner's latest turn** — the plugin records depth when the job becomes visible and cannot tell a turn's job from one a host started while the owner was idle, so such a job may wake less than an independent one would.
 - **A notice pending on an idle owner does not survive that owner's disposal** — the disposal cancel clears the unclaimed inbox, and the log keeps the insert/cancel pair as the record.
 - **Stream reads are single-consumer** — independent observers need another runtime API.
 - **Unowned jobs have no session fence** — external callers must supply policy or avoid them.

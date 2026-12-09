@@ -263,7 +263,7 @@ export class GoalService extends TypertRemoteService {
       phase: 'active',
       maxGoalRounds: spec.maxGoalRounds,
     }
-    return this.commitSnapshot(agent, cache, 'create', goal, 0, now, now, 'armed')
+    return this.commitSnapshot(agent, cache, 'create', goal, 0, now, now, 'armed', false)
   }
 
   /**
@@ -286,18 +286,42 @@ export class GoalService extends TypertRemoteService {
       ...request.objective === undefined ? {} : { objective: resolveObjective(request.objective) },
       ...request.maxGoalRounds === undefined ? {} : { maxGoalRounds: resolveMaxGoalRounds(request.maxGoalRounds) },
     }
-    return this.commitCurrent(agent, cache, 'edit', goal, cache.activation)
+    return this.commitCurrent(agent, cache, 'edit', goal, cache.activation, false)
   }
 
   /**
-   * Pause an active goal and disarm automatic continuation.
+   * Pause an active goal, disarm automatic continuation, and cancel the
+   * running turn of a runtime-root agent, so no model request or tool call
+   * starts after the pause. The pause commits first; a rejected ref cancels
+   * nothing. The cancellation records the `user` cause, so a caller acts for
+   * a human control, and it keeps pending inbox input. A live child agent
+   * keeps its turn, which its parent owns. Called from inside a running turn
+   * of a root agent, this verb ends that turn: a plugin or tool that pauses
+   * and then continues its turn calls {@link pauseKeepingTurn}, the
+   * phase-only transition.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
    * @returns the paused view.
    */
   @Remote('pause')
   pause(agent: Agent, ref: GoalRef): GoalView {
-    return this.transition(agent, ref, 'pause', ['active'], 'paused', 'disarmed')
+    const cancelsRunningTurn = agent.status === 'running' && this.ctx.agents.roots().includes(agent)
+    const paused = this.commitPause(agent, ref, cancelsRunningTurn)
+    if (cancelsRunningTurn) agent.cancel({ kind: 'user' }, { keepInbox: true })
+    return paused
+  }
+
+  /**
+   * Pause an active goal and disarm automatic continuation without
+   * cancelling the agent's running turn. A tool executing inside that turn
+   * and a policy acting at quiescence use this verb; a human control uses
+   * {@link pause}.
+   * @param agent - owning live agent.
+   * @param ref - expected current revision.
+   * @returns the paused view.
+   */
+  pauseKeepingTurn(agent: Agent, ref: GoalRef): GoalView {
+    return this.commitPause(agent, ref, false)
   }
 
   /**
@@ -324,7 +348,7 @@ export class GoalService extends TypertRemoteService {
         'GOAL_INVALID_TRANSITION',
       )
     }
-    return this.commitCurrent(agent, cache, 'resume', this.withPhase(current, 'active'), 'armed')
+    return this.commitCurrent(agent, cache, 'resume', this.withPhase(current, 'active'), 'armed', false)
   }
 
   /**
@@ -335,14 +359,11 @@ export class GoalService extends TypertRemoteService {
    */
   @Remote('complete')
   complete(agent: Agent, ref: GoalRef): GoalView {
-    return this.transition(
-      agent,
-      ref,
-      'complete',
-      ['active', 'paused', 'blocked'],
-      'complete',
-      'disarmed',
-    )
+    const cache = this.prepareMutation(agent)
+    const current = this.expectCurrent(cache, ref)
+    const completable: readonly GoalPhase[] = ['active', 'paused', 'blocked']
+    if (!completable.includes(current.phase)) throw this.transitionError(current, 'complete', completable)
+    return this.commitCurrent(agent, cache, 'complete', this.withPhase(current, 'complete'), 'disarmed', false)
   }
 
   /**
@@ -364,6 +385,7 @@ export class GoalService extends TypertRemoteService {
       'block',
       { ...this.withPhase(current, 'blocked'), blockedReason: resolveBlockReason(reason) },
       'disarmed',
+      false,
     )
   }
 
@@ -385,7 +407,7 @@ export class GoalService extends TypertRemoteService {
       cleared: tombstone,
       clearedAt: this.nextMutationTime(cache),
     }
-    this.commit(agent, cache, change, 'disarmed')
+    this.commit(agent, cache, change, 'disarmed', false)
     return { ...tombstone }
   }
 
@@ -457,19 +479,12 @@ export class GoalService extends TypertRemoteService {
     }
   }
 
-  /** Shared validated phase transition. */
-  private transition(
-    agent: Agent,
-    ref: GoalRef,
-    operation: Exclude<GoalOperation, 'create' | 'edit' | 'clear'>,
-    allowed: readonly GoalPhase[],
-    phase: GoalPhase,
-    activation: GoalActivation,
-  ): GoalView {
+  /** Validate and commit a pause, marking its notification when the caller cancels the running turn next. */
+  private commitPause(agent: Agent, ref: GoalRef, cancelsRunningTurn: boolean): GoalView {
     const cache = this.prepareMutation(agent)
     const current = this.expectCurrent(cache, ref)
-    if (!allowed.includes(current.phase)) throw this.transitionError(current, operation, allowed)
-    return this.commitCurrent(agent, cache, operation, this.withPhase(current, phase), activation)
+    if (current.phase !== 'active') throw this.transitionError(current, 'pause', ['active'])
+    return this.commitCurrent(agent, cache, 'pause', this.withPhase(current, 'paused'), 'disarmed', cancelsRunningTurn)
   }
 
   /** Render a stable invalid-transition error. */
@@ -487,6 +502,7 @@ export class GoalService extends TypertRemoteService {
     operation: Exclude<GoalOperation, 'create' | 'clear'>,
     goal: GoalSnapshot,
     activation: GoalActivation,
+    cancelsRunningTurn: boolean,
   ): GoalView {
     const createdAt = cache.state.createdAt
     /* v8 ignore next -- strict replay and every snapshot commit set createdAt whenever a current goal exists */
@@ -500,6 +516,7 @@ export class GoalService extends TypertRemoteService {
       createdAt,
       this.nextMutationTime(cache),
       activation,
+      cancelsRunningTurn,
     )
   }
 
@@ -521,6 +538,7 @@ export class GoalService extends TypertRemoteService {
     createdAt: number,
     updatedAt: number,
     activation: GoalActivation,
+    cancelsRunningTurn: boolean,
   ): GoalView {
     const change: GoalSnapshotChangeMeta = {
       kind: 'goal/change',
@@ -531,7 +549,7 @@ export class GoalService extends TypertRemoteService {
       createdAt,
       updatedAt,
     }
-    this.commit(agent, cache, change, activation)
+    this.commit(agent, cache, change, activation, cancelsRunningTurn)
     const view = this.view(cache)
     /* v8 ignore next -- the durable goal event installs the snapshot before this read */
     if (view === undefined) throw new Error('snapshot commit cleared the goal unexpectedly')
@@ -539,7 +557,13 @@ export class GoalService extends TypertRemoteService {
   }
 
   /** Commit one mutation into the goal log, cache, and live event stream. */
-  private commit(agent: Agent, cache: GoalCache, change: GoalChangeMeta, activation: GoalActivation): void {
+  private commit(
+    agent: Agent,
+    cache: GoalCache,
+    change: GoalChangeMeta,
+    activation: GoalActivation,
+    cancelsRunningTurn: boolean,
+  ): void {
     const ref = goalChangeRef(change)
     cache.pendingActivation = { seq: agent.session.seq, activation }
     try {
@@ -553,6 +577,7 @@ export class GoalService extends TypertRemoteService {
       operation: change.operation,
       ref: { ...ref },
       ...goal === undefined ? {} : { goal },
+      ...cancelsRunningTurn ? { cancelsRunningTurn: true as const } : {},
     }
     agentEvents(this.ctx, agent).emit('goal/changed', { change: notification })
   }

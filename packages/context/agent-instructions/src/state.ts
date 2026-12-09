@@ -24,6 +24,7 @@ import {
   candidateScopeKey,
   decodeScopeKey,
   instructionScopeKey,
+  isEnabledByteLimit,
   renderInstructionChanges,
   USER_GLOBAL_DIRECTORY,
   USER_GLOBAL_FILE,
@@ -265,7 +266,7 @@ export async function reconcileInstructionContext(
   // TODO(frozen-project-root): retain the baseline root for the loop instance;
   // recomputing it after marker edits reinterprets the existing relative scope keys.
   const projectRoot = options.projectRoot
-    ?? await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, options.signal)
+    ?? (await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, options.signal)).root
   const scopes = new Set<string>()
   const baselineScopes = new Set<string>()
   const addDirScopes = (target: Set<string>, directory: string): void => {
@@ -324,6 +325,8 @@ export async function reconcileInstructionContext(
   const scopesByDirectory = new Map<string, string[]>()
   for (const scope of scopes) {
     const { directory } = decodeScopeKey(scope)
+    const limit = directory === USER_GLOBAL_DIRECTORY ? resolved.userGlobalMaxBytes : resolved.projectMaxBytes
+    if (!isEnabledByteLimit(limit)) continue
     const directoryScopes = scopesByDirectory.get(directory)
     if (directoryScopes === undefined) scopesByDirectory.set(directory, [scope])
     else directoryScopes.push(scope)
@@ -421,7 +424,7 @@ export async function reconcileInstructionContext(
     }
   }
   if (items.length === 0) return undefined
-  const rendered = renderInstructionChanges(items, resolved.maxBytes)
+  const rendered = renderInstructionChanges(items, resolved)
   // When no transition survived rendering (tiny budgets render notice-only
   // text), emit nothing and commit nothing — the uncommitted versions make the
   // next pass retry instead of spamming notice-only contexts.

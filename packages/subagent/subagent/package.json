@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-subagent",
   "description": "Abstract subagent seam (ctx.subagents): named-provider registry for delegating to child agents",
-  "version": "1.0.100",
+  "version": "1.0.113",
   "publishConfig": {
     "access": "public"
   },
@@ -37,6 +37,7 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "@arx-ai/schemastery": "workspace:^",
     "zod": "^4.4.3"
   },
   "peerDependencies": {
@@ -44,6 +45,7 @@
     "@arx-ai/arx-agent-presets": "workspace:^",
     "@arx-ai/arx-brand": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-jobs": "workspace:^",
     "@arx-ai/arx-llm": "workspace:^",
     "@arx-ai/arx-sandbox": "workspace:^",
     "@arx-ai/arx-sandbox-policy": "workspace:^",
@@ -52,7 +54,7 @@
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-session-projection": "workspace:^",
     "@arx-ai/arx-session-projection-cache": "workspace:^",
-    "@arx-ai/arx-jobs": "workspace:^",
+    "@arx-ai/arx-timeout": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
     "@arx-ai/arx-user-approval": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
@@ -88,6 +90,7 @@
     "@arx-ai/arx-agent-presets": "workspace:^",
     "@arx-ai/arx-brand": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-jobs": "workspace:^",
     "@arx-ai/arx-llm": "workspace:^",
     "@arx-ai/arx-sandbox": "workspace:^",
     "@arx-ai/arx-sandbox-policy": "workspace:^",
@@ -98,7 +101,7 @@
     "@arx-ai/arx-session-projection-cache": "workspace:^",
     "@arx-ai/arx-storage": "workspace:^",
     "@arx-ai/arx-storage-domain": "workspace:^",
-    "@arx-ai/arx-jobs": "workspace:^",
+    "@arx-ai/arx-timeout": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
     "@arx-ai/arx-user-approval": "workspace:^",
     "@arx-ai/cordis": "workspace:^"

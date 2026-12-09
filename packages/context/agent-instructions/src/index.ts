@@ -16,7 +16,7 @@ import { createUserMessage } from '@arx-ai/arx-llm'
 import type { Session, UserMessage } from '@arx-ai/arx-session'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@arx-ai/arx-tools'
 import { Config, resolveConfig, workspaceBaselineIdentity, type ResolvedConfig } from './config.ts'
-import { findProjectRoot, loadBaselineInstructionSet } from './files.ts'
+import { findProjectRoot, loadBaselineInstructionSet, type UnavailableRootMarker } from './files.ts'
 import {
   applyInstructionVersionUpdates,
   baselineInstructionState,
@@ -26,7 +26,7 @@ import {
   type InstructionVersionCache,
   type AgentInstructionSource,
 } from './state.ts'
-import type { AgentInstructionChange } from './render.ts'
+import { isEnabledByteLimit, type AgentInstructionChange } from './render.ts'
 
 export { Config, name }
 export {
@@ -102,6 +102,22 @@ export function apply(ctx: Context, config: Config): void {
   const openSteps = new WeakMap<Session, boolean>()
   const stepTouches = new WeakMap<Session, ProjectionTouch[]>()
 
+  // Warn when a session's failing marker path changes; after a completed search the next failure warns again.
+  const unavailableMarkers = new WeakMap<Session, string>()
+  const reportRootSearch = (session: Session, unavailableMarker: UnavailableRootMarker | undefined): void => {
+    if (unavailableMarker === undefined) {
+      unavailableMarkers.delete(session)
+      return
+    }
+    if (unavailableMarkers.get(session) === unavailableMarker.path) return
+    unavailableMarkers.set(session, unavailableMarker.path)
+    ctx.logger.warn(
+      'project root marker %s could not be checked, so the session cwd is used as the project root: %o',
+      unavailableMarker.path,
+      unavailableMarker.cause,
+    )
+  }
+
   const compose = async (
     agent: Agent,
     signal: AbortSignal,
@@ -110,7 +126,7 @@ export function apply(ctx: Context, config: Config): void {
     touchedPaths: readonly string[] = [],
   ): Promise<UserMessage | undefined> => {
     signal.throwIfAborted()
-    if (resolved.maxBytes <= 0 || !Number.isFinite(resolved.maxBytes)) {
+    if (!isEnabledByteLimit(resolved.userGlobalMaxBytes) && !isEnabledByteLimit(resolved.projectMaxBytes)) {
       return undefined
     }
     const fileSystem = ctx.get('fs')
@@ -122,11 +138,15 @@ export function apply(ctx: Context, config: Config): void {
     const authorityMessages = [...claimed]
     /* v8 ignore next -- normal agents carry an absolute session cwd. */
     const cwd = agent.session.header.cwd ?? process.cwd()
-    const projectRoot = await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, signal)
+    const { root: projectRoot, unavailableMarker } = await findProjectRoot(cwd, resolved.projectRootMarkers, fileSystem, signal)
+    reportRootSearch(agent.session, unavailableMarker)
     const identity = workspaceBaselineIdentity(resolved, cwd, projectRoot)
     const visibleBaseline = visibleBaselineSource(agent, authorityMessages)
     const baselinePresent = visibleBaseline !== undefined
     const keepVisibleBaseline = visibleBaseline?.baselineIdentity === identity
+    // A failed root search yields the cwd-only root. That root may start a
+    // baseline, but it must not replace one built from a confirmed root.
+    if (unavailableMarker !== undefined && baselinePresent && !keepVisibleBaseline) return pending[0]
     const prepared = baselinePreparations.get(agent.session)
     let excludedBaselineScopes = keepVisibleBaseline && prepared?.identity === identity
       ? prepared.excludedScopes
@@ -138,7 +158,8 @@ export function apply(ctx: Context, config: Config): void {
         cwd,
         arxHome: resolved.arxHome,
         projectRootMarkers: resolved.projectRootMarkers,
-        maxBytes: resolved.maxBytes,
+        userGlobalMaxBytes: resolved.userGlobalMaxBytes,
+        projectMaxBytes: resolved.projectMaxBytes,
         maxSourceBytes: resolved.maxSourceBytes,
         instructionFileCandidates: resolved.instructionFileCandidates,
         localInstructionFileCandidates: resolved.localInstructionFileCandidates,

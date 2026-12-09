@@ -358,7 +358,7 @@ describe('arx-agent-spine-demo bundle', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await writeFile(join(root, 'AGENTS.md'), 'bundled project rule')
       const adapter = new MockAdapter([textResponse('first')])
-      const ctx = await mount({ workspaceContext: { maxBytes: 65536 } })
+      const ctx = await mount({ workspaceContext: { userGlobalMaxBytes: 65536, projectMaxBytes: 65536 } })
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
       ctx.llm.registerAdapter(['mock'], adapter)
       const handle = await ctx.agents.create({
@@ -384,13 +384,23 @@ describe('arx-agent-spine-demo bundle', () => {
     }
   })
 
+  it('fails to load a workspaceContext config that still sets the removed maxBytes key', async () => {
+    const stale = { maxBytes: 65536 } as unknown as agentCore.Config['workspaceContext']
+
+    const loading = mount({ workspaceContext: stale })
+
+    await expect(loading).rejects.toThrow(
+      /maxBytes\?: never.*userGlobalMaxBytes: number, projectMaxBytes: number.*but got \{"maxBytes":65536\}/,
+    )
+  })
+
   it('forwards agent-instructions config to the bundled loader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'arx-agent-spine-demo-workspace-context-disabled-'))
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await writeFile(join(root, 'AGENTS.md'), 'must not be injected')
       const adapter = new MockAdapter([textResponse('ok')])
-      const ctx = await mount({ workspaceContext: { maxBytes: 0 } })
+      const ctx = await mount({ workspaceContext: { userGlobalMaxBytes: 0, projectMaxBytes: 0 } })
       ctx.llm.registerAdapter(['mock'], adapter)
       const handle = await ctx.agents.create({
         sessionId: SessionId('main-disabled-session'),
@@ -630,7 +640,7 @@ describe('arx-agent-spine-demo bundle', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await writeFile(join(root, 'AGENTS.md'), 'workspace rule before skills')
       const adapter = new MockAdapter([textResponse('first')])
-      const ctx = await mount({ workspaceContext: { maxBytes: 65536 } })
+      const ctx = await mount({ workspaceContext: { userGlobalMaxBytes: 65536, projectMaxBytes: 65536 } })
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
       ctx.llm.registerAdapter(['mock'], adapter)
       ctx.skills.register({

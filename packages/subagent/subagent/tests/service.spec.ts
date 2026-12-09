@@ -69,6 +69,15 @@ async function service(): Promise<{ ctx: Context; subagents: SubagentRuntime }> 
 }
 
 describe('SubagentRuntime', () => {
+  it('validates the release flush bound and defaults it to five seconds', () => {
+    // Loading the plugin without a config validates `undefined`.
+    expect(SubagentRuntime.Config(undefined as never)).toEqual({ releaseFlushTimeoutMs: 5_000 })
+    expect(SubagentRuntime.Config({ releaseFlushTimeoutMs: 250 })).toEqual({ releaseFlushTimeoutMs: 250 })
+    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 0 })).toThrow()
+    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 1.5 })).toThrow()
+    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 2_147_483_648 })).toThrow()
+  })
+
   it('registers, lists, looks up, starts, and removes providers', async () => {
     const { ctx, subagents } = await service()
     const added: string[] = []

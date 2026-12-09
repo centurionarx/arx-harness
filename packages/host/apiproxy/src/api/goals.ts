@@ -36,7 +36,7 @@ export interface GoalsApi {
   edit(request: RpcRequest<{ sessionId: SessionId; ref: GoalRef; objective?: string; maxGoalRounds?: number }>):
   Promise<RpcResponse<{ ref: GoalRef }>>
 
-  /** Pause an active goal and disarm automatic continuation. */
+  /** Pause an active goal, disarm automatic continuation, and cancel the running turn of a top-level agent. */
   pause(request: RpcRequest<{ sessionId: SessionId; ref: GoalRef }>):
   Promise<RpcResponse<{ ref: GoalRef }>>
 

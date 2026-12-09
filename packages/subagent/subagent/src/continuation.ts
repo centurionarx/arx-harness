@@ -187,6 +187,12 @@ interface ContinuationHost {
    * @returns the observer whose edges this epoch publishes.
    */
   observeActivation(provider: string, childId: SessionId, parent: Agent): ActivationObserver
+  /**
+   * Await the child's bounded durability flush before its handle is released.
+   * @param child - the quiescent child about to be released.
+   * @returns after the flush settles or its configured bound expires; never rejects.
+   */
+  flushBeforeRelease(child: Agent): Promise<void>
 }
 
 /**
@@ -1393,7 +1399,7 @@ export class SubagentContinuationManager {
       // Quiesce before the flush: a turn still running would keep
       // appending events the flush cannot cover.
       await idle
-      await this.flushFinalState(activation)
+      await this.host.flushBeforeRelease(activation.handle.agent)
       // Capture the child-dependent edge data while the child is still live:
       // handle disposal unregisters it, and consumers read its log and scope.
       activation.observer.capture(activation.handle.agent)
@@ -1509,24 +1515,6 @@ export class SubagentContinuationManager {
       this.ctx.logger.warn(
         `subagent "${activation.childId}" settlement notice was not delivered to its parent: `
         + errorChain(error),
-      )
-    }
-  }
-
-  /**
-   * Request a best-effort final session flush after the child is quiescent.
-   * Listener failure is logged because flush participation cannot identify a
-   * particular persistence backend, and teardown must still release ownership.
-   * @param activation - the Activation whose final events should be flushed.
-   */
-  private async flushFinalState(activation: Activation): Promise<void> {
-    const child = activation.handle.agent
-    try {
-      await child.ctx.sessions.flush(child.session)
-    } catch (error: unknown) {
-      this.ctx.logger.warn(
-        `subagent "${activation.childId}" best-effort final session flush failed; `
-        + `the persisted state may be unavailable or stale on resume: ${errorChain(error)}`,
       )
     }
   }
