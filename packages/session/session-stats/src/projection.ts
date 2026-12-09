@@ -25,6 +25,7 @@
 
 import { z } from 'zod'
 import { isTokenDelta } from '@arx-ai/arx-llm/message'
+import { plainRecord } from '@arx-ai/arx-session-projection'
 import type { ProjectionDefinition } from '@arx-ai/arx-session-projection'
 
 /** Accumulated whole-log figures (the view is exactly these totals). */
@@ -93,7 +94,7 @@ const sessionStatsStateSchema = sessionStatsSchema.extend({
     startTime: z.number().nonnegative(),
     firstTokenTime: z.number().nonnegative().nullable(),
   }).nullable(),
-  pendingCalls: z.record(z.string(), z.number().nonnegative()),
+  pendingCalls: plainRecord(z.number().nonnegative()),
 })
 
 /**

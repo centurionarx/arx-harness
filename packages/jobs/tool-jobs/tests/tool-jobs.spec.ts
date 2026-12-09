@@ -6,6 +6,7 @@ import ToolRuntime from '@arx-ai/arx-tools'
 import AgentRegistry, { emitAgentEvent } from '@arx-ai/arx-agent'
 import type { Agent } from '@arx-ai/arx-agent'
 import { createUserMessage } from '@arx-ai/arx-llm'
+import type { UserMessage } from '@arx-ai/arx-llm'
 import { SessionId } from '@arx-ai/arx-session'
 import { bindScopeParent, createScope, scopeOf } from '@arx-ai/arx-scope'
 import { JobId } from '@arx-ai/arx-jobs'
@@ -100,6 +101,24 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 }
 
 const tick = () => new Promise<void>(r => setTimeout(r, 0))
+
+/** Publish one inbox claim on the owner, as its driver does when a turn takes input. */
+function claim(ctx: Context, owner: Agent, message: UserMessage): void {
+  emitAgentEvent(ctx, owner, 'agent/inbox/claimed', { message, turn: 1 })
+}
+
+/**
+ * Run a self-exciting chain of `count` links: each link starts and settles one
+ * job, and a wake notice it produced is claimed before the next link starts,
+ * as when the woken turn itself starts the next job.
+ */
+async function runChain(ctx: Context, owner: Agent, followup: ReturnType<typeof vi.fn>, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    const woken = followup.mock.calls.length
+    await settleTasks(ctx, owner, 1)
+    if (followup.mock.calls.length > woken) claim(ctx, owner, followup.mock.calls.at(-1)![0] as UserMessage)
+  }
+}
 
 /** Start and settle `count` owned jobs one at a time, letting each notice land. */
 async function settleTasks(ctx: Context, owner: Agent, count: number): Promise<void> {
@@ -582,34 +601,91 @@ describe('completion notice delivery', () => {
     expect(followup).not.toHaveBeenCalled()
   })
 
-  it('degrades to injection once the consecutive wake budget is spent', async () => {
+  it('degrades to injection once a self-exciting chain reaches the depth limit', async () => {
     const { ctx } = await setup({ maxConsecutiveWakes: 2 })
     const inject = vi.fn()
     const followup = vi.fn()
     const owner = fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
 
-    await settleTasks(ctx, owner, 3)
-    // A woken turn that starts another job is the self-exciting case: the
-    // budget stops the chain, and the notice still reaches the inbox.
+    // Each woken turn starts the next job: the chain the depth limit stops.
+    // The stopped notice still reaches the inbox.
+    await runChain(ctx, owner, followup, 3)
     expect(followup).toHaveBeenCalledTimes(2)
     expect(inject).toHaveBeenCalledTimes(1)
   })
 
-  it('restores the wake budget when the owner claims a user message', async () => {
+  it('wakes an idle owner for every independent job one user turn started', async () => {
+    const { ctx } = await setup()
+    const inject = vi.fn()
+    const followup = vi.fn()
+    const owner = fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
+    const jobs = Array.from({ length: 4 }, () => producer({ owner }))
+    for (const job of jobs) ctx.jobs.start(job.spec)
+
+    // No woken turn started any of these jobs, so no settlement extends a
+    // self-exciting chain: each completion is news the model has not seen.
+    for (const job of jobs) {
+      job.settle({ status: 'completed' })
+      await tick()
+    }
+    expect(followup).toHaveBeenCalledTimes(4)
+    expect(inject).not.toHaveBeenCalled()
+  })
+
+  it('wakes for every job a woken turn started while that turn is within the limit', async () => {
+    const { ctx } = await setup({ maxConsecutiveWakes: 2 })
+    const inject = vi.fn()
+    const followup = vi.fn()
+    const owner = fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
+    await runChain(ctx, owner, followup, 1)
+
+    const jobs = Array.from({ length: 3 }, () => producer({ owner }))
+    for (const job of jobs) ctx.jobs.start(job.spec)
+    for (const job of jobs) {
+      job.settle({ status: 'completed' })
+      await tick()
+    }
+    expect(followup).toHaveBeenCalledTimes(4)
+    expect(inject).not.toHaveBeenCalled()
+  })
+
+  it('ends the chain when the owner claims a user message', async () => {
     const { ctx } = await setup({ maxConsecutiveWakes: 1 })
     const inject = vi.fn()
     const followup = vi.fn()
     const owner = fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
 
-    await settleTasks(ctx, owner, 2)
+    await runChain(ctx, owner, followup, 2)
     expect(followup).toHaveBeenCalledTimes(1)
+    expect(inject).toHaveBeenCalledTimes(1)
 
-    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', {
-      message: createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } }),
-      turn: 1,
-    })
+    claim(ctx, owner, createUserMessage({ content: [{ type: 'text', text: 'carry on' }], source: { kind: 'user' } }))
+    await runChain(ctx, owner, followup, 1)
+    expect(followup).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives no depth to a turn whose wake notice was discarded before its claim', async () => {
+    const { ctx } = await setup({ maxConsecutiveWakes: 1 })
+    const followup = vi.fn()
+    const owner = fakeAgent(ctx, 'sess-1', { followup, status: 'idle' })
+    await settleTasks(ctx, owner, 1)
+    const notice = followup.mock.calls[0]![0] as UserMessage
+    emitAgentEvent(ctx, owner, 'agent/inbox/discarded', { message: notice })
+    // A claim the inbox would never publish after the discard: the depth is
+    // already forgotten, so the next job still starts at depth 0.
+    claim(ctx, owner, notice)
+
     await settleTasks(ctx, owner, 1)
     expect(followup).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores unowned jobs when assigning chain depth', async () => {
+    const { ctx } = await setup()
+    const p = producer()
+    ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed' })
+    await tick()
+    expect(ctx.jobs.list()).toHaveLength(1)
   })
 
   it('neither wakes nor injects into an owner its own teardown is draining', async () => {
@@ -663,19 +739,16 @@ describe('completion notice delivery', () => {
     expect(inject).not.toHaveBeenCalled()
   })
 
-  it('keeps the budget spent when the owner only claims plugin notices', async () => {
+  it('keeps the chain going when the owner claims only plugin input', async () => {
     const { ctx } = await setup({ maxConsecutiveWakes: 1 })
     const followup = vi.fn()
     const owner = fakeAgent(ctx, 'sess-1', { followup, status: 'idle' })
 
-    await settleTasks(ctx, owner, 1)
-    emitAgentEvent(ctx, owner, 'agent/inbox/claimed', {
-      message: createUserMessage({
-        content: [{ type: 'text', text: 'background job bash-1 finished' }],
-        source: { kind: 'plugin', plugin: 'tool-jobs', form: 'notice', summary: 'bash' },
-      }),
-      turn: 1,
-    })
+    await runChain(ctx, owner, followup, 1)
+    claim(ctx, owner, createUserMessage({
+      content: [{ type: 'text', text: 'background job bash-9 finished' }],
+      source: { kind: 'plugin', plugin: 'tool-jobs', form: 'notice', summary: 'bash' },
+    }))
     await settleTasks(ctx, owner, 1)
     expect(followup).toHaveBeenCalledTimes(1)
   })
