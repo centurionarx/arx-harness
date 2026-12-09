@@ -60,10 +60,11 @@ async function seedVisibleBaseline(
     absolutePath: join(cwd, file.name),
     displayPath: file.name,
     content: file.content,
-  })), { maxBytes: 65536 })
+  })), { userGlobalMaxBytes: 65536, projectMaxBytes: 65536 })
   const config = resolveConfig({
     arxHome: join(cwd, '.arx'),
-    maxBytes: 65536,
+    userGlobalMaxBytes: 65536,
+    projectMaxBytes: 65536,
     ...options.instructionFileCandidates === undefined
       ? {}
       : { instructionFileCandidates: options.instructionFileCandidates },

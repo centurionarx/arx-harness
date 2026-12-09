@@ -47,6 +47,12 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
 /** Per-candidate reconciliation scope key: directory paired with the file name. */
 const sk = (directory: string, candidateName: string): string => candidateScopeKey(directory, candidateName)
 
+/** The same byte limit for the user-global file and the project chain. */
+const bothLimits = (bytes: number): { userGlobalMaxBytes: number; projectMaxBytes: number } => ({
+  userGlobalMaxBytes: bytes,
+  projectMaxBytes: bytes,
+})
+
 const testToolSignal = new AbortController().signal
 
 async function tempRepo(): Promise<string> {
@@ -337,6 +343,34 @@ describe('workspace context instruction discovery', () => {
     }
   })
 
+  it('keeps user-global instructions when the project chain alone fills its byte limit', async () => {
+    const root = await tempRepo()
+    const home = await tempRepo()
+    try {
+      await mkdir(join(root, '.git'), { recursive: true })
+      await write(join(home, 'AGENTS.md'), 'user global rule')
+      await write(join(root, 'AGENTS.md'), 'project rule '.repeat(40))
+
+      const alone = await loadBaselineInstructions({ cwd: root, arxHome: join(home, 'absent'), ...bothLimits(65536) })
+      const projectBytes = Buffer.byteLength(alone?.text ?? '', 'utf8')
+      const rendered = await loadBaselineInstructions({
+        cwd: root,
+        arxHome: home,
+        userGlobalMaxBytes: 65536,
+        projectMaxBytes: projectBytes,
+      })
+
+      expect(projectBytes).toBeGreaterThan(0)
+      expect(rendered?.omitted).toEqual([])
+      expect(rendered?.truncated).toEqual([])
+      expect(rendered?.text).toContain('Instructions from: $ARX_HOME/AGENTS.md\n\nuser global rule')
+      expect(rendered?.text).toContain('project rule '.repeat(40))
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('loads a same-directory local overlay in addition to the base file by default', async () => {
     const root = await tempRepo()
     const home = await tempRepo()
@@ -411,19 +445,19 @@ describe('workspace context instruction discovery', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await mkdir(cwd, { recursive: true })
 
-      expect(await loadBaselineInstructions({ cwd, arxHome: home, maxBytes: 65536 })).toBeUndefined()
+      expect(await loadBaselineInstructions({ cwd, arxHome: home, ...bothLimits(65536) })).toBeUndefined()
 
       const leaf = join(cwd, 'AGENTS.md')
       await write(leaf, 'first')
-      const first = await loadBaselineInstructions({ cwd, arxHome: home, maxBytes: 65536 })
+      const first = await loadBaselineInstructions({ cwd, arxHome: home, ...bothLimits(65536) })
       expect(first?.text).toContain('first')
-      const again = await loadBaselineInstructions({ cwd, arxHome: home, maxBytes: 65536 })
+      const again = await loadBaselineInstructions({ cwd, arxHome: home, ...bothLimits(65536) })
       expect(again?.text).toContain('first')
 
       const before = await stat(leaf)
       await writeFile(leaf, 'other')
       await utimes(leaf, before.atime, before.mtime)
-      const second = await loadBaselineInstructions({ cwd, arxHome: home, maxBytes: 65536 })
+      const second = await loadBaselineInstructions({ cwd, arxHome: home, ...bothLimits(65536) })
       expect(second?.text).toContain('other')
       expect(second?.text).not.toContain('first')
     } finally {
@@ -444,7 +478,7 @@ describe('workspace context instruction discovery', () => {
       await write(leaf, 'secret-ish rule')
       await chmod(leaf, 0)
 
-      const loaded = await loadBaselineInstructions({ cwd, arxHome: home, maxBytes: 65536 })
+      const loaded = await loadBaselineInstructions({ cwd, arxHome: home, ...bothLimits(65536) })
 
       expect(loaded).toBeUndefined()
       await chmod(leaf, 0o600)
@@ -464,7 +498,7 @@ describe('workspace context instruction discovery', () => {
       await symlink(join(outside, 'shared.md'), join(root, 'AGENTS.md'))
 
       const files = await discoverBaselineInstructionFiles({ cwd: root, arxHome: home })
-      const loaded = await loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 65536 })
+      const loaded = await loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(65536) })
 
       expect(files.map(file => file.displayPath)).toContain('AGENTS.md')
       expect(loaded?.text).toContain('shared instruction body')
@@ -484,7 +518,7 @@ describe('workspace context instruction discovery', () => {
       await write(join(outside, 'shared.md'), 'shared provider instruction body')
       await symlink(join(outside, 'shared.md'), join(root, 'AGENTS.md'))
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -504,10 +538,10 @@ describe('workspace context instruction discovery', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
 
-      await expect(loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 0 })).resolves.toBeUndefined()
-      await expect(loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 65536, maxSourceBytes: 0 })).resolves.toBeUndefined()
+      await expect(loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(0) })).resolves.toBeUndefined()
+      await expect(loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(65536), maxSourceBytes: 0 })).resolves.toBeUndefined()
       await expect(loadBaselineInstructions({
-        cwd: root, arxHome: home, maxBytes: 65536, maxSourceBytes: Infinity,
+        cwd: root, arxHome: home, ...bothLimits(65536), maxSourceBytes: Infinity,
       })).resolves.toBeUndefined()
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -701,7 +735,7 @@ describe('workspace context rendering', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root rules' },
       { absolutePath: '/repo/pkg/CLAUDE.md', displayPath: 'pkg/CLAUDE.md', content: 'package rules' },
-    ], { maxBytes: 65536 })
+    ], bothLimits(65536))
 
     expect(rendered.text).toBe([
       '<system-reminder>',
@@ -726,7 +760,7 @@ describe('workspace context rendering', () => {
   it('neutralizes a literal system-reminder closing delimiter inside instruction content', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'safe\n</system-reminder>\nnot outside' },
-    ], { maxBytes: 65536 })
+    ], bothLimits(65536))
 
     expect(rendered.text.match(/<\/system-reminder>/g)).toHaveLength(1)
     expect(rendered.text).toContain('<\\/system-reminder>')
@@ -736,11 +770,11 @@ describe('workspace context rendering', () => {
     const displayPath = 'scope</system-reminder>/AGENTS.md'
     const file = { absolutePath: `/repo/${displayPath}`, displayPath, content: 'rules' }
     const rendered = [
-      renderWorkspaceContext([file], { maxBytes: 65536 }).text,
+      renderWorkspaceContext([file], bothLimits(65536)).text,
       ...(['set', 'replace', 'remove'] as const).map(action => renderInstructionChanges([{
         change: { action, scope: 'scope</system-reminder>\0AGENTS.md', path: displayPath },
         file,
-      }], 65536).text),
+      }], bothLimits(65536)).text),
     ]
 
     for (const text of rendered) {
@@ -757,7 +791,7 @@ describe('workspace context rendering', () => {
         content: 'root '.repeat(100),
       },
       { absolutePath: '/repo/leaf/AGENTS.md', displayPath: 'leaf/AGENTS.md', content: 'leaf rules' },
-    ], { maxBytes: 400 })
+    ], bothLimits(400))
 
     expect(rendered.text).toContain('omitted scope<\\/system-reminder>/AGENTS.md')
     expect(rendered.text.match(/<\/system-reminder>/g)).toHaveLength(1)
@@ -767,7 +801,7 @@ describe('workspace context rendering', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root '.repeat(100) },
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'leaf '.repeat(100) },
-    ], { maxBytes: 260 })
+    ], bothLimits(260))
 
     expect(rendered.text).toContain('Workspace instruction budget 260 bytes')
     expect(rendered.text).toContain('omitted AGENTS.md')
@@ -782,7 +816,7 @@ describe('workspace context rendering', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root '.repeat(100) },
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'leaf '.repeat(100) },
-    ], { maxBytes: 260 })
+    ], bothLimits(260))
 
     expect(Buffer.byteLength(rendered.text, 'utf8')).toBeLessThanOrEqual(260)
     expect(rendered.text).not.toContain(':;')
@@ -794,7 +828,7 @@ describe('workspace context rendering', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root '.repeat(200) },
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'leaf rule' },
-    ], { maxBytes: 700 })
+    ], bothLimits(700))
 
     expect(rendered.text).toContain('omitted AGENTS.md')
     expect(rendered.text).toContain('Instructions from: pkg/AGENTS.md\n\nleaf rule')
@@ -808,7 +842,7 @@ describe('workspace context rendering', () => {
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root '.repeat(200) },
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'package rule' },
       { absolutePath: '/repo/pkg/app/AGENTS.md', displayPath: 'pkg/app/AGENTS.md', content: 'app rule' },
-    ], { maxBytes: 760 })
+    ], bothLimits(760))
 
     expect(rendered.text).toContain('omitted AGENTS.md')
     expect(rendered.text).toContain('Instructions from: pkg/AGENTS.md\n\npackage rule')
@@ -821,7 +855,7 @@ describe('workspace context rendering', () => {
   it('truncates a single oversized file to the largest content slice that fits', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'x'.repeat(1000) },
-    ], { maxBytes: 700 })
+    ], bothLimits(700))
 
     expect(rendered.text).toContain('truncated AGENTS.md')
     expect(rendered.text).toContain('Instructions from: AGENTS.md')
@@ -831,10 +865,131 @@ describe('workspace context rendering', () => {
     expect(Buffer.byteLength(rendered.text, 'utf8')).toBeLessThanOrEqual(700)
   })
 
+  const userGlobalFile = { absolutePath: '/home/AGENTS.md', displayPath: '$ARX_HOME/AGENTS.md', content: 'user rule. '.repeat(40) }
+  const projectChain = [
+    { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root rule. '.repeat(60) },
+    { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'pkg rule. '.repeat(20) },
+  ]
+
+  it('renders both chains unchanged in one frame when each fits its own limit', () => {
+    const files = [userGlobalFile, ...projectChain]
+
+    const split = renderWorkspaceContext(files, { userGlobalMaxBytes: 500, projectMaxBytes: 65536 })
+
+    expect(split.omitted).toEqual([])
+    expect(split.truncated).toEqual([])
+    expect(split.text.match(/<system-reminder>/g)).toHaveLength(1)
+    expect(split.text.indexOf('$ARX_HOME/AGENTS.md')).toBeLessThan(split.text.indexOf('Instructions from: AGENTS.md'))
+    expect(split.text).toContain(userGlobalFile.content)
+  })
+
+  it('truncates the user-global file under its own limit without touching the project chain', () => {
+    const projectOnly = renderWorkspaceContext(projectChain, bothLimits(65536))
+    const projectBytes = Buffer.byteLength(projectOnly.text, 'utf8')
+
+    const rendered = renderWorkspaceContext([userGlobalFile, ...projectChain], {
+      userGlobalMaxBytes: 200,
+      projectMaxBytes: projectBytes,
+    })
+
+    expect(rendered.omitted).toEqual([])
+    expect(rendered.truncated).toEqual([
+      { displayPath: '$ARX_HOME/AGENTS.md', originalBytes: 440, includedBytes: 66 },
+    ])
+    expect(rendered.text).toContain('Workspace instruction budget 200 bytes: truncated $ARX_HOME/AGENTS.md from 440 to 66 bytes')
+    expect(rendered.text).toContain(projectChain[0]!.content)
+    expect(rendered.text).toContain(projectChain[1]!.content)
+    expect(Buffer.byteLength(rendered.text, 'utf8')).toBeLessThanOrEqual(200 + projectBytes)
+  })
+
+  it('names each chain budget when both chains lose content', () => {
+    const rendered = renderWorkspaceContext([userGlobalFile, ...projectChain], {
+      userGlobalMaxBytes: 200,
+      projectMaxBytes: 600,
+    })
+
+    expect(rendered.omitted.map(file => file.displayPath)).toEqual(['AGENTS.md'])
+    expect(rendered.truncated.map(item => item.displayPath)).toEqual(['$ARX_HOME/AGENTS.md'])
+    expect(rendered.text).toContain('Workspace instruction budget 200 bytes: truncated $ARX_HOME/AGENTS.md')
+    expect(rendered.text).toContain('Workspace instruction budget 600 bytes: omitted AGENTS.md')
+    expect(rendered.text).toContain(projectChain[1]!.content)
+  })
+
+  it('omits the user-global file with a notice when its limit cannot hold any content', () => {
+    const rendered = renderWorkspaceContext([userGlobalFile, ...projectChain], {
+      userGlobalMaxBytes: 80,
+      projectMaxBytes: 65536,
+    })
+
+    expect(rendered.omitted.map(file => file.displayPath)).toEqual(['$ARX_HOME/AGENTS.md'])
+    expect(rendered.truncated).toEqual([])
+    expect(rendered.text).toContain('Workspace instruction budget 80 bytes: omitted $ARX_HOME/AGENTS.md')
+    expect(rendered.text).not.toContain('Instructions from: $ARX_HOME/AGENTS.md')
+  })
+
+  it('keeps the frame for the user-global file and only the project notice when the project limit cannot hold a frame', () => {
+    const rendered = renderWorkspaceContext([userGlobalFile, ...projectChain], {
+      userGlobalMaxBytes: 65536,
+      projectMaxBytes: 120,
+    })
+
+    expect(rendered.text.startsWith('<system-reminder>\nWorkspace instruction budget 120 bytes: omitted AGENTS.md; truncated pkg/AGENTS.md from 200 to 0 bytes\n\n')).toBe(true)
+    expect(rendered.text).toContain(userGlobalFile.content)
+    expect(rendered.text).not.toContain('Instructions from: pkg/AGENTS.md')
+    expect(rendered.omitted.map(file => file.displayPath)).toEqual(['AGENTS.md'])
+  })
+
+  it('renders the empty replacement baseline under the larger limit when one chain is disabled', () => {
+    const rendered = renderWorkspaceContext([], { userGlobalMaxBytes: 65536, projectMaxBytes: 0, replacePreviousBaseline: true })
+
+    expect(rendered.text).toContain('No workspace instructions are currently active.')
+  })
+
+  it('never exceeds the sum of both limits across tiny, exact, and multibyte budgets', () => {
+    const files = [
+      { absolutePath: '/home/AGENTS.md', displayPath: '$ARX_HOME/AGENTS.md', content: '\u{1F600}'.repeat(30) },
+      { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: '\u00e9'.repeat(200) },
+      { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: '\u{1F680}'.repeat(40) },
+    ]
+    const pairs: Array<[userGlobalMaxBytes: number, projectMaxBytes: number]> = []
+    for (let bytes = 0; bytes <= 460; bytes += 1) {
+      pairs.push([bytes, 65536], [65536, bytes], [bytes, bytes], [bytes, 460 - bytes])
+    }
+
+    for (const [userGlobalMaxBytes, projectMaxBytes] of pairs) {
+      const rendered = renderWorkspaceContext(files, { userGlobalMaxBytes, projectMaxBytes })
+      const label = `user-global ${userGlobalMaxBytes}, project ${projectMaxBytes}`
+      expect(Buffer.byteLength(rendered.text, 'utf8'), label).toBeLessThanOrEqual(userGlobalMaxBytes + projectMaxBytes)
+      // A cut through a multibyte code point would decode to U+FFFD.
+      expect(rendered.text, label).not.toContain('\uFFFD')
+      const userGlobalHeading = rendered.text.includes('Instructions from: $ARX_HOME/AGENTS.md')
+      const userGlobalOmitted = rendered.omitted.some(file => file.displayPath === '$ARX_HOME/AGENTS.md')
+      expect(userGlobalHeading, label).toBe(!userGlobalOmitted)
+      for (const item of rendered.truncated.filter(entry => entry.displayPath === '$ARX_HOME/AGENTS.md')) {
+        expect(item.includedBytes % 4, label).toBe(0)
+      }
+    }
+  })
+
+  it('keeps a user-global update in a dynamic batch whose project change fills the project limit', () => {
+    const userChange = { action: 'replace' as const, scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$ARX_HOME/AGENTS.md', digest: 'user-digest' }
+    const projectChange = { action: 'set' as const, scope: sk('pkg', 'AGENTS.md'), path: 'pkg/AGENTS.md', digest: 'project-digest' }
+    const projectItem = { change: projectChange, file: { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'pkg rule. '.repeat(50) } }
+    const userItem = { change: userChange, file: { absolutePath: '/home/AGENTS.md', displayPath: '$ARX_HOME/AGENTS.md', content: 'updated user rule' } }
+    const projectBytes = Buffer.byteLength(renderInstructionChanges([projectItem], bothLimits(65536)).text, 'utf8')
+
+    const rendered = renderInstructionChanges([userItem, projectItem], { userGlobalMaxBytes: 65536, projectMaxBytes: projectBytes })
+
+    expect(rendered.changes).toEqual([userChange, projectChange])
+    expect(rendered.text).toContain('Updated instructions from: $ARX_HOME/AGENTS.md')
+    expect(rendered.text).toContain('updated user rule')
+    expect(rendered.text).toContain('pkg rule. '.repeat(50))
+  })
+
   it('omits all text when the render budget is disabled', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/AGENTS.md', displayPath: 'AGENTS.md', content: 'root rules' },
-    ], { maxBytes: 0 })
+    ], bothLimits(0))
 
     expect(rendered).toEqual({
       text: '',
@@ -846,7 +1001,7 @@ describe('workspace context rendering', () => {
   it('falls back to a compact truncation notice when even the empty heading cannot fit', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'x'.repeat(1000) },
-    ], { maxBytes: 100 })
+    ], bothLimits(100))
 
     expect(rendered.text).toBe('Workspace instruction budget 100 bytes: truncated pkg/AGENTS.md from 1000 to 0 bytes')
     expect(rendered.truncated).toEqual([{ displayPath: 'pkg/AGENTS.md', originalBytes: 1000, includedBytes: 0 }])
@@ -856,7 +1011,7 @@ describe('workspace context rendering', () => {
   it('keeps the empty instruction heading when it fits beside the compact notice', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'x'.repeat(1000) },
-    ], { maxBytes: 120 })
+    ], bothLimits(120))
 
     expect(rendered.text).toBe([
       'Workspace instruction budget 120 bytes: truncated pkg/AGENTS.md from 1000 to 0 bytes',
@@ -870,7 +1025,7 @@ describe('workspace context rendering', () => {
 
   it('represents a genuinely empty instruction when its compact heading fits', () => {
     const file = { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: '' }
-    const rendered = renderWorkspaceInstructionSet([file], { maxBytes: 117 })
+    const rendered = renderWorkspaceInstructionSet([file], bothLimits(117))
 
     expect(rendered.rendered.text).toContain('truncated pkg/AGENTS.md from 0 to 0 bytes')
     expect(rendered.rendered.text).toContain('Instructions from: pkg/AGENTS.md')
@@ -884,7 +1039,7 @@ describe('workspace context rendering', () => {
       content: '',
     }
 
-    const rendered = renderWorkspaceInstructionSet([file], { maxBytes: 300 })
+    const rendered = renderWorkspaceInstructionSet([file], bothLimits(300))
 
     expect(rendered.rendered.text).toContain('<system-reminder>')
     expect(rendered.rendered.text).toContain('Workspace instructions were omitted or truncated')
@@ -898,7 +1053,7 @@ describe('workspace context rendering', () => {
   it('truncates the compact notice itself when the render budget is smaller than the notice', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'x'.repeat(1000) },
-    ], { maxBytes: 20 })
+    ], bothLimits(20))
 
     expect(rendered.text).toBe('Workspace instructio')
     expect(rendered.truncated).toEqual([{ displayPath: 'pkg/AGENTS.md', originalBytes: 1000, includedBytes: 0 }])
@@ -915,7 +1070,7 @@ describe('workspace context rendering', () => {
     const rendered = renderInstructionChanges([{
       change,
       file: { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'x'.repeat(1000) },
-    }], 20)
+    }], bothLimits(20))
 
     expect(rendered.text).toBe('Workspace instructio')
     expect(rendered.changes).toEqual([])
@@ -931,7 +1086,7 @@ describe('workspace context rendering', () => {
     const rendered = renderInstructionChanges([{
       change,
       file: { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'x'.repeat(1000) },
-    }], 400)
+    }], bothLimits(400))
 
     expect(rendered.text).toContain('Updated instructions from: pkg/AGENTS.md')
     expect(rendered.changes).toEqual([change])
@@ -951,7 +1106,7 @@ describe('workspace context rendering', () => {
     const rendered = renderInstructionChanges([{
       change,
       file: { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: 'x'.repeat(1000) },
-    }], maxBytes)
+    }], bothLimits(maxBytes))
 
     expect(rendered.text).toContain(heading)
     expect(rendered.text).toContain('from 1000 to 0 bytes')
@@ -968,7 +1123,7 @@ describe('workspace context rendering', () => {
     const rendered = renderInstructionChanges([{
       change,
       file: { absolutePath: '/repo/pkg/AGENTS.md', displayPath: 'pkg/AGENTS.md', content: '😀'.repeat(100) },
-    }], 366)
+    }], bothLimits(366))
 
     expect(rendered.text).not.toContain('�')
     expect(rendered.text).not.toContain('😀')
@@ -978,23 +1133,106 @@ describe('workspace context rendering', () => {
   it('keeps compact truncation notices within budget when a multibyte display path is cut', () => {
     const rendered = renderWorkspaceContext([
       { absolutePath: '/repo/€€/AGENTS.md', displayPath: '€€/AGENTS.md', content: 'x'.repeat(1000) },
-    ], { maxBytes: 51 })
+    ], bothLimits(51))
 
     expect(Buffer.byteLength(rendered.text, 'utf8')).toBeLessThanOrEqual(51)
   })
 })
 
 describe('workspace context request injection', () => {
-  it('requires an explicit maxBytes configuration', async () => {
+  it('requires an explicit byte limit for each instruction chain', async () => {
     const ctx = new Context()
 
-    await expect(ctx.plugin(workspaceContext, {} as workspaceContext.Config)).rejects.toThrow(/maxBytes/)
+    await expect(ctx.plugin(workspaceContext, {} as workspaceContext.Config))
+      .rejects.toThrow(/userGlobalMaxBytes missing required value/)
+    await expect(ctx.plugin(workspaceContext, { userGlobalMaxBytes: 65536 } as workspaceContext.Config))
+      .rejects.toThrow(/projectMaxBytes missing required value/)
+  })
+
+  it.each([
+    { label: 'alone', config: { maxBytes: 65536 } },
+    { label: 'beside both replacement keys', config: { maxBytes: 65536, ...bothLimits(65536) } },
+  ])('rejects the removed maxBytes key $label and names its replacements', async ({ config }) => {
+    const ctx = new Context()
+
+    expect(() => workspaceContext.Config(config as unknown as workspaceContext.Config))
+      .toThrow(/^\$\.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead$/)
+    await expect(ctx.plugin(workspaceContext, config as unknown as workspaceContext.Config))
+      .rejects.toThrow('invalid config:\n  - $.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead (at maxBytes)')
+  })
+
+  it('lists the removed maxBytes key as never in the schema description a nesting union reports', () => {
+    expect(workspaceContext.Config.toString()).toContain('{ maxBytes?: never, ')
+  })
+
+  it('loads only the project chain when the user-global byte limit is zero', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
+      fs.entries.set(join(home, 'AGENTS.md'), { type: 'file', content: 'global rule' })
+      await ctx.plugin(workspaceContext, { arxHome: home, userGlobalMaxBytes: 0, projectMaxBytes: 65536 })
+      const agent = stubAgent(root)
+
+      await composeBaselinePrefix(ctx, agent)
+      const resumed = stubAgent(root, [...agent.session.events])
+      await composeBaselinePrefix(ctx, resumed)
+
+      expect(derivedText(agent)).toContain('repo rule')
+      expect(derivedText(agent)).not.toContain('global rule')
+      expect(derivedText(agent)).not.toContain('Workspace instruction budget')
+      expect(fs.readTargets).not.toContain(join(home, 'AGENTS.md'))
+      expect(baselineEvents(resumed)).toHaveLength(1)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('loads only the user-global file and skips nested scopes when the project byte limit is zero', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(root, '.git'), { type: 'directory' })
+      fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
+      fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested rule' })
+      fs.entries.set(join(home, 'AGENTS.md'), { type: 'file', content: 'global rule' })
+      await ctx.plugin(workspaceContext, { arxHome: home, userGlobalMaxBytes: 65536, projectMaxBytes: 0 })
+      const agent = stubAgent(root)
+      await composeBaselinePrefix(ctx, agent)
+
+      ctx.emit('tools/result', stubToolExecution({
+        signal: testToolSignal,
+        callId: CallId('read-with-project-chain-disabled'),
+        name: 'read',
+        arguments: { file_path: join('pkg', 'file.txt') },
+        agent,
+      }), { content: [{ type: 'text', text: 'ok' }], isError: false, value: null })
+      await syncWorkspaceContext(ctx, agent)
+
+      expect(derivedText(agent)).toContain('global rule')
+      expect(derivedText(agent)).not.toContain('repo rule')
+      expect(agent.inbox.nextStep.filter(message => message.source.kind === 'agent-instructions')).toEqual([])
+      expect(fs.readTargets).toEqual([join(home, 'AGENTS.md')])
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
   })
 
   it('mounts without requiring a filesystem provider', async () => {
     const ctx = new Context()
     try {
-      await ctx.plugin(workspaceContext, { maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, bothLimits(65536))
     } finally {
       await ctx.fiber.dispose()
     }
@@ -1007,7 +1245,7 @@ describe('workspace context request injection', () => {
   it('does not inject baseline context when no filesystem provider is present', async () => {
     const ctx = new Context()
     try {
-      await ctx.plugin(workspaceContext, { maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, bothLimits(65536))
       const agent = stubAgent('/virtual/repo')
 
       await composeBaselinePrefix(ctx, agent)
@@ -1025,7 +1263,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1064,7 +1302,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const first = await composeBaselinePrefix(ctx, agent)
@@ -1086,7 +1324,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await composeBaselinePrefix(ctx, original)
 
@@ -1114,7 +1352,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await composeBaselinePrefix(ctx, original)
 
@@ -1141,7 +1379,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'root '.repeat(200))
       await write(join(cwd, 'AGENTS.md'), 'package rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 700 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(700) })
       const original = stubAgent(cwd)
       await composeBaselinePrefix(ctx, original)
 
@@ -1170,7 +1408,7 @@ describe('workspace context request injection', () => {
       await mkdir(cwd, { recursive: true })
       await write(join(root, 'AGENTS.md'), 'root '.repeat(200))
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 700 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(700) })
       const original = stubAgent(cwd)
       await composeBaselinePrefix(ctx, original)
 
@@ -1203,13 +1441,13 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'agents rule')
       await write(join(root, 'CLAUDE.md'), 'claude rule')
-      await mountWorkspaceContext(originalCtx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(originalCtx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await composeBaselinePrefix(originalCtx, original)
 
       await mountWorkspaceContext(resumedCtx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['CLAUDE.md', 'AGENTS.md'],
       })
       const resumed = stubAgent(root, [...original.session.events])
@@ -1254,7 +1492,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'CLAUDE.md'), 'claude rule')
       await mountWorkspaceContext(agentsCtx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['AGENTS.md'],
       })
       const original = stubAgent(root)
@@ -1262,7 +1500,7 @@ describe('workspace context request injection', () => {
 
       await mountWorkspaceContext(claudeCtx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['CLAUDE.md'],
       })
       const claudeResume = stubAgent(root, [...original.session.events])
@@ -1277,7 +1515,7 @@ describe('workspace context request injection', () => {
 
       await mountWorkspaceContext(restoredCtx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['AGENTS.md'],
       })
       const restored = stubAgent(root, [...claudeResume.session.events])
@@ -1306,13 +1544,13 @@ describe('workspace context request injection', () => {
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'agents rule')
-      await mountWorkspaceContext(originalCtx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(originalCtx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await composeBaselinePrefix(originalCtx, original)
 
       await mountWorkspaceContext(resumedCtx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['POLICY.md'],
       })
       const resumed = stubAgent(root, [...original.session.events])
@@ -1347,7 +1585,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      const fiber = await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      const fiber = await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await agentEvents(ctx, original).waterfall(
         'agent/pre-step',
@@ -1358,7 +1596,7 @@ describe('workspace context request injection', () => {
       expect(inserted?.source).toMatchObject({ kind: 'agent-instructions', baseline: true })
 
       await fiber.dispose()
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const resumed = stubAgent(root, [...original.session.events])
       agentEvents(ctx, resumed).emit('agent/session-start', { source: 'resume' })
       const claimed = resumed.inbox.claim('next-step', 1)
@@ -1392,7 +1630,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'old repo rule')
       const ctx = new Context()
-      const fiber = await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      const fiber = await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await agentEvents(ctx, original).waterfall(
         'agent/pre-step',
@@ -1404,7 +1642,7 @@ describe('workspace context request injection', () => {
 
       await write(join(root, 'AGENTS.md'), 'new repo rule')
       await fiber.dispose()
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const resumed = stubAgent(root, [...original.session.events])
       agentEvents(ctx, resumed).emit('agent/session-start', { source: 'resume' })
       const staleClaim = resumed.inbox.claim('next-step', 1)
@@ -1445,7 +1683,7 @@ describe('workspace context request injection', () => {
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
-      await mountWorkspaceContext(originalCtx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(originalCtx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await agentEvents(originalCtx, original).waterfall(
         'agent/pre-step',
@@ -1457,7 +1695,7 @@ describe('workspace context request injection', () => {
 
       await originalCtx.fiber.dispose()
       if (provideFs) await resumedCtx.plugin(LocalFileSystem, { cwd: '/' })
-      await resumedCtx.plugin(workspaceContext, { arxHome: home, maxBytes })
+      await resumedCtx.plugin(workspaceContext, { arxHome: home, ...bothLimits(maxBytes) })
       const resumed = stubAgent(root, [...original.session.events])
       agentEvents(resumedCtx, resumed).emit('agent/session-start', { source: 'resume' })
       const claimed = resumed.inbox.claim('next-step', 1)
@@ -1484,7 +1722,7 @@ describe('workspace context request injection', () => {
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       agent.session.append('user/message', createUserMessage({
         content: [{ type: 'text', text: 'stale nested instructions' }],
@@ -1518,7 +1756,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       agent.session.append('user/message', createUserMessage({
         content: [{ type: 'text', text: 'stale nested instructions' }],
@@ -1557,7 +1795,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const prompt = createUserMessage({
         content: [{ type: 'text', text: 'current prompt' }],
@@ -1592,7 +1830,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'repo rule')
       await write(join(home, 'AGENTS.md'), 'global rule')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
 
@@ -1618,7 +1856,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const downstream = { kind: 'reject' as const }
 
@@ -1645,14 +1883,14 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'repo rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      const fiber = await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      const fiber = await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
 
       // Hot remount over the live session: the durable baseline remains
       // visible, so the fresh mount does not append a duplicate.
       await fiber.dispose()
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       await composeBaselinePrefix(ctx, agent)
 
       expect(baselineEvents(agent)).toHaveLength(1)
@@ -1682,7 +1920,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
-      const fiber = await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      const fiber = await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
       const baseline = baselineEvents(agent)[0]
@@ -1697,7 +1935,7 @@ describe('workspace context request injection', () => {
       })
 
       await fiber.dispose()
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       await composeBaselinePrefix(ctx, agent)
 
       expect(baselineEvents(agent)).toHaveLength(2)
@@ -1715,7 +1953,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'first post-compaction request rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
       const baseline = baselineEvents(agent)[0]
@@ -1758,7 +1996,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'old root rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await composeBaselinePrefix(ctx, original)
 
@@ -1798,7 +2036,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'root '.repeat(200))
       await write(join(cwd, 'AGENTS.md'), 'package rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 700 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(700) })
       const agent = stubAgent(cwd)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1818,7 +2056,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       ctx.on('agent/pre-step', async (_payload, next) => {
         const decision = await next()
         if (decision.kind === 'reject') return decision
@@ -1850,7 +2088,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'old root rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1879,7 +2117,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'root rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1905,7 +2143,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'shared root and global rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: root, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: root, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1925,7 +2163,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'CLAUDE.md'), '  shared repo rule\n\n')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1949,7 +2187,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'x'.repeat(1000))
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(maxBytes) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -1984,7 +2222,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'ctx.fs rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2007,7 +2245,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'provider-only rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2031,7 +2269,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'optional capability signal' })
 
-      const rendered = await loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 65536 }, fs)
+      const rendered = await loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(65536) }, fs)
 
       expect(rendered?.text).toContain('optional capability signal')
       expect(fs.signals).toEqual([])
@@ -2049,7 +2287,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'far too large' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536, maxSourceBytes: 4 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536), maxSourceBytes: 4 })
 
       const prefix = await composeBaselinePrefix(ctx, stubAgent(root))
 
@@ -2074,7 +2312,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'far too large' })
       fs.omitSizes.add(instructionPath)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536, maxSourceBytes: 4 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536), maxSourceBytes: 4 })
 
       const prefix = await composeBaselinePrefix(ctx, stubAgent(root))
 
@@ -2097,7 +2335,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as BlockingReadFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'blocked' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const controller = new AbortController()
       const reason = new Error('cancel prefix')
       const pending = agentEvents(ctx, stubAgent(root)).waterfall(
@@ -2131,7 +2369,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(home, 'AGENTS.md'), { type: 'file', content: 'ctx global rule' })
       fs.entries.set(join(root, 'CLAUDE.md'), { type: 'file', content: 'ctx claude rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2157,7 +2395,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'directory' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2180,7 +2418,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2203,7 +2441,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.throwOnStat.add(join(root, 'AGENTS.md'))
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2225,7 +2463,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.throwOnStat.add(join(root, 'AGENTS.md'))
       fs.entries.set(join(root, 'CLAUDE.md'), { type: 'file', content: 'claude sibling rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2250,7 +2488,7 @@ describe('workspace context request injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.throwOnStat.add(join(root, '.git'))
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2277,7 +2515,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(inner, 'AGENTS.md'), { type: 'file', content: 'inner project rule' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
       fs.throwOnStat.add(join(inner, '.git'))
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2303,7 +2541,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'pkg rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(cwd)
       await composeBaselinePrefix(ctx, original)
       expect(derivedText(original)).toContain('repo rule')
@@ -2333,7 +2571,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(outer, 'AGENTS.md'), { type: 'file', content: 'project root rule' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
       fs.notFoundOnStat.add(join(cwd, '.git'))
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
       const agent = stubAgent(cwd)
 
@@ -2362,7 +2600,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule above the cwd' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
       fs.throwOnStat.add(marker)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
       const agent = stubAgent(cwd)
 
@@ -2401,7 +2639,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'pkg rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
       await composeBaselinePrefix(ctx, agent)
 
@@ -2434,7 +2672,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
       fs.entries.set(join(cwd, 'sub/AGENTS.md'), { type: 'file', content: 'pending nested rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
       await composeBaselinePrefix(ctx, agent)
       const touch = (callId: string, filePath: string): void => {
@@ -2474,7 +2712,7 @@ describe('workspace context request injection', () => {
       fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
       fs.entries.set(join(cwd, 'sub/AGENTS.md'), { type: 'file', content: 'nested rule under a failing marker' })
       fs.throwOnStat.add(join(root, '.git'))
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(cwd)
       await composeBaselinePrefix(ctx, agent)
       expect(baselineEvents(agent)).toHaveLength(1)
@@ -2597,7 +2835,7 @@ describe('workspace context request injection', () => {
       await write(join(repoA, 'AGENTS.md'), 'repo A only')
       await write(join(repoB, 'AGENTS.md'), 'repo B only')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agentA = stubAgent(repoA)
       const agentB = stubAgent(repoB)
 
@@ -2625,7 +2863,7 @@ describe('workspace context request injection', () => {
       await write(join(cwd, 'AGENTS.md'), 'child schema default rule')
       const ctx = new Context()
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
-      await ctx.plugin(workspaceContext, { maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, bothLimits(65536))
       const agent = stubAgent(cwd)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2646,7 +2884,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.local.md'), 'local rule')
       const ctx = new Context()
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
-      await ctx.plugin(workspaceContext, { maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, bothLimits(65536))
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2666,7 +2904,7 @@ describe('workspace context request injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      const fiber = await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      const fiber = await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       await fiber.dispose()
       const agent = stubAgent(root)
 
@@ -2679,14 +2917,14 @@ describe('workspace context request injection', () => {
     }
   })
 
-  it('does not inject anything when maxBytes is zero', async () => {
+  it('does not inject anything when both byte limits are zero', async () => {
     const root = await tempRepo()
     const home = await tempRepo()
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 0 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(0) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2698,14 +2936,14 @@ describe('workspace context request injection', () => {
     }
   })
 
-  it('does not inject an empty agent-instructions message when maxBytes is negative', async () => {
+  it('does not inject an empty agent-instructions message when both byte limits are negative', async () => {
     const root = await tempRepo()
     const home = await tempRepo()
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: -1 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(-1) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2723,7 +2961,7 @@ describe('workspace context request injection', () => {
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await composeBaselinePrefix(ctx, agent)
@@ -2769,9 +3007,9 @@ describe('workspace context request injection', () => {
         }
       })
       const isolated = await import('@arx-ai/arx-agent-instructions')
-      await isolated.loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 65536 })
+      await isolated.loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(65536) })
       observedStats.clear()
-      await isolated.loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 65536 })
+      await isolated.loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(65536) })
 
       expect(observedStats.get(join(root, 'AGENTS.md'))).toBe(1)
     } finally {
@@ -2803,7 +3041,7 @@ describe('workspace context request injection', () => {
       })
       const isolated = await import('@arx-ai/arx-agent-instructions')
 
-      const rendered = await isolated.loadBaselineInstructions({ cwd: root, arxHome: home, maxBytes: 65536 })
+      const rendered = await isolated.loadBaselineInstructions({ cwd: root, arxHome: home, ...bothLimits(65536) })
 
       expect(rendered?.text).toContain('claude host sibling rule')
     } finally {
@@ -2842,7 +3080,7 @@ describe('dynamic nested workspace context injection', () => {
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(LocalFileSystem, { cwd: '/' })
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       await ctx.plugin(AgentLoop, { agents: [] })
       ctx.llm.registerAdapter(['mock'], adapter)
       const agent = ctx.agentLoop.create(SessionId('workspace-context-abort'), { provider: 'mock', model: 'mock' }, { cwd: root })
@@ -2918,7 +3156,7 @@ describe('dynamic nested workspace context injection', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const controller = new AbortController()
       const reason = new Error('cancel dynamic reconciliation')
       controller.abort(reason)
@@ -2955,7 +3193,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const result = await ctx.tools.execute({
@@ -3000,7 +3238,7 @@ describe('dynamic nested workspace context injection', () => {
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const controller = new AbortController()
 
@@ -3032,7 +3270,7 @@ describe('dynamic nested workspace context injection', () => {
       const ctx = new Context()
       await mountFileToolsAndWorkspaceContext(ctx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['CLAUDE.local.md', 'AGENTS.md', 'CLAUDE.md'],
       })
       const agent = stubAgent(root)
@@ -3067,7 +3305,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.local.md'), 'nested local rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3108,7 +3346,7 @@ describe('dynamic nested workspace context injection', () => {
       const ctx = new Context()
       await mountFileToolsAndWorkspaceContext(ctx, {
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         localInstructionFileCandidates: [],
       })
       const agent = stubAgent(root)
@@ -3138,7 +3376,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const first = await ctx.tools.execute({
@@ -3181,7 +3419,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.omitSizes.add(instructionPath)
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const first = await ctx.tools.execute({
@@ -3218,7 +3456,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(instructionPath, { type: 'file', content: 'same package rule', version: FsVersion('revision-1') })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3263,7 +3501,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(instructionPath, { type: 'file', content: 'shared path, separate sessions' })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
 
       const firstAgent = stubAgent(root)
       const secondAgent = stubAgent(root)
@@ -3296,7 +3534,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'old package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3339,7 +3577,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'sibling package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3377,7 +3615,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'nested rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3435,7 +3673,7 @@ describe('dynamic nested workspace context injection', () => {
         ]) {
           const resolved = resolveConfig({
             arxHome: home,
-            maxBytes: 65536,
+            ...bothLimits(65536),
             instructionFileCandidates,
             localInstructionFileCandidates: [],
           })
@@ -3495,7 +3733,7 @@ describe('dynamic nested workspace context injection', () => {
         source: { kind: 'agent-instructions', form: 'instructions', changes: [previous] },
       })
       agent.session.append('user/message', authoritative, { surfaceOp: 'append' })
-      const resolved = resolveConfig({ arxHome: home, maxBytes: 65536, localInstructionFileCandidates: [] })
+      const resolved = resolveConfig({ arxHome: home, ...bothLimits(65536), localInstructionFileCandidates: [] })
       const cache: InstructionVersionCache = new WeakMap()
       cache.set(agent.session, new Map(loaded.versions))
       const options = {
@@ -3536,7 +3774,7 @@ describe('dynamic nested workspace context injection', () => {
       }), { surfaceOp: 'append' })
       const resolved = resolveConfig({
         arxHome: home,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['AGENTS.md'],
         localInstructionFileCandidates: [],
       })
@@ -3568,7 +3806,7 @@ describe('dynamic nested workspace context injection', () => {
       const agent = stubAgent(root)
       const resolved = resolveConfig({
         arxHome: root,
-        maxBytes: 65536,
+        ...bothLimits(65536),
         instructionFileCandidates: ['AGENTS.md'],
         localInstructionFileCandidates: [],
       })
@@ -3599,7 +3837,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'initial divergent nested rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3636,7 +3874,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/CLAUDE.md'), 'secondary nested rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3674,7 +3912,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3714,7 +3952,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3754,7 +3992,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'first package rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       await ctx.tools.execute({
@@ -3799,7 +4037,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'provider package rule' })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const first = await ctx.tools.execute({
@@ -3830,7 +4068,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const first = await ctx.tools.execute({
         signal: testToolSignal,
@@ -3866,7 +4104,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'old nested rule')
       await write(join(root, 'pkg/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await ctx.tools.execute({
         signal: testToolSignal,
@@ -3897,7 +4135,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const first = await ctx.tools.execute({
         signal: testToolSignal,
@@ -3949,7 +4187,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'AGENTS.md'), 'root rule')
       await write(join(root, 'file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await composeBaselinePrefix(ctx, agent)
       const baseline = baselineEvents(agent)[0]
@@ -4009,7 +4247,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/sub/AGENTS.md'), 'subtree rule')
       await write(join(root, 'pkg/sub/file.txt'), 'subtree file')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await ctx.tools.execute({
         signal: testToolSignal,
@@ -4047,7 +4285,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/sub/AGENTS.md'), 'subtree rule')
       await write(join(root, 'pkg/sub/file.txt'), 'subtree file')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 700 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(700) })
       const agent = stubAgent(root)
       await ctx.tools.execute({
         signal: testToolSignal,
@@ -4084,7 +4322,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       agent.session.append('user/message', createUserMessage({
         content: [
@@ -4135,7 +4373,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const rootResult = await ctx.tools.execute({
@@ -4178,7 +4416,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(join(root, 'pkg/deep/file.txt'), { type: 'file', content: 'hello' })
       fs.throwOnRead.add(nested)
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const result = await ctx.tools.execute({
@@ -4210,7 +4448,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       ctx.on('tools/post-execute', async () => ({
         kind: 'accept' as const,
@@ -4272,7 +4510,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       ctx.on('tools/post-execute', async () => ({
         kind: 'block' as const,
@@ -4319,7 +4557,7 @@ describe('dynamic nested workspace context injection', () => {
           ? { kind: 'block' as const, feedback: [{ type: 'text' as const, text: 'outer policy block' }] }
           : downstream
       })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const blocked = await ctx.tools.execute({
@@ -4388,7 +4626,7 @@ describe('dynamic nested workspace context injection', () => {
           ? { kind: 'block' as const, feedback: [{ type: 'text' as const, text: 'outer composite block' }] }
           : downstream
       })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
 
       const blocked = await ctx.tools.execute({
@@ -4412,7 +4650,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(RecordingFileSystem)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested package rule' })
@@ -4487,7 +4725,7 @@ describe('dynamic nested workspace context injection', () => {
       agent.session.append('step/start', { turn: 1, step: 1 })
       agent.session.append('step/end', { turn: 1, step: 1 })
       agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
 
       ctx.emit('tools/result', stubToolExecution({
         signal: testToolSignal,
@@ -4510,7 +4748,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(RecordingFileSystem)
-      await ctx.plugin(workspaceContext, { maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, bothLimits(65536))
       const fs = ctx.fs as RecordingFileSystem
       const agent = stubAgent('/')
       const plainResult = { callId: CallId('plain'), content: [], isError: false as const, value: null }
@@ -4559,7 +4797,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(RecordingFileSystem)
-      await ctx.plugin(workspaceContext, { maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, bothLimits(65536))
       const fs = ctx.fs as RecordingFileSystem
       const root = resolve('/')
       const agent = stubAgent(root)
@@ -4593,7 +4831,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 0 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(0) })
 
       const result = await ctx.tools.execute({
         signal: testToolSignal,
@@ -4625,7 +4863,7 @@ describe('dynamic nested workspace context injection', () => {
       fs.entries.set(instructionPath, { type: 'file', content: 'x'.repeat(1000) })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
       await ctx.plugin(ToolFs)
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 20 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(20) })
       const agent = stubAgent(root)
 
       const first = await ctx.tools.execute({
@@ -4659,7 +4897,7 @@ describe('dynamic nested workspace context injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
 
       const result = await ctx.tools.execute({
         signal: testToolSignal,
@@ -4685,7 +4923,7 @@ describe('dynamic nested workspace context injection', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
       const ctx = new Context()
-      const fiber = await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      const fiber = await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       await fiber.dispose()
       const agent = stubAgent(root)
 
@@ -4722,7 +4960,7 @@ describe('workspace context inbox synchronization', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'AGENTS.md'), 'duplicate baseline')
       const ctx = new Context()
-      await mountWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await syncWorkspaceContext(ctx, agent)
       const desired = agent.inbox.nextStep[0]!
@@ -4747,7 +4985,7 @@ describe('workspace context inbox synchronization', () => {
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'tiny-budget rule' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 1 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(1) })
       const agent = stubAgent(root)
       ctx.emit('tools/result', stubToolExecution({
         signal: testToolSignal,
@@ -4775,7 +5013,7 @@ describe('workspace context inbox synchronization', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'pending version one')
       await write(join(root, 'pkg/file.txt'), 'file')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       await ctx.tools.execute({
         signal: testToolSignal,
@@ -4823,7 +5061,7 @@ describe('workspace context inbox synchronization', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'a/AGENTS.md'), { type: 'file', content: 'restored A' })
       fs.entries.set(join(root, 'b/AGENTS.md'), { type: 'file', content: 'restored B' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const first = stubToolExecution({
         signal: testToolSignal,
@@ -4863,7 +5101,7 @@ describe('workspace context inbox synchronization', () => {
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'a/AGENTS.md'), { type: 'file', content: 'scope A' })
       fs.entries.set(join(root, 'b/AGENTS.md'), { type: 'file', content: 'scope B' })
-      await ctx.plugin(workspaceContext, { arxHome: home, maxBytes: 65536 })
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(root)
       const first = stubToolExecution({
         signal: testToolSignal,
@@ -4901,7 +5139,7 @@ describe('workspace context inbox synchronization', () => {
       await write(join(root, 'b/AGENTS.md'), 'fresh scope B')
       await write(join(root, 'b/file.txt'), 'b')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const original = stubAgent(root)
       await ctx.tools.execute({
         signal: testToolSignal,
@@ -4936,7 +5174,7 @@ describe('workspace context inbox synchronization', () => {
       await write(join(root, 'pkg/AGENTS.md'), 'old claimed rule')
       await write(join(root, 'pkg/file.txt'), 'file')
       const ctx = new Context()
-      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, maxBytes: 65536 })
+      await mountFileToolsAndWorkspaceContext(ctx, { arxHome: home, ...bothLimits(65536) })
       const agent = stubAgent(join(root, 'pkg'))
       await syncedWorkspaceContext(ctx, agent)
       const claimed = agent.inbox.claim('next-step', 1)

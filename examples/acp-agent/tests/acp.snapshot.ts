@@ -43,6 +43,7 @@ const CODE_MODE_IMAGE_CONFIG = fileURLToPath(new URL('../code-mode-image.cordis.
 const CODE_MODE_WORKSPACE_CONTEXT_CONFIG = fileURLToPath(new URL('../code-mode-workspace-context.cordis.yml', import.meta.url))
 const BOTH_MODE_CONFIG = fileURLToPath(new URL('../both-mode.cordis.yml', import.meta.url))
 const WORKSPACE_CONTEXT_CONFIG = fileURLToPath(new URL('../agent-instructions.cordis.yml', import.meta.url))
+const CHAIN_LIMITS_CONFIG = fileURLToPath(new URL('../agent-instructions-chain-limits.cordis.yml', import.meta.url))
 const ADVANCED_CONFIG = fileURLToPath(new URL('../advanced.cordis.yml', import.meta.url))
 const FS_CONFIG = fileURLToPath(new URL('../fs.cordis.yml', import.meta.url))
 const SESSION_QUERY_CONFIG = fileURLToPath(new URL('../session-query.cordis.yml', import.meta.url))
@@ -476,6 +477,17 @@ const SCENARIOS: Scenario[] = [
     prepareWorkspace: prepareUnavailableRootMarkerWorkspace,
     workspaceParent: ANCESTOR_PROJECT,
     posixOnly: true,
+  },
+  // A project AGENTS.md larger than projectMaxBytes beside a user-global file:
+  // the transcript keeps the complete user-global section and truncates the
+  // project file under its own limit.
+  {
+    name: 'agent-instructions-chain-limits',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    headerClass: 'agent-instructions',
+    configPath: CHAIN_LIMITS_CONFIG,
   },
   { name: 'cancel', hasModelTurn: true, recorded: false, overridden: true },
   // Cancelling a live bash call relies on POSIX process-group termination;

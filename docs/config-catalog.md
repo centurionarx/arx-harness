@@ -113,8 +113,21 @@ export interface Config {
   arxHome?: string
   /** Directory entries that identify the project root while walking upward from the session cwd. */
   projectRootMarkers?: string[]
-  /** UTF-8 byte cap for one rendered baseline or dynamic batch; non-positive or non-finite disables loading. */
-  maxBytes: number
+  /**
+   * Removed key. A configuration that still sets it fails at load with a message
+   * that names `userGlobalMaxBytes` and `projectMaxBytes`.
+   */
+  maxBytes?: never
+  /**
+   * UTF-8 byte cap for the user-global `AGENTS.md` in one rendered baseline or
+   * dynamic batch; non-positive or non-finite disables the user-global file.
+   */
+  userGlobalMaxBytes: number
+  /**
+   * UTF-8 byte cap for the project chain and nested project instructions in one
+   * rendered baseline or dynamic batch; non-positive or non-finite disables them.
+   */
+  projectMaxBytes: number
   /** Maximum UTF-8 bytes read from one instruction file; larger files are ignored. */
   maxSourceBytes?: number
   /**
@@ -130,7 +143,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/context/agent-instructions/src/config.ts:18`](../packages/context/agent-instructions/src/config.ts)
+Source: [`packages/context/agent-instructions/src/config.ts:19`](../packages/context/agent-instructions/src/config.ts)
 
 <a id="arx-aiarx-agent-loop"></a>
 

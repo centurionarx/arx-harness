@@ -60,20 +60,21 @@ The initial baseline event itself is not rewritten. Its typed changes remain aut
 export interface Config {
   arxHome?: string
   projectRootMarkers?: string[]
-  maxBytes: number
+  userGlobalMaxBytes: number
+  projectMaxBytes: number
   maxSourceBytes?: number
   instructionFileCandidates?: string[]
   localInstructionFileCandidates?: string[]
 }
 ```
 
-`maxBytes` is required so each deployment makes its prompt-budget choice explicitly. `maxSourceBytes` limits each source instruction file before rendering and defaults to 1 MiB. `projectRootMarkers` defaults to `['.git']`, and `instructionFileCandidates` defaults to `['AGENTS.md', 'CLAUDE.md']`. In each project directory every existing candidate loads, and candidates whose content matches an earlier one after trimming surrounding whitespace are dropped, so with the defaults an `AGENTS.md` and a `CLAUDE.md` that share content render once (as `AGENTS.md`) while genuinely distinct siblings both apply. `localInstructionFileCandidates` defaults to `['AGENTS.local.md', 'CLAUDE.local.md']` and loads its existing overlays alongside the base files of the same directory (rendered after them) under the same per-directory dedup; an empty list disables the overlay. Candidate entries in both lists must be same-directory file names, so empty entries, `.`/`..`, and entries containing `/` or `\` are ignored.
+`userGlobalMaxBytes` and `projectMaxBytes` are required so each deployment makes its prompt-budget choice explicitly. The first bounds the user-global file and the second bounds the project chain and nested project instructions. A configuration that still sets the removed `maxBytes` key fails at load: the plugin's own schema reports `$.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead`, and a bundle that nests this schema in a union reports its field listing, which names both keys and shows `maxBytes?: never`. `maxSourceBytes` limits each source instruction file before rendering and defaults to 1 MiB. `projectRootMarkers` defaults to `['.git']`, and `instructionFileCandidates` defaults to `['AGENTS.md', 'CLAUDE.md']`. In each project directory every existing candidate loads, and candidates whose content matches an earlier one after trimming surrounding whitespace are dropped, so with the defaults an `AGENTS.md` and a `CLAUDE.md` that share content render once (as `AGENTS.md`) while genuinely distinct siblings both apply. `localInstructionFileCandidates` defaults to `['AGENTS.local.md', 'CLAUDE.local.md']` and loads its existing overlays alongside the base files of the same directory (rendered after them) under the same per-directory dedup; an empty list disables the overlay. Candidate entries in both lists must be same-directory file names, so empty entries, `.`/`..`, and entries containing `/` or `\` are ignored.
 
-The user-global file is always `$ARX_HOME/AGENTS.md` with no local overlay; both candidate lists only control project scopes. `$ARX_HOME` defaults to `~/.arx`, and configured `~`, `~/...`, and Windows-style `~\...` prefixes are expanded against the operating-system home directory. A non-positive or non-finite render budget disables both baseline and dynamic loading; configured `maxSourceBytes` must be a positive integer.
+The user-global file is always `$ARX_HOME/AGENTS.md` with no local overlay; both candidate lists only control project scopes. `$ARX_HOME` defaults to `~/.arx`, and configured `~`, `~/...`, and Windows-style `~\...` prefixes are expanded against the operating-system home directory. A non-positive or non-finite limit disables its chain for baseline and dynamic loading, and the plugin injects nothing when both are disabled; configured `maxSourceBytes` must be a positive integer.
 
 ## Budgeting And Bounded Reads
 
-Rendering preserves the most specific instruction files first. It drops whole broader files before truncating the most-specific file and emits a visible `Workspace instruction budget ...` notice naming omitted and truncated paths. The rendered bytes never exceed `maxBytes`.
+The user-global file and the project chain render into one message under separate limits, so a large project chain cannot displace the user-global file and a large user-global file cannot displace project instructions. Within the project chain, rendering preserves the most specific instruction files first: it drops whole broader files before truncating the most-specific file. The project chain pays for the frame and intro under `projectMaxBytes`. The user-global file adds at most `userGlobalMaxBytes`: it is truncated to fit, or omitted when no content byte fits. A message that carries only one chain is bounded by that chain's limit. Each chain that loses content emits its own visible `Workspace instruction budget <limit> bytes: ...` notice naming the omitted and truncated paths, when that notice fits the chain's limit; a user-global limit below about 70 bytes omits the file without a notice. The rendered bytes never exceed the sum of the two limits; when every file fits, the text is the same as under one shared budget. A project limit too small for a frame leaves the frame to the user-global file and contributes only its notice.
 
 Instruction content is read through `streamText()` under `maxSourceBytes`, even when provider metadata omits size or a file grows after its metadata probe. An oversized file is ignored; during dynamic reconciliation it is temporarily unavailable rather than removed. The plugin keeps no process-wide cache and never caches instruction prose. Its session-local scope cache uses provider versions only as a fast invalidation signal; after invalidation, SHA-1 over the bounded read remains the cross-provider content identity stored in the structured message source.
 
@@ -103,7 +104,7 @@ Instructions from: AGENTS.md
 
 #### Token effect
 
-The rendered baseline is appended once and remains in derived history until compaction. `maxBytes` bounds the complete message, broader files are omitted before the most-specific file is truncated, and an empty chain contributes zero tokens.
+The rendered baseline is appended once and remains in derived history until compaction. `userGlobalMaxBytes` plus `projectMaxBytes` bounds the complete message, broader project files are omitted before the most-specific file is truncated, and an empty chain contributes zero tokens.
 
 #### KV Cache effect
 
@@ -153,7 +154,7 @@ The previously loaded instructions from this file no longer apply.
 
 #### Token effect
 
-Each confirmed change or removal is one retained history message bounded by `maxBytes`. Provider failures add no message, and an update omitted by the budget remains eligible for a later filesystem touch.
+Each confirmed change or removal is one retained history message bounded by the same two limits. Provider failures add no message, and an update omitted by the budget remains eligible for a later filesystem touch.
 
 #### KV Cache effect
 
