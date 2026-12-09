@@ -34,7 +34,7 @@ afterEach(() => {
 /** Boot the continuable stack with real JSONL session persistence. */
 async function setup(
   script: Script,
-  options: { sessionProjections?: boolean; projectionCache?: boolean } = {},
+  options: { sessionProjections?: boolean; projectionCache?: boolean; releaseFlushTimeoutMs?: number } = {},
 ) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
@@ -51,7 +51,9 @@ async function setup(
     ctx.provide('storageDomain', facility)
     await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
   }
-  await ctx.plugin(SubagentRuntime)
+  await ctx.plugin(SubagentRuntime, options.releaseFlushTimeoutMs === undefined
+    ? undefined
+    : { releaseFlushTimeoutMs: options.releaseFlushTimeoutMs })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
@@ -237,6 +239,55 @@ describe('SubagentRuntime.listChildren', () => {
       activity: 'inactive',
       hasChildren: false,
     })
+  })
+
+  it('lists a disposed one-shot child while its persistence write is still in flight', async () => {
+    // Hold every subagent child's write for 100 ms: a release that does not
+    // wait for durability would leave the child in neither the live store
+    // nor persistence when the listing runs.
+    const proto = JsonlSessionPersistence.prototype as unknown as {
+      appendBatch: (this: unknown, meta: SessionHeader, ...rest: unknown[]) => Promise<void>
+    }
+    const appendBatch = proto.appendBatch
+    proto.appendBatch = async function (this: unknown, meta: SessionHeader, ...rest: unknown[]) {
+      if (meta.origin === 'subagent') await new Promise(resolve => setTimeout(resolve, 100))
+      return appendBatch.call(this, meta, ...rest)
+    }
+    try {
+      const { ctx, parent } = await setup([textResponse('once')])
+      const run = await ctx.subagents.start('spawn', {
+        prompt: [{ type: 'text', text: 'finish once' }],
+        parent,
+        signal: new AbortController().signal,
+      })
+      await run.result
+      await run.dispose()
+      expect(ctx.sessions.get(run.id)).toBeUndefined()
+      expect(await ctx.subagents.listChildren(parent.id)).toEqual([{
+        kind: 'child', id: run.id, mode: 'one-shot', activity: 'inactive', hasChildren: false,
+      }])
+    } finally {
+      proto.appendBatch = appendBatch
+    }
+  })
+
+  it('disposes a one-shot run whose pre-release flush never settles', async () => {
+    const { ctx, parent } = await setup([textResponse('once')], { releaseFlushTimeoutMs: 20 })
+    const warnings: string[] = []
+    ctx.logger.warn = (message: string) => { warnings.push(message) }
+    ctx.on('session/flush', session => session.header.origin === 'subagent' ? new Promise<void>(() => {}) : undefined)
+    const run = await ctx.subagents.start('spawn', {
+      prompt: [{ type: 'text', text: 'finish once' }],
+      parent,
+      signal: new AbortController().signal,
+    })
+    await run.result
+    await run.dispose()
+    expect(ctx.agents.get(run.id)).toBeUndefined()
+    expect(warnings.filter(warning => warning.includes('did not settle within 20 ms'))).toHaveLength(1)
+    // A repeated release finds no live session and waits for nothing.
+    await run.dispose()
+    expect(warnings.filter(warning => warning.includes('did not settle within 20 ms'))).toHaveLength(1)
   })
 
   it('accepts a persisted (non-live) parent target after restart', async () => {
