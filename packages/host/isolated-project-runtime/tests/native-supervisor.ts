@@ -91,7 +91,13 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
   let stopBarrier: Promise<void> | undefined
   let mountBarrier: Promise<void> | undefined
   let forcedStops = 0
+  const diag = (line: string) => { (globalThis as { __arxDiag243?: (line: string) => void }).__arxDiag243?.(line) }
   async function mount(worker: NativeWorker, capability: string) {
+    const diagMount = performance.now()
+    diag(`fixture mount start ${capability.slice(0, 6)}`)
+    try { await mountCore(worker, capability) } finally { diag(`fixture mount end +${Math.round(performance.now() - diagMount)}`) }
+  }
+  async function mountCore(worker: NativeWorker, capability: string) {
     await mountBarrier
     const assignment = worker.assignment
     const workerRoot = join(root, worker.workerId)
@@ -159,6 +165,8 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
     }
   }
   async function stop(worker: NativeWorker) {
+    const diagStop = performance.now()
+    diag('fixture stop start')
     worker.stopping ??= (async () => {
       const aborted: string[] = []
       for (const [id, operation] of operations) if (operation.worker === worker) {
@@ -182,7 +190,7 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
         for (const id of aborted) stoppingWith.delete(id)
       }
     })()
-    try { await worker.stopping } finally { delete worker.stopping }
+    try { await worker.stopping } finally { delete worker.stopping; diag(`fixture stop end +${Math.round(performance.now() - diagStop)}`) }
   }
   async function handleFixtureRequest(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
     if (incoming.headers.authorization !== 'Bearer disposable-supervisor-fixture') { outgoing.writeHead(401); outgoing.end(); return }
@@ -191,6 +199,7 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
     if (cancel !== null) {
       // The path names the target; scope headers never select it.
       const id = cancel[1]!
+      diag(`fixture cancel ${id.slice(0, 8)} start`)
       if ((owners.get(id) ?? userId) !== userId) { outgoing.writeHead(403); outgoing.end(); return }
       try {
         const operation = operations.get(id)
@@ -214,6 +223,9 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
       return
     }
     const operationId = String(incoming.headers['x-arx-operation-id'])
+    const diagRequest = performance.now()
+    diag(`fixture request ${String(incoming.url)} ${operationId.slice(0, 8)} start`)
+    outgoing.once('close', () => { diag(`fixture request ${operationId.slice(0, 8)} closed +${Math.round(performance.now() - diagRequest)}`) })
     if (tombstones.has(operationId) || (owners.get(operationId) ?? userId) !== userId) {
       outgoing.writeHead(403); outgoing.end(); return
     }
@@ -279,6 +291,7 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
     } catch (error) {
       if (!outgoing.destroyed) { outgoing.writeHead(503, { 'x-arx-operation-id': operationId }); outgoing.end() }
       console.error('native supervisor fixture:', error instanceof Error ? error.message : 'unknown')
+      diag(`fixture request ${operationId.slice(0, 8)} error ${error instanceof Error ? error.message.slice(0, 80) : 'unknown'}`)
     } finally { finish() }
   }
   const server = createServer((incoming, outgoing) => { void handleFixtureRequest(incoming, outgoing) })
