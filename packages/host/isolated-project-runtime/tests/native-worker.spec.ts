@@ -125,53 +125,23 @@ describe('owned history with native worker Loader and ApiProxy', () => {
       expect(await readFile(sideEffect, 'utf8')).toBe('1')
     } finally { replay.dispose(); disposeTool() }
   })
-  let diagIteration = 0
-  it('serves cold history and forks a control-allocated durable lineage without a model or tool call', { repeats: 25 }, async () => {
-    // DIAG #243: phase timing, event-loop delay and utilization; removed before review.
-    const iteration = ++diagIteration
-    const origin = performance.now()
-    const lines: string[] = []
-    const globalDiag = globalThis as { __arxDiag243?: (line: string) => void }
-    globalDiag.__arxDiag243 = (line) => { lines.push(`${String(Math.round(performance.now() - origin))} ${line}`) }
-    const loop = monitorEventLoopDelay({ resolution: 10 })
-    loop.enable()
-    const phases: string[] = []
-    let failed = true
-    const phase = async <T>(label: string, work: () => Promise<T>): Promise<T> => {
-      const start = performance.now(), elu = nodePerformance.eventLoopUtilization()
-      loop.reset()
-      globalDiag.__arxDiag243?.(`test ${label} start`)
-      try { return await work() } finally {
-        const used = nodePerformance.eventLoopUtilization(elu)
-        phases.push(`${label}=${String(Math.round(performance.now() - start))}ms(elu ${used.utilization.toFixed(2)}, loopMax ${String(Math.round(loop.max / 1e6))}ms)`)
-        globalDiag.__arxDiag243?.(`test ${label} end`)
-      }
-    }
-    try {
-      const own = await phase('seed', () => seed())
-      const history = await phase('history', () => own.runtime.invoke(own.authority, undefined, request('session.history', { sessionId: own.meta.id })))
-      expect(history.ok).toBe(true)
-      expect(JSON.stringify(history)).toContain('hello')
-      const fork = await phase('fork', () => own.runtime.invoke(own.authority, undefined, request('session.fork', { sessionId: own.meta.id })))
-      expect(fork.ok).toBe(true)
-      if (!fork.ok) throw new Error('native fork refused')
-      const child = SessionId((fork.value as { sessionId: string }).sessionId)
-      expect(child).not.toBe(own.meta.id)
-      expect(await phase('authorize', () => harness.ctx.webIdentity.authorizeOwner(own.authority, { kind: 'session', sessionId: child })))
-        .toMatchObject({ workspaceId, userId: own.authority.principal.userId })
-      const stored = await phase('read', () => harness.ctx.sessionPersistence.readFrom(child, 0))
-      expect(stored.meta).toMatchObject({ parentSession: own.meta.id, seedLength: own.events.length })
-      expect(stored.events.slice(0, own.events.length)).toEqual(own.events)
-      expect(stored.events.at(-1)).toMatchObject({ type: 'session/end-seed', seq: own.events.length })
-      expect(supervisor.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
-      failed = false
-    } finally {
-      loop.disable()
-      delete globalDiag.__arxDiag243
-      const total = Math.round(performance.now() - origin)
-      console.error(`DIAG243 iteration ${String(iteration)} total=${String(total)}ms failed=${String(failed)} ${phases.join(' ')}`)
-      if (failed || total > 1500) console.error(`DIAG243 trace ${String(iteration)}\n${lines.join('\n')}`)
-    }
+  it('serves cold history and forks a control-allocated durable lineage without a model or tool call', async () => {
+    const own = await seed()
+    const history = await own.runtime.invoke(own.authority, undefined, request('session.history', { sessionId: own.meta.id }))
+    expect(history.ok).toBe(true)
+    expect(JSON.stringify(history)).toContain('hello')
+    const fork = await own.runtime.invoke(own.authority, undefined, request('session.fork', { sessionId: own.meta.id }))
+    expect(fork.ok).toBe(true)
+    if (!fork.ok) throw new Error('native fork refused')
+    const child = SessionId((fork.value as { sessionId: string }).sessionId)
+    expect(child).not.toBe(own.meta.id)
+    expect(await harness.ctx.webIdentity.authorizeOwner(own.authority, { kind: 'session', sessionId: child }))
+      .toMatchObject({ workspaceId, userId: own.authority.principal.userId })
+    const stored = await harness.ctx.sessionPersistence.readFrom(child, 0)
+    expect(stored.meta).toMatchObject({ parentSession: own.meta.id, seedLength: own.events.length })
+    expect(stored.events.slice(0, own.events.length)).toEqual(own.events)
+    expect(stored.events.at(-1)).toMatchObject({ type: 'session/end-seed', seq: own.events.length })
+    expect(supervisor.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
   })
   it('cold-resumes an owned existing id after reconnect, repairs an interrupted tail, and never reruns tools', async () => {
     const own = await seed(true)
@@ -391,4 +361,52 @@ describe('owned history with native worker Loader and ApiProxy', () => {
     } finally { abort.abort(); await mux.return?.() }
   })
 
+  let diagIteration = 0
+  it('DIAG #243 repeats the cold history fork', { repeats: 150 }, async () => {
+    // DIAG #243: phase timing, event-loop delay and utilization; removed before review.
+    const iteration = ++diagIteration
+    const origin = performance.now()
+    const lines: string[] = []
+    const globalDiag = globalThis as { __arxDiag243?: (line: string) => void }
+    globalDiag.__arxDiag243 = (line) => { lines.push(`${String(Math.round(performance.now() - origin))} ${line}`) }
+    const loop = monitorEventLoopDelay({ resolution: 10 })
+    loop.enable()
+    const phases: string[] = []
+    let failed = true
+    const phase = async <T>(label: string, work: () => Promise<T>): Promise<T> => {
+      const start = performance.now(), elu = nodePerformance.eventLoopUtilization()
+      loop.reset()
+      globalDiag.__arxDiag243?.(`test ${label} start`)
+      try { return await work() } finally {
+        const used = nodePerformance.eventLoopUtilization(elu)
+        phases.push(`${label}=${String(Math.round(performance.now() - start))}ms(elu ${used.utilization.toFixed(2)}, loopMax ${String(Math.round(loop.max / 1e6))}ms)`)
+        globalDiag.__arxDiag243?.(`test ${label} end`)
+      }
+    }
+    try {
+      const own = await phase('seed', () => seed())
+      const history = await phase('history', () => own.runtime.invoke(own.authority, undefined, request('session.history', { sessionId: own.meta.id })))
+      expect(history.ok).toBe(true)
+      expect(JSON.stringify(history)).toContain('hello')
+      const fork = await phase('fork', () => own.runtime.invoke(own.authority, undefined, request('session.fork', { sessionId: own.meta.id })))
+      expect(fork.ok).toBe(true)
+      if (!fork.ok) throw new Error('native fork refused')
+      const child = SessionId((fork.value as { sessionId: string }).sessionId)
+      expect(child).not.toBe(own.meta.id)
+      expect(await phase('authorize', () => harness.ctx.webIdentity.authorizeOwner(own.authority, { kind: 'session', sessionId: child })))
+        .toMatchObject({ workspaceId, userId: own.authority.principal.userId })
+      const stored = await phase('read', () => harness.ctx.sessionPersistence.readFrom(child, 0))
+      expect(stored.meta).toMatchObject({ parentSession: own.meta.id, seedLength: own.events.length })
+      expect(stored.events.slice(0, own.events.length)).toEqual(own.events)
+      expect(stored.events.at(-1)).toMatchObject({ type: 'session/end-seed', seq: own.events.length })
+      expect(supervisor.counts).toEqual({ modelCalls: 0, toolCalls: 0 })
+      failed = false
+    } finally {
+      loop.disable()
+      delete globalDiag.__arxDiag243
+      const total = Math.round(performance.now() - origin)
+      console.error(`DIAG243 iteration ${String(iteration)} total=${String(total)}ms failed=${String(failed)} ${phases.join(' ')}`)
+      if (failed || total > 1500) console.error(`DIAG243 trace ${String(iteration)}\n${lines.join('\n')}`)
+    }
+  })
 })

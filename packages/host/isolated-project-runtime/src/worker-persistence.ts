@@ -140,6 +140,9 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
       headers: { 'content-type': 'application/json', [WORKER_CAPABILITY_HEADER]: capability },
       body: JSON.stringify({ ...request, workerId: this.config.workerId, workspaceId: this.config.workspaceId }),
       signal: AbortSignal.any([AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal])]),
+    }).catch((error: unknown) => {
+      diag243(`worker call ${request.operation} ${capability.slice(0, 6)} threw ${String((Object(error) as { name?: unknown }).name)} +${Math.round(performance.now() - diagCall)}`)
+      throw error
     })
     const reader = response.body?.getReader()
     const chunks: Uint8Array[] = []

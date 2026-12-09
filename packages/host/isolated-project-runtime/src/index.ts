@@ -410,7 +410,10 @@ export class IsolatedProjectRuntime extends Service {
     if (request.operation === 'snapshot') await this.releaseStaleWriter(lease, request, signal)
     const key = request.operation === 'list' || request.operation === 'list-snapshots' ? request.workspaceId : request.sessionId
     const previous = this.brokerQueues.get(key)
+    const diagQueued = performance.now()
+    diag243(`broker ${request.operation} ${lease.operationId.slice(0, 8)} queued behind=${String(previous !== undefined)}`)
     const task = (previous ?? Promise.resolve()).catch(() => {}).then(() => {
+      diag243(`broker ${request.operation} ${lease.operationId.slice(0, 8)} core +${Math.round(performance.now() - diagQueued)}`)
       signal.throwIfAborted()
       return this.brokerOperationCore(lease, request, signal)
     })
