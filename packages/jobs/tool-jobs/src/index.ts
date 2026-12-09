@@ -3,13 +3,13 @@
  * `ctx.jobs`. Loading the plugin attaches the controller required by
  * producers. It also delivers unreported completions to the owning agent:
  * injected into a busy owner's next step, or opening a turn on an idle one
- * under the default `wakeup` delivery, bounded per owner.
+ * under the default `wakeup` delivery, bounded per chain of woken turns.
  * @module @arx-ai/arx-tool-jobs
  */
 
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
-import { boundContextSummary, createUserMessage, type ContentBlock } from '@arx-ai/arx-llm'
+import { boundContextSummary, createUserMessage, type ContentBlock, type MessageId } from '@arx-ai/arx-llm'
 import { TextRetainer } from '@arx-ai/arx-output-retention'
 import { defineTool } from '@arx-ai/arx-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@arx-ai/arx-tools'
@@ -37,10 +37,13 @@ export interface Config {
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
-   * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input (default 3).
-   * Bounds the self-exciting chain where a woken turn starts the job whose
-   * completion wakes it again.
+   * Depth of the self-exciting chain completion wakes may extend (default 3).
+   * A job started outside a completion-opened turn has depth 0; a job started
+   * inside a turn opened by the notice of a depth-`d` job has depth `d + 1`.
+   * A settled job wakes its idle owner only while its depth is below this
+   * value; otherwise its notice is injected and stays pending in the owner's
+   * logged inbox until other input wakes the owner. Independent jobs started
+   * by one turn share a depth, so each wakes the owner.
    */
   maxConsecutiveWakes?: number
 }
@@ -208,24 +211,48 @@ export function apply(ctx: Context, config: Config): void {
   const delivery = config.completionDelivery ?? 'wakeup'
   const wakeBudget = config.maxConsecutiveWakes ?? 3
 
-  // Turns this plugin opened on each owner since that owner last consumed
-  // human input. Keyed by the exact Agent, so a same-session replacement
-  // starts with a full budget.
-  const spentWakes = new WeakMap<Agent, number>()
+  // Chain depth of the turn each owner last opened: 0 after user input, `d`
+  // after claiming a wake notice sent at depth `d`. Keyed by the exact Agent,
+  // so a same-session replacement starts at depth 0.
+  const turnDepth = new WeakMap<Agent, number>()
+  // Wake notices sent but not yet claimed, by message id, with the depth their
+  // turn will have.
+  const pendingWakes = new WeakMap<Agent, Map<MessageId, number>>()
+  // Depth of each running owned job, recorded when it becomes visible.
+  const jobDepth = new Map<JobId, number>()
   if (waitDefault > waitCap) {
     throw new Error(`tool-jobs: waitTimeoutMs (${waitDefault}) exceeds maxWaitTimeoutMs (${waitCap})`)
   }
-  // A budget is a count of turns. `Infinity` would leave the runaway chain this
-  // field exists to bound unbounded, and a fraction never names a turn at all.
+  // A depth counts woken turns in one chain. `Infinity` would leave the runaway
+  // chain this field exists to bound unbounded, and a fraction names no turn.
   if (!Number.isSafeInteger(wakeBudget)) {
     throw new Error(`tool-jobs: maxConsecutiveWakes (${wakeBudget}) must be a whole number of turns`)
   }
-  // Nothing spends the budget under quiet delivery, so nothing needs to refill it.
+  // Quiet delivery never wakes, so chain depth matters only under wakeup.
   if (delivery === 'wakeup') {
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-      // Claiming is the point the human's input actually enters a step; a notice
-      // this plugin itself queued must not refill the budget it just spent.
-      if (message.source.kind === 'user') spentWakes.delete(agent)
+      // Claiming is the point input enters a turn. User input ends any chain;
+      // a wake notice gives its turn the depth recorded when it was sent.
+      if (message.source.kind === 'user') {
+        turnDepth.delete(agent)
+        return
+      }
+      const pending = pendingWakes.get(agent)
+      const depth = pending?.get(message.id)
+      if (pending === undefined || depth === undefined) return
+      pending.delete(message.id)
+      turnDepth.set(agent, depth)
+    })
+    ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+      pendingWakes.get(agent)?.delete(message.id)
+    })
+    // Registration notifies synchronously, so a new job takes the depth of the
+    // turn that started it.
+    ctx.jobs.onJobsChanged((owner) => {
+      if (owner === undefined) return
+      for (const job of ctx.jobs.list(owner)) {
+        if (job.status === 'running' && !jobDepth.has(job.id)) jobDepth.set(job.id, turnDepth.get(owner) ?? 0)
+      }
     })
   }
 
@@ -277,6 +304,8 @@ export function apply(ctx: Context, config: Config): void {
   // chain reaches, so a mount under one preset never sees another preset's
   // agents; this listener owns delivery, not the choice of whom to deliver to.
   ctx.jobs.onJobDone((snapshot, owner) => {
+    const depth = jobDepth.get(snapshot.id) ?? 0
+    jobDepth.delete(snapshot.id)
     if (snapshot.reported || owner === undefined) return
     const message = createUserMessage({
       content: [{
@@ -290,9 +319,10 @@ export function apply(ctx: Context, config: Config): void {
         summary: completionSummary(snapshot),
       },
     })
-    const spent = spentWakes.get(owner) ?? 0
-    if (delivery === 'wakeup' && owner.status === 'idle' && spent < wakeBudget) {
-      spentWakes.set(owner, spent + 1)
+    if (delivery === 'wakeup' && owner.status === 'idle' && depth < wakeBudget) {
+      let pending = pendingWakes.get(owner)
+      if (pending === undefined) pendingWakes.set(owner, pending = new Map<MessageId, number>())
+      pending.set(message.id, depth + 1)
       owner.followup(message)
       return
     }

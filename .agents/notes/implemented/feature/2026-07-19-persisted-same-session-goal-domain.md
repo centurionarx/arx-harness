@@ -54,7 +54,7 @@ Unit coverage pins creation defaults, exact-live-agent checks, compare-and-set r
 
 ## Known limitations and deferred work
 
-- This domain records state but does not schedule goal rounds, cancel active turns, or classify abnormal stops.
+- This domain records state but does not schedule goal rounds or classify abnormal stops. `pause()` is the one verb that cancels a running turn ([decision](../bug-fix/2026-12-08-goal-pause-cancels-the-running-turn.md)).
 - The actor that records `complete` or `blocked` is authoritative; an independent evaluator or completion certificate is deferred to a policy consumer.
 - There is one current goal per session; parallel objective graphs and cross-session goal storage are absent.
 - Plugins share one trusted process boundary. Direct session writers can counterfeit goal records; strict replay detects inconsistency and fails goal access at the offending record, but does not isolate plugins or repair the log.

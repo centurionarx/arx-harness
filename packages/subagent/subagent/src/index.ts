@@ -32,6 +32,8 @@
  */
 
 import { Context, Service } from '@arx-ai/cordis'
+import z from '@arx-ai/schemastery'
+import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import { scopeTarget } from '@arx-ai/arx-scope'
 import type { Scoped } from '@arx-ai/arx-scope'
 import { assertObjectJsonSchema } from '@arx-ai/arx-tools'
@@ -66,6 +68,7 @@ import type { ContinuableSetupContribution } from './activation-setup-registry.t
 import { listChildren as listSubagentChildren, listDescendants as listSubagentDescendants } from './list-children.ts'
 import type { SubagentDescendantListEntry, SubagentListEntry } from './list-children.ts'
 import { snapshotSubagentDescriptor } from './descriptor.ts'
+import { flushBeforeRelease } from './release-flush.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
 
 export * from './out-of-process.ts'
@@ -167,8 +170,26 @@ declare module '@arx-ai/cordis' {
   }
 }
 
+/** Deployment configuration for {@link SubagentRuntime}. */
+export interface SubagentRuntimeConfig {
+  /**
+   * Longest wait, in milliseconds, for a session-backed child's durability
+   * flush before the runtime releases it: disposal of a one-shot run whose
+   * result has settled, and continuable Activation teardown. On expiry the
+   * release logs a warning and proceeds, and session persistence still
+   * drains the child when it observes the disposal. A positive integer no
+   * greater than the largest timer delay (2147483647); 5000 when omitted.
+   */
+  releaseFlushTimeoutMs: number
+}
+
 /** Named provider registry with one-shot runs, durable discovery, and continuable-child operations. */
 export class SubagentRuntime extends Service {
+  /** Validated configuration; `releaseFlushTimeoutMs` defaults to 5 seconds. */
+  static Config: z<SubagentRuntimeConfig> = z.object({
+    releaseFlushTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(5_000),
+  })
+
   private providers = new Map<string, SubagentProvider>()
   private continuations: SubagentContinuationManager | undefined
   /** Deployment contributions composed into unpublished continuable children. */
@@ -180,13 +201,14 @@ export class SubagentRuntime extends Service {
    */
   private readonly emitLifecycle: LifecycleEmitter
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly config: SubagentRuntimeConfig) {
     super(ctx, 'subagents')
     this.emitLifecycle = createLifecycleEmitter(this.ctx, parent => scopeTarget(this, parent))
     ctx.inject(['agents'], (childCtx: Context) => {
       const manager = new SubagentContinuationManager(childCtx, {
         prepareContinuable: (name, request) => this.prepareContinuable(name, request),
         observeActivation: (provider, childId, parent) => this.observeActivation(provider, childId, parent),
+        flushBeforeRelease: child => flushBeforeRelease(this.ctx, child, this.config.releaseFlushTimeoutMs),
       }, this.setupRegistry)
       this.continuations = manager
       childCtx.effect(() => () => {
@@ -422,7 +444,9 @@ export class SubagentRuntime extends Service {
    * checks run before delegation. Provider ownership lasts until its promise
    * fulfills; a rejection therefore has no run for the caller to dispose and
    * emits no run lifecycle events. Post-publication turn and infrastructure
-   * failures settle through the returned run.
+   * failures settle through the returned run. Disposing a local run whose
+   * result has settled first awaits the child's durability flush, bounded by
+   * `releaseFlushTimeoutMs`; disposing one still running cancels it at once.
    * @param name - the provider to use.
    * @param request - child label, prompt, parent, signal, and optional capabilities.
    * @returns the published holder-owned run.
@@ -438,7 +462,34 @@ export class SubagentRuntime extends Service {
       ...request.label !== undefined ? { label: request.label } : {},
     })
     const resolved: ResolvedSubagentStartRequest = { ...request, descriptor }
-    return observeRun(this.emitLifecycle, name, request.parent, await provider.start(resolved))
+    return observeRun(this.emitLifecycle, name, request.parent, this.flushOnDispose(await provider.start(resolved)))
+  }
+
+  /**
+   * Make a settled local run's disposal flush its child session before the
+   * provider releases it, so the child stays visible to listings throughout.
+   * A run disposed before its result settles is being cancelled: the
+   * provider's disposal cancels it at once, because a flush first would keep
+   * the child's turn running for the whole flush. A remote run has no local
+   * session and is returned unchanged.
+   * @param run - the provider's published run.
+   * @returns the run the caller holds.
+   */
+  private flushOnDispose(run: SubagentRun): SubagentRun {
+    const child = run.localAgent
+    if (child === undefined) return run
+    let settled = false
+    const markSettled = (): void => { settled = true }
+    void run.result.then(markSettled, markSettled)
+    return {
+      id: run.id,
+      localAgent: child,
+      result: run.result,
+      dispose: async () => {
+        if (settled) await flushBeforeRelease(this.ctx, child, this.config.releaseFlushTimeoutMs)
+        await run.dispose()
+      },
+    }
   }
 
   /**

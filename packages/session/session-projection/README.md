@@ -16,6 +16,7 @@ Session-projection Service Definition and drive registry. It owns `ctx.sessionPr
 - `SessionProjectionMap` — the merge-extensible client-view table shared by wire blocks and client hooks. Values are wire-JSON whole values; rendering belongs to the slot system, never this layer.
 - `SessionProjectionStateMap` — the merge-extensible host fold-state table. Every client-visible key appears in both tables; host-only keys appear only here.
 - `ProjectionDefinition<K, S>` — `{ key, stateSchema, init(), apply(state, event), wire?, stateVersion }`: a synchronous state-driven computation unit. `wire` supplies `viewSchema` and `view`; omitting it makes the unit host-only.
+- `jsonValue`, `plainRecord(value)`, `JsonValue` — zod schemas for persisted state that validate JSON values and string-keyed records and return the input object itself. `z.json()` and `z.record()` rebuild objects and drop an own `__proto__` key, so a state keyed by event or provider data (call ids, mark names) uses these instead. `plainRecord` discards its value schema's output, so that schema must not transform (its type refuses one) or set a default.
 
 ## Contract
 

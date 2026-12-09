@@ -51,6 +51,22 @@ class GatedAdapter extends LlmAdapter {
   }
 }
 
+/** Adapter whose only call stays open until its request signal aborts. */
+class HoldUntilAbortAdapter extends LlmAdapter {
+  readonly started = Promise.withResolvers<undefined>()
+  readonly aborted = Promise.withResolvers<undefined>()
+
+  async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.started.resolve(undefined)
+    await new Promise<void>((resolve) => {
+      options.signal?.addEventListener('abort', () => { resolve() }, { once: true })
+    })
+    this.aborted.resolve(undefined)
+    yield* [] as StreamChunk[]
+    throw new Error('aborted')
+  }
+}
+
 // Each persistence-backed temp root cleans up by closing its handle before
 // removing the directory: Windows rmSync over a dir holding a still-open handle
 // fails with EPERM.
@@ -65,7 +81,7 @@ afterEach(async () => {
 })
 
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
-async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean } = {}) {
+async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean; releaseFlushTimeoutMs?: number } = {}) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   let disposePersistence: (() => Promise<void>) | undefined
@@ -81,7 +97,9 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
     })
   }
   await ctx.plugin(AgentLoop, { agents: [] })
-  await ctx.plugin(SubagentRuntime)
+  await ctx.plugin(SubagentRuntime, options.releaseFlushTimeoutMs === undefined
+    ? undefined
+    : { releaseFlushTimeoutMs: options.releaseFlushTimeoutMs })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -89,7 +107,7 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
   return { ctx, parent, disposePersistence, root }
 }
 
-async function setup(script: Script, options: { persistence?: boolean } = {}) {
+async function setup(script: Script, options: { persistence?: boolean; releaseFlushTimeoutMs?: number } = {}) {
   const adapter = new MockAdapter(script)
   const booted = await setupWith(adapter, options)
   return { ...booted, adapter }
@@ -767,7 +785,40 @@ describe('continuable durability and teardown', () => {
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await waitNoActivation(ctx, started.childId)
     expect(peerFlushed).toBe(true)
-    expect(warnings.some(warning => warning.includes('best-effort final session flush failed'))).toBe(true)
+    expect(warnings.some(warning => warning.includes('session flush before release failed'))).toBe(true)
+    expect(ends.at(-1)?.stopReason).toBe('completed')
+  })
+
+  it('cancels a running one-shot child at once instead of flushing before its release', async () => {
+    const adapter = new HoldUntilAbortAdapter()
+    const { ctx, parent } = await setupWith(adapter, { releaseFlushTimeoutMs: 60_000 })
+    let childFlushes = 0
+    ctx.on('session/flush', (session) => {
+      if (session.header.parentSession !== undefined) childFlushes += 1
+    })
+    const run = await ctx.subagents.start('spawn', {
+      prompt: [{ type: 'text', text: 'run until cancelled' }],
+      parent,
+      signal: new AbortController().signal,
+    })
+    await adapter.started.promise
+    await run.dispose()
+    await adapter.aborted.promise
+    expect(childFlushes).toBe(0)
+    expect(ctx.agents.get(run.id)).toBeUndefined()
+  })
+
+  it('releases the Activation when its final flush never settles', async () => {
+    const { ctx, parent } = await setup([textResponse('answer')], { releaseFlushTimeoutMs: 20 })
+    const warnings: string[] = []
+    const ends: SubagentRunEndInfo[] = []
+    ctx.logger.warn = (message: string) => { warnings.push(message) }
+    ctx.on('subagent/end', info => void ends.push(info))
+    ctx.on('session/flush', session => session.header.parentSession === undefined ? undefined : new Promise<void>(() => {}))
+
+    const started = await ctx.subagents.startContinuable(startSpec(parent))
+    await waitNoActivation(ctx, started.childId)
+    expect(warnings.some(warning => warning.includes('did not settle within 20 ms'))).toBe(true)
     expect(ends.at(-1)?.stopReason).toBe('completed')
   })
 
