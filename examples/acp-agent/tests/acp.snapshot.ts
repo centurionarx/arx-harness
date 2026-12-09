@@ -291,6 +291,16 @@ const SCENARIOS: Scenario[] = [
     configPath: BACKGROUND_TASK_ADMISSION_CONFIG,
     posixOnly: true,
   },
+  // Authored keyless replay: four independent background jobs started in one
+  // turn settle one second apart while the agent is idle, and each settlement
+  // opens its own turn under the default completion-wake depth limit.
+  {
+    name: 'background-job-wake-fanout',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    posixOnly: true,
+  },
   // The pwsh overlay (pwsh.cordis.yml / pwsh.cordis.snapshot.yml) swaps the
   // bundle's bash tool for the PowerShell twin, so its header class pins its
   // own prompt/tool sidecars and a recorded transcript.

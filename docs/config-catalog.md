@@ -2626,6 +2626,27 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 Source: [`packages/storage/storage-sqlite/src/index.ts:24`](../packages/storage/storage-sqlite/src/index.ts)
 
+<a id="arx-aiarx-subagent"></a>
+
+## `@arx-ai/arx-subagent`
+
+```ts config-catalog
+/** Deployment configuration for {@link SubagentRuntime}. */
+export interface SubagentRuntimeConfig {
+  /**
+   * Longest wait, in milliseconds, for a session-backed child's durability
+   * flush before the runtime releases it: disposal of a one-shot run whose
+   * result has settled, and continuable Activation teardown. On expiry the
+   * release logs a warning and proceeds, and session persistence still
+   * drains the child when it observes the disposal. A positive integer no
+   * greater than the largest timer delay (2147483647); 5000 when omitted.
+   */
+  releaseFlushTimeoutMs: number
+}
+```
+
+Source: [`packages/subagent/subagent/src/index.ts:174`](../packages/subagent/subagent/src/index.ts)
+
 <a id="arx-aiarx-subagent-acp"></a>
 
 ## `@arx-ai/arx-subagent-acp`
@@ -2886,7 +2907,12 @@ export interface Config {
   shellDialect?: ShellDialect
   /** Interactive shell executable (default per dialect: `/bin/bash`, or the resolved pwsh). */
   shellPath?: string
-  /** Shell arguments (default per dialect: bash `--noprofile --norc -i`, pwsh `-NoLogo -NoProfile`). */
+  /**
+   * Shell arguments (default per dialect: bash `--noprofile --norc -i`, pwsh
+   * `-NoLogo -NoProfile`). pwsh arguments that load a profile must not let it
+   * print the OSC `133;D` prompt marker: startup reads a marker after its
+   * setup write as proof that the installed prompt function ran.
+   */
   shellArgs?: string[]
   /** Terminal rows. */
   rows?: number
@@ -2909,7 +2935,7 @@ export interface Config {
    * regain the foreground before `inferred_idle` settles; at least one `pollIntervalMs`.
    */
   handoffGraceMs?: number
-  /** Absolute send wait bound. */
+  /** Absolute send wait bound; pwsh startup also starts no follow-up send once this long has passed since its first send. */
   timeoutMs?: number
   /** Grace before teardown escalates to `SIGKILL`. */
   disposeGraceMs?: number
@@ -3093,10 +3119,13 @@ export interface Config {
   /** Whether a completion opens a turn on an idle owner (default `wakeup`). */
   completionDelivery?: CompletionDelivery
   /**
-   * Turns one owner may have opened by completion wakes before the next
-   * notice degrades to injection, reset by any user-authored input (default 3).
-   * Bounds the self-exciting chain where a woken turn starts the job whose
-   * completion wakes it again.
+   * Depth of the self-exciting chain completion wakes may extend (default 3).
+   * A job started outside a completion-opened turn has depth 0; a job started
+   * inside a turn opened by the notice of a depth-`d` job has depth `d + 1`.
+   * A settled job wakes its idle owner only while its depth is below this
+   * value; otherwise its notice is injected and stays pending in the owner's
+   * logged inbox until other input wakes the owner. Independent jobs started
+   * by one turn share a depth, so each wakes the owner.
    */
   maxConsecutiveWakes?: number
 }
@@ -3968,7 +3997,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@arx-ai/arx-session-turn-outline` — requires `sessionProjections` ([`packages/session/session-turn-outline/src/index.ts`](../packages/session/session-turn-outline/src/index.ts))
 - `@arx-ai/arx-skill-badge` — requires `skills` ([`packages/skill/skill-badge/src/index.ts`](../packages/skill/skill-badge/src/index.ts))
 - `@arx-ai/arx-storage` ([`packages/storage/storage/src/index.ts`](../packages/storage/storage/src/index.ts))
-- `@arx-ai/arx-subagent` ([`packages/subagent/subagent/src/index.ts`](../packages/subagent/subagent/src/index.ts))
 - `@arx-ai/arx-subprocess-local` ([`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts))
 - `@arx-ai/arx-terminal` ([`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts))
 - `@arx-ai/arx-tool-ask-user` — requires `tools` · `userQuestions` ([`packages/interaction/tool-ask-user/src/index.ts`](../packages/interaction/tool-ask-user/src/index.ts))

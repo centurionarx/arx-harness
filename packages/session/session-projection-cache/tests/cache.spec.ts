@@ -22,9 +22,11 @@ declare module '@arx-ai/arx-session-projection/types' {
   interface SessionProjectionStateMap {
     'cache-test/marks': MarksState
     'cache-test/marks2': Map<string, string>
+    'cache-test/counts': CountsState
   }
   interface SessionProjectionMap {
     'cache-test/marks': { marks: string[] }
+    'cache-test/counts': { counts: [string, number][] }
   }
 }
 
@@ -50,6 +52,35 @@ const marksUnit = (stateVersion = 1) => ({
   },
   stateVersion,
 }) satisfies ProjectionDefinition<'cache-test/marks', MarksState>
+
+type CountsState = Record<string, number>
+/**
+ * A unit keyed by event data: every mark is a record key, so a mark spelled
+ * `__proto__` becomes an own data property of the folded state. Its state
+ * schema accepts the value without copying it, which isolates what the
+ * cache medium itself keeps.
+ */
+const countsUnit = {
+  key: 'cache-test/counts',
+  stateSchema: z.custom<CountsState>(value =>
+    typeof value === 'object' && value !== null && Object.values(value).every(count => typeof count === 'number')),
+  init: () => ({}),
+  apply: (state, event) => {
+    if (event.type !== 'cache-test/mark') return state
+    const counts = Object.entries(state)
+    for (const mark of event.data.marks) {
+      const entry = counts.find(([key]) => key === mark)
+      if (entry === undefined) counts.push([mark, 1])
+      else entry[1] += 1
+    }
+    return Object.fromEntries(counts)
+  },
+  wire: {
+    viewSchema: z.object({ counts: z.array(z.tuple([z.string(), z.number()])) }),
+    view: state => ({ counts: Object.entries(state) }),
+  },
+  stateVersion: 1,
+} satisfies ProjectionDefinition<'cache-test/counts', CountsState>
 
 /** A persistence double serving readFrom over a fixed per-id stored log (headers stamp createdAt 0). */
 function fakePersistence(logs: Map<string, SessionEvent[]>) {
@@ -402,5 +433,24 @@ describe('SessionProjectionCache cold read', () => {
     await expect(ctx.sessionProjectionCache.coldSnapshot(SessionId('absent'))).rejects.toThrow('not found')
     await expect(ctx.sessionProjectionCache.coldSnapshot(SessionId('bare')))
       .resolves.toEqual({ asOfSeq: 2, values: {} })
+  })
+})
+
+describe('SessionProjectionCache record keys', () => {
+  it('keeps a `__proto__` record key from event data across a reopen', async () => {
+    const first = await harness()
+    first.ctx.sessionProjections.register(countsUnit)
+    const session = first.ctx.sessions.create(SessionId('proto-key'))
+    mark(session, ['__proto__', 'plain'])
+    endTurn(session)
+    await settle()
+    const live = first.ctx.sessionProjections.snapshot(session).values['cache-test/counts']
+    expect(live).toEqual({ counts: [['__proto__', 1], ['plain', 1]] })
+    // Durable backends store JSON text; reread the record the way they do.
+    const sessions = first.pool.media.get('session_projcache')?.tables.get('sessions')
+    sessions?.set(String(session.id), JSON.parse(JSON.stringify(sessions.get(String(session.id)))))
+    const reopened = await harness({ pool: first.pool })
+    reopened.ctx.sessionProjections.register(countsUnit)
+    expect(reopened.cache.cachedSnapshot(session.header)?.values['cache-test/counts']).toEqual(live)
   })
 })

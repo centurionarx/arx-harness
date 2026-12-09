@@ -11,20 +11,22 @@
 
 import { z } from 'zod'
 import { SessionId } from '@arx-ai/arx-session'
+import { jsonValue } from '@arx-ai/arx-session-projection'
 import { defineDomain, domainTable } from '@arx-ai/arx-storage-domain'
 
 /**
  * One persisted checkpoint row (the RFC's `(sessionId, key, ver, seq, val)`
  * minus the two record keys). `val` is the unit's internal state — plain
- * JSON by the unit contract; `z.json()` enforces that at the durable
- * boundary. A row is never wrong, only possibly stale: `seq` says exactly
- * how stale, and a `ver` mismatch against the live unit's `stateVersion`
- * discards it at read time (never a migration).
+ * JSON by the unit contract; `jsonValue` enforces that at the durable
+ * boundary and returns the stored value itself, so record keys such as
+ * `__proto__` survive the reread. A row is never wrong, only possibly
+ * stale: `seq` says exactly how stale, and a `ver` mismatch against the
+ * live unit's `stateVersion` discards it at read time (never a migration).
  */
 export const checkpointRow = z.object({
   ver: z.number().int().nonnegative(),
   seq: z.number().int().gte(-1),
-  val: z.json(),
+  val: jsonValue,
 })
 
 /**

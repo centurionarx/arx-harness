@@ -258,6 +258,28 @@ describe('sessionStats wall-time fold (controlled timestamps)', () => {
     ])).toEqual(totals({ turns: 1, steps: 1, toolMs: 500 }))
   })
 
+  it('keeps a pending `__proto__` callId through a persisted checkpoint', () => {
+    const definition = sessionStatsProjectionDefinition
+    const before = [
+      at(1_000, 'step/start', { turn: 1, step: 1 }),
+      at(1_100, 'tool/call', { turn: 1, step: 1, callId: '__proto__', name: 'read', arguments: '{}' }),
+    ]
+    const after = [
+      at(1_600, 'tool/result', { turn: 1, step: 1, message: { source: { kind: 'tool', callId: '__proto__' } } }),
+      at(2_000, 'step/end', { turn: 1, step: 1 }),
+    ]
+    const checkpoint = before.reduce<Parameters<typeof definition.apply>[0]>(
+      (folded, event) => definition.apply(folded, event),
+      definition.init(),
+    )
+    // The cache stores JSON text; a reopen parses it and validates the state.
+    const reopened = definition.stateSchema.parse(JSON.parse(JSON.stringify(checkpoint)))
+    expect(Object.keys(reopened.pendingCalls)).toEqual(['__proto__'])
+    const resumed = after.reduce((folded, event) => definition.apply(folded, event), reopened)
+    expect(definition.wire.view(resumed)).toEqual(fold([...before, ...after]))
+    expect(definition.wire.view(resumed)).toEqual(totals({ turns: 1, steps: 1, toolMs: 500 }))
+  })
+
   it('skips decode for an invalid usage report and ignores a duplicate assembled message', () => {
     const events = [
       at(1_000, 'step/start', { turn: 1, step: 1 }),
