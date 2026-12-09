@@ -176,6 +176,7 @@ export class LocalPtySession implements TerminalBackendSession {
   private pollingReady: LocalSendOperation | undefined
   private polling = false
   private promptSeen = false
+  private promptMarkerCount = 0
   private promptTextSeen = false
   private promptTail = ''
   private shellPgid: number | undefined
@@ -199,6 +200,16 @@ export class LocalPtySession implements TerminalBackendSession {
       outcome => this.onExit(outcome),
       (error: unknown) => { this.onTransportFailure(error) },
     )
+  }
+
+  /**
+   * Count of output chunks that carried the private prompt marker control
+   * sequence since spawn. It only grows, across sends, and printable text
+   * that spells the marker never counts.
+   * @returns the marker-bearing chunk count.
+   */
+  get promptMarkers(): number {
+    return this.promptMarkerCount
   }
 
   /**
@@ -388,6 +399,7 @@ export class LocalPtySession implements TerminalBackendSession {
       // to the foreground process group. Retain the marker; polling below is
       // the authority that accepts it only after bash owns the foreground.
       this.promptSeen = true
+      this.promptMarkerCount += 1
       this.promptTail = ''
       this.lastOutputAt = Date.now()
     }

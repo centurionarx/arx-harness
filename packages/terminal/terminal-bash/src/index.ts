@@ -98,15 +98,59 @@ export const PWSH_PROMPT_SETUP =
 export const PWSH_READLINE_SETUP =
   'if (Get-Module PSReadLine) { Set-PSReadLineOption -PredictionSource None -HistorySaveStyle SaveNothing }; '
 
+/** The setup source that precedes the quoted prompt literal, ending at its opening quote. */
+const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf(`'${CONTROLLED_PROMPT}'`) + 1)
+
 /**
- * Whether rendered text ends at the controlled prompt. The bootstrap echoes
- * its own prompt function, whose source contains the prompt text, so only a
- * prompt at the end of the rendered output proves the shell is reading.
- * @param rendered - viewport or retained scrollback text.
- * @returns true when the trailing printable text is the controlled prompt.
+ * Whether retained output ends at a prompt the shell printed. The trailing
+ * text, without trailing whitespace, must end with the controlled prompt.
+ * The bootstrap echoes its own prompt function, whose source contains the
+ * prompt text, and a redraw stalled at that literal also ends with it, so
+ * one of two proofs must hold. With a prompt marker received since the setup
+ * write, the installed prompt function has run: under the default
+ * `-NoProfile` arguments nothing else writes the marker, the echo carries it
+ * only as printable source, so the trailing prompt is accepted wherever it
+ * falls relative to the echo.
+ * Without a marker, the prompt must be the whole last line and the text
+ * before it, with line breaks removed, must not end with the setup source
+ * that leads into the prompt literal. That proof serves a host that prints
+ * the prompt without the marker, as the Windows read-only sandbox may when
+ * it denies `[Console]::`; no real pwsh host of that kind is measured.
+ * Only complete retained output proves that: one send's viewport can begin
+ * inside the echoed source.
+ * @param retained - retained scrollback text, oldest first.
+ * @param markerSinceSetup - whether a prompt marker arrived after the setup write.
+ * @returns true when the output ends at the controlled prompt and not at the echoed literal.
  */
-function promptAtEnd(rendered: string): boolean {
-  return rendered.trimEnd().endsWith(CONTROLLED_PROMPT.trimEnd())
+function endsAtShellPrompt(retained: string, markerSinceSetup: boolean): boolean {
+  const trimmed = retained.trimEnd()
+  if (!trimmed.endsWith(CONTROLLED_PROMPT.trimEnd())) return false
+  if (markerSinceSetup) return true
+  const lineStart = trimmed.lastIndexOf('\n') + 1
+  if (trimmed.slice(lineStart) !== CONTROLLED_PROMPT.trimEnd()) return false
+  return !trimmed.slice(0, lineStart).replaceAll('\n', '').endsWith(PROMPT_LITERAL_LEAD)
+}
+
+/** UTF-16 code units of retained output a startup timeout reports. */
+const STARTUP_TIMEOUT_TAIL_CHARS = 200
+
+/**
+ * Build the pwsh startup timeout error. It reports the prompt markers counted
+ * since the setup write and the last {@link STARTUP_TIMEOUT_TAIL_CHARS}
+ * UTF-16 code units of retained output as a JSON string, which escapes
+ * control characters and a split surrogate, so a failed startup shows what
+ * the shell printed instead of its prompt. The tail is the sanitized output a
+ * terminal read returns.
+ * @param retained - retained scrollback text, oldest first.
+ * @param markersSinceSetup - prompt markers counted after the setup write.
+ * @returns the startup timeout error.
+ */
+function startupTimeoutError(retained: string, markersSinceSetup: number): Error {
+  const tail = retained.slice(-STARTUP_TIMEOUT_TAIL_CHARS)
+  return new Error(
+    'PTY shell did not reach readiness before startup timeout '
+    + `(prompt markers since setup: ${markersSinceSetup}; last output: ${JSON.stringify(tail)})`,
+  )
 }
 
 function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutionPolicy): string[] {
@@ -126,6 +170,7 @@ function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutio
 async function startupSession(
   session: LocalPtySession,
   dialect: ShellDialect,
+  timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<void> {
   const start = async (): Promise<void> => {
@@ -140,25 +185,44 @@ async function startupSession(
     // before anything runs: the session decode path treats PTY bytes as
     // UTF-8, and an un-pinned console writes its host code page for
     // non-ASCII output. The banner-to-prompt gap can outlast the silence
-    // bound, so the wait loops over follow-up sends until the controlled
-    // prompt ends the rendered output (the viewport, or the retained
-    // scrollback when it landed between sends), bounded by the send
-    // deadline. The echoed setup line also contains the prompt text, which
-    // is why presence alone is not readiness.
+    // bound, so the wait loops over follow-up sends until the retained
+    // scrollback ends at the shell's prompt; it holds every viewport and any
+    // output that arrived between sends, and the echoed setup line can span
+    // sends. No follow-up send starts once the send timeout has elapsed
+    // since the first one, which also bounds the Enters below. Only
+    // markers counted after the setup write prove that the installed prompt
+    // function ran.
+    const startedAt = Date.now()
+    let setupSent = false
+    let markersBeforeSetup = 0
+    let retained = ''
     let viewport = ''
     for (;;) {
-      const first = viewport.length === 0
+      if (!setupSent) markersBeforeSetup = session.promptMarkers
+      // Real pwsh on Linux was measured to echo the whole setup line with
+      // nothing after it and run it only on a later Enter. A follow-up
+      // presses Enter only in that state: no marker since the setup write
+      // and retained output ending exactly at the echoed setup source.
+      // Accepting a line is inferred, not measured, to write a line break
+      // after the echo, which keeps an accepted but slow setup from drawing
+      // an extra Enter; an accept whose line break is itself delayed past
+      // the silence bound looks like the stall and still draws one.
+      const pressEnter = !setupSent
+        || (session.promptMarkers === markersBeforeSetup && retained.endsWith(PWSH_PROMPT_SETUP))
       const operation = session.startSend({
-        text: first ? ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP : '',
-        submit: first,
+        text: setupSent ? '' : ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP,
+        submit: pressEnter,
         ...signal !== undefined ? { signal } : {},
       })
+      setupSent = true
       const result = await operation.done
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
-      if (result.waitReason === 'timeout') throw new Error('PTY shell did not reach readiness before startup timeout')
+      retained = session.read({ offset: 0, count: 20 }).text
+      const markersSinceSetup = session.promptMarkers - markersBeforeSetup
+      if (result.waitReason === 'timeout') throw startupTimeoutError(retained, markersSinceSetup)
       viewport = result.viewport
-      const scrollback = session.read({ offset: 0, count: 20 }).text
-      if (promptAtEnd(viewport) || promptAtEnd(scrollback)) break
+      if (endsAtShellPrompt(retained, markersSinceSetup > 0)) break
+      if (Date.now() - startedAt >= timeoutMs) throw startupTimeoutError(retained, markersSinceSetup)
     }
     session.motd = viewport
   }
@@ -212,7 +276,7 @@ export class BashTerminalBackend implements TerminalBackend {
     })
     const session = this.createSession(terminal, this.config)
     try {
-      await startupSession(session, this.config.shellDialect, spec.signal)
+      await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal)
       return session
     } catch (error) {
       try {

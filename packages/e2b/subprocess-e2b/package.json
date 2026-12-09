@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-subprocess-e2b",
   "description": "E2B subprocess implementation for arx Harness",
-  "version": "1.0.109",
+  "version": "1.0.110",
   "publishConfig": {
     "access": "public"
   },
