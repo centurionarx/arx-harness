@@ -15,3 +15,14 @@ import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../
  */
 export const HARNESS_SETUP_TIMEOUT_MS = Math.max(
   coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 0, 90_000)
+
+/**
+ * Deadline for one control-to-worker exchange and for its cancellation receipt in the storage and native supervisor
+ * fixtures (`requestTimeoutMs`, `cancellationTimeoutMs`, and the worker's broker `requestTimeoutMs`): the larger of the
+ * lane's `ARX_COVERAGE_TEST_TIMEOUT_MS` and 5 s. An exchange takes under 1.2 s on a hosted Windows runner, but a runner
+ * stall that slows concurrent I/O-bound test files several times over holds one exchange for more than 10 s, so a
+ * fixed 5 s deadline fails a case the lane still grants time to. A case that tests a deadline passes its own shorter
+ * value.
+ */
+export const FIXTURE_EXCHANGE_TIMEOUT_MS = Math.max(
+  coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 0, 5_000)

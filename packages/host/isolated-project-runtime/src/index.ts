@@ -23,10 +23,6 @@ import { workerBrokerRequestSchema, WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER
 import type { WorkerBrokerRequest } from './broker-contract.ts'
 import { ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
 
-/** DIAG #243: optional trace sink installed by the native-worker test; removed before review. */
-function diag243(line: string): void { (globalThis as { __arxDiag243?: (line: string) => void }).__arxDiag243?.(line) }
-
-
 /** Deployment configuration is not mutable through USER or MASTER APIs. */
 export interface Config {
   /** Trusted supervisor origin; absent leaves every execution unavailable. */
@@ -299,8 +295,6 @@ export class IsolatedProjectRuntime extends Service {
 
   private async cancel(lease: Lease, trigger: CancellationTrigger): Promise<void> {
     if (lease.cancelling !== undefined) return lease.cancelling
-    const diagCancel = performance.now()
-    diag243(`control cancel ${lease.operationId.slice(0, 8)} ${trigger} start`)
     lease.controller.abort(new Error('Authority invalidated'))
     lease.cancelling = (async () => {
       try {
@@ -319,7 +313,6 @@ export class IsolatedProjectRuntime extends Service {
         this.leases.delete(lease.operationId)
         for (const [id, writer] of this.writers) if (writer.lease === lease) this.writers.delete(id)
         for (const [id, pending] of this.pendingReplies) if (pending.lease === lease) this.pendingReplies.delete(id)
-        diag243(`control cancel ${lease.operationId.slice(0, 8)} done +${Math.round(performance.now() - diagCancel)}`)
       } catch (error) {
         const closes = !this.unsafe
         this.unsafe = true
@@ -390,17 +383,14 @@ export class IsolatedProjectRuntime extends Service {
       signal.throwIfAborted()
       const job = this.brokerOperation(lease, parsed.data, signal)
       lease.brokerTasks.add(job)
-      const diagBroker = performance.now()
       try {
         const value = await job
-        diag243(`broker ${parsed.data.operation} ${lease.operationId.slice(0, 8)} done +${Math.round(performance.now() - diagBroker)}`)
         await this.authorize(lease.authority, { kind: 'workspace', workspaceId: parsed.data.workspaceId as WorkspaceId },
           parsed.data.operation === 'append' || parsed.data.operation === 'allocate-fork' ? 'session.prompt' : 'session.history')
         signal.throwIfAborted()
         return Response.json({ value }, { headers })
       } finally { lease.brokerTasks.delete(job) }
     } catch (error) {
-      diag243(`broker refused ${String((Object(error) as { name?: unknown }).name)} ${error instanceof WebIdentityError ? error.code : ''} ${error instanceof Error ? error.message.slice(0, 80) : ''}`)
       return Response.json({ error: 'Worker operation refused' },
         { status: error instanceof WebIdentityError ? error.status : 503, headers })
     }
@@ -410,10 +400,7 @@ export class IsolatedProjectRuntime extends Service {
     if (request.operation === 'snapshot') await this.releaseStaleWriter(lease, request, signal)
     const key = request.operation === 'list' || request.operation === 'list-snapshots' ? request.workspaceId : request.sessionId
     const previous = this.brokerQueues.get(key)
-    const diagQueued = performance.now()
-    diag243(`broker ${request.operation} ${lease.operationId.slice(0, 8)} queued behind=${String(previous !== undefined)}`)
     const task = (previous ?? Promise.resolve()).catch(() => {}).then(() => {
-      diag243(`broker ${request.operation} ${lease.operationId.slice(0, 8)} core +${Math.round(performance.now() - diagQueued)}`)
       signal.throwIfAborted()
       return this.brokerOperationCore(lease, request, signal)
     })
@@ -573,9 +560,6 @@ export class IsolatedProjectRuntime extends Service {
     if (linkedLease !== undefined) await this.revalidateReplyLease(linkedLease)
     signal?.throwIfAborted()
     const lease = this.lease(authority, scope)
-    const diagStart = performance.now()
-    const diagMark = (stage: string) => { diag243(`control ${method} ${lease.operationId.slice(0, 8)} ${stage} +${Math.round(performance.now() - diagStart)}`) }
-    diagMark('dispatch-start')
     try {
       // The lease exists before the attach, so a downlink opening concurrently finds this workspace.
       const unaryDeadline = phase === 'unary' ? AbortSignal.timeout(this.config.requestTimeoutMs) : undefined
@@ -586,9 +570,7 @@ export class IsolatedProjectRuntime extends Service {
           .map(downlink => this.attach(downlink, workspaceId))),
         AbortSignal.any([unaryDeadline, lease.controller.signal, ...(signal === undefined ? [] : [signal])]))
       }
-      diagMark('attached')
       const headers = await this.headers(lease)
-      diagMark('headers')
       if (linkedLease !== undefined) this.assertReplyLease(linkedLease)
       for (const [key, value] of new Headers(init.headers)) headers.set(key, value)
       await this.authorize(authority, resource, method)
@@ -607,16 +589,13 @@ export class IsolatedProjectRuntime extends Service {
             unaryDeadline ?? headerDeadline.signal,
             ...(signal === undefined ? [] : [signal])]) })
       } finally { clearTimeout(timer) }
-      diagMark(`response ${response.status}`)
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
       if (!response.ok) failure('RUNTIME_UNAVAILABLE', 502, 'Worker request failed')
       return { response, lease }
     } catch (error) {
-      diagMark(`dispatch-failed ${String((Object(error) as { name?: unknown }).name)}`)
       lease.settle()
       await this.cancel(lease, 'request-failed')
-      diagMark('dispatch-cancelled')
       throw error
     }
   }
@@ -751,7 +730,6 @@ export class IsolatedProjectRuntime extends Service {
         await this.authorize(authority, resource, request.method)
         lease.controller.signal.throwIfAborted()
       }
-      diag243(`control ${request.method} ${lease.operationId.slice(0, 8)} unary-done quiescent=${String(response.headers.get('x-arx-quiescent'))}`)
       if (response.headers.get('x-arx-quiescent') === 'true') this.leases.delete(lease.operationId)
       const archived = result.result.ok && request.method === 'workspace.archiveSession'
         ? object(result.result.value)?.archivedSessionIds : undefined

@@ -19,10 +19,6 @@ import type { OwnerScope } from '@arx-ai/arx-web-identity'
 import { WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER, workerCreationHeaderSchema, workerForkHeaderSchema } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
 
-/** DIAG #243: optional trace sink installed by the native-worker test; removed before review. */
-function diag243(line: string): void { (globalThis as { __arxDiag243?: (line: string) => void }).__arxDiag243?.(line) }
-
-
 /** Worker composition receives one assigned workspace and a private control origin. */
 export interface WorkerPersistenceConfig {
   controlOrigin: string
@@ -132,17 +128,11 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
   private async call(request: WorkerCall, signal?: AbortSignal): Promise<unknown> {
     const capability = this.requestCapability.getStore() ?? this.capability
     if (capability === undefined) throw new Error('worker history capability unavailable')
-    const diagCall = performance.now()
-    const diagBound = this.requestCapability.getStore() === undefined ? 'unbound' : 'bound'
-    diag243(`worker call ${request.operation} ${capability.slice(0, 6)} ${diagBound} start`)
     const response = await fetch(new URL(WORKER_BROKER_PATH, this.origin), {
       method: 'POST', redirect: 'error',
       headers: { 'content-type': 'application/json', [WORKER_CAPABILITY_HEADER]: capability },
       body: JSON.stringify({ ...request, workerId: this.config.workerId, workspaceId: this.config.workspaceId }),
       signal: AbortSignal.any([AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal])]),
-    }).catch((error: unknown) => {
-      diag243(`worker call ${request.operation} ${capability.slice(0, 6)} threw ${String((Object(error) as { name?: unknown }).name)} +${Math.round(performance.now() - diagCall)}`)
-      throw error
     })
     const reader = response.body?.getReader()
     const chunks: Uint8Array[] = []
@@ -159,7 +149,6 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
       } finally { await reader.cancel() }
     }
     const receipt = JSON.parse(Buffer.concat(chunks, length).toString()) as BrokerResult
-    diag243(`worker call ${request.operation} ${capability.slice(0, 6)} status=${String(response.status)} +${Math.round(performance.now() - diagCall)}`)
     if (!response.ok || receipt.error !== undefined) {
       const refusal = new Error('worker history operation refused')
       refusedCapabilities.set(refusal, capability)

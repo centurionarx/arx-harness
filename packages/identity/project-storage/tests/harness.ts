@@ -13,6 +13,7 @@ import * as ProjectStorageHttp from '../src/http.ts'
 import IsolatedRuntime from '../../../host/isolated-project-runtime/src/index.ts'
 import { identityHarness } from '../../../../examples/web-identity/tests/harness.ts'
 export const FIXTURE_CREDENTIAL = 'ARX_SUPERVISOR_FIXTURE_KEY'
+import { FIXTURE_EXCHANGE_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 export { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 export async function storageHarness(options: { endpoint?: string
   http?: boolean
@@ -49,7 +50,7 @@ export async function storageHarness(options: { endpoint?: string
       'worker.yaml'), arxHome: join(root, 'keys'), watch: false } },
     { name: '@arx-ai/arx-isolated-project-runtime', plugin: IsolatedRuntime, config: {
       ...(options.endpoint === undefined ? {} : { endpoint: options.endpoint, credentialRef: FIXTURE_CREDENTIAL, fixtureLoopback: true }),
-      requestTimeoutMs: 5000, cancellationTimeoutMs: 5000, maxRequestBytes: 1024 * 1024,
+      requestTimeoutMs: FIXTURE_EXCHANGE_TIMEOUT_MS, cancellationTimeoutMs: FIXTURE_EXCHANGE_TIMEOUT_MS, maxRequestBytes: 1024 * 1024,
       maxResponseBytes: 16 * 1024 * 1024, ...(options.runtimeConfig ?? {}) } },
     ...(options.http === true ? [{ name: '@arx-ai/arx-project-storage/http', plugin: ProjectStorageHttp,
       config: { maxRequestBytes: 1024 } }] : []),
