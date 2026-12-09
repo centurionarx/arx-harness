@@ -210,17 +210,17 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     const { ctx, root, agent } = await harness('danger-full-access')
     const created = await ctx.terminals.spawn(agent, { type: 'shell' })
     if (postInterruptPromptDelaySeconds !== undefined) {
-      // A builtin read on an idle FIFO delays the next prompt once without
-      // starting a foreground child, so bash keeps the terminal foreground.
+      // A builtin read on an idle FIFO delays the prompt after an interrupted
+      // command (status 130) without starting a foreground child, so bash keeps
+      // the terminal foreground.
       const fifo = join(root, 'prompt-delay.fifo')
       await ctx.terminals.startSend(agent, created.sessionId, {
-        text: `mkfifo "${fifo}"; exec 9<>"${fifo}"; PROMPT_COMMAND='status=$?; if [ -n "$ARX_DELAY_PROMPT" ]; then unset ARX_DELAY_PROMPT; read -t ${postInterruptPromptDelaySeconds} -u 9; fi; (exit $status); '"$PROMPT_COMMAND"`,
+        text: `mkfifo "${fifo}"; exec 9<>"${fifo}"; PROMPT_COMMAND='status=$?; if [ "$status" = 130 ]; then read -t ${postInterruptPromptDelaySeconds} -u 9; fi; (exit $status); '"$PROMPT_COMMAND"`,
         submit: true,
       }).done
     }
 
-    const foregroundText = postInterruptPromptDelaySeconds === undefined ? 'sleep 60' : 'ARX_DELAY_PROMPT=1; sleep 60'
-    const foreground = ctx.terminals.startSend(agent, created.sessionId, { text: foregroundText, submit: true })
+    const foreground = ctx.terminals.startSend(agent, created.sessionId, { text: 'sleep 60', submit: true })
     await new Promise(resolve => setTimeout(resolve, 50))
     expect((await ctx.terminals.signal(agent, created.sessionId, 'SIGINT')).delivered).toBe(true)
     expectReadyForNextSend((await foreground.done).waitReason)
