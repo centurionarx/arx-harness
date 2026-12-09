@@ -44,6 +44,7 @@ import OwnedWorkerPersistence from '../src/worker-persistence.ts'
 import type { WorkerPersistenceConfig } from '../src/worker-persistence.ts'
 import { toOwnedWorkerFetch } from '../src/worker-boundary.ts'
 import { WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
+import { FIXTURE_EXCHANGE_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
 interface Assignment { controlOrigin: string; scope: OwnerScope; volumePath: string }
 interface NativeWorker {
@@ -98,7 +99,7 @@ export async function nativeSupervisorFixture(options: { workerConfig?: Partial<
     await mkdir(workerRoot, { mode: 0o700 })
     await symlink(join(process.cwd(), 'node_modules'), join(workerRoot, 'node_modules'), 'dir')
     const config = { controlOrigin: assignment.controlOrigin, workerId: worker.workerId, ...assignment.scope,
-      volumePath: assignment.volumePath, fixtureLoopback: true, requestTimeoutMs: 5000,
+      volumePath: assignment.volumePath, fixtureLoopback: true, requestTimeoutMs: FIXTURE_EXCHANGE_TIMEOUT_MS,
       maxResponseBytes: 16 * 1024 * 1024, rawPageBytes: 128 * 1024, ...(options.workerConfig ?? {}) }
     let source = (await readFile(fileURLToPath(new URL('./worker.cordis.yml', import.meta.url)), 'utf8'))
       .replace('__HISTORY_CONFIG__',

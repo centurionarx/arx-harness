@@ -15,3 +15,13 @@ import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../
  */
 export const HARNESS_SETUP_TIMEOUT_MS = Math.max(
   coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 0, 90_000)
+
+/**
+ * Deadline for one control-to-worker exchange and for its cancellation receipt in the storage and native supervisor
+ * fixtures (`requestTimeoutMs`, `cancellationTimeoutMs`, and the worker's broker `requestTimeoutMs`): the larger of half
+ * the lane's `ARX_COVERAGE_TEST_TIMEOUT_MS` and 5 s, so a stuck exchange reports its own `TimeoutError` before the case
+ * or hook budget ends. A case that tests a deadline passes its own shorter value. The measurement is in
+ * [one lane budget](../../../.agents/notes/implemented/testing/2026-09-05-one-budget-covers-a-case-its-polling-and-its-hooks.md).
+ */
+export const FIXTURE_EXCHANGE_TIMEOUT_MS = Math.max(
+  (coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 0) / 2, 5_000)
