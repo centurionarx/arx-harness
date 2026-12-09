@@ -205,6 +205,7 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
   // The send after an interrupt may settle on silence before bash prints its
   // delayed post-SIGINT prompt and runs the queued line (issue #240), so the
   // child pid is read from the retained scrollback, not the send's viewport.
+  // The delay is whole seconds because macOS bash 3.2 rejects a fractional `read -t`.
   async function signalThenKillBackgroundDescendant(postInterruptPromptDelaySeconds?: number): Promise<void> {
     const { ctx, root, agent } = await harness('danger-full-access')
     const created = await ctx.terminals.spawn(agent, { type: 'shell' })
@@ -224,19 +225,31 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     expect((await ctx.terminals.signal(agent, created.sessionId, 'SIGINT')).delivered).toBe(true)
     expectReadyForNextSend((await foreground.done).waitReason)
 
-    await ctx.terminals.startSend(agent, created.sessionId, {
+    const background = await ctx.terminals.startSend(agent, created.sessionId, {
       text: 'sh -c \'trap "" TERM; sleep 60\' & echo CHILD=$!',
       submit: true,
     }).done
+    // The delayed case only reproduces the issue when the send settles before the shell runs the line.
+    if (postInterruptPromptDelaySeconds !== undefined) expect(background.waitReason).toBe('inferred_idle')
+    const childLine = /CHILD=(\d+)\r?\n/
     const scrollback = await waitForScrollback(
       () => ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 100 }).text,
-      /CHILD=\d+/,
+      childLine,
       5_000,
     )
-    const pid = Number(/CHILD=(\d+)/.exec(scrollback)?.[1])
-    expect(() => process.kill(pid, 0)).not.toThrow()
-    await ctx.terminals.kill(agent, created.sessionId)
-    expect(() => process.kill(pid, 0)).toThrow()
+    const pid = Number(childLine.exec(scrollback)?.[1])
+    try {
+      expect(() => process.kill(pid, 0)).not.toThrow()
+      await ctx.terminals.kill(agent, created.sessionId)
+      expect(() => process.kill(pid, 0)).toThrow()
+    } catch (error: unknown) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch (_alreadyReaped) {
+        // The child may already be gone; the original assertion failure is rethrown below.
+      }
+      throw error
+    }
   }
 
   it('signals a foreground command and kills a TERM-ignoring background descendant', async () => {
@@ -244,7 +257,7 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
   }, 10_000)
 
   it('collects the background descendant pid when the post-SIGINT prompt arrives late', async () => {
-    await signalThenKillBackgroundDescendant(0.6)
+    await signalThenKillBackgroundDescendant(1)
   }, 10_000)
 
   it('quiesces a disowned same-session descendant after the shell exits naturally', async () => {
