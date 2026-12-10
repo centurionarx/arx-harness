@@ -250,6 +250,22 @@ describe('web-search-exa settings section', () => {
     expect(describe()?.user).toEqual({ apiKeyEnv: 'ALT_KEY' })
   })
 
+  it('keeps an inlined key out of a redacted settings read and reports its slot', async () => {
+    const inlined = 'sk-fixture-inline-value'
+    const bench = await boot({ apiKey: inlined, baseURL: 'https://composed.test' }, { settings: true })
+    const describe = () => bench.ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
+    expect(describe()?.value).toEqual({ baseURL: 'https://composed.test' })
+    expect(describe()?.base).toEqual({ baseURL: 'https://composed.test' })
+    expect(describe()?.secrets).toEqual([{ path: ['apiKey'], set: true }])
+    await bench.ctx.settings.update(NS, { apiKey: 'sk-fixture-stored-value' })
+    expect(describe()?.user).toEqual({})
+    expect(JSON.stringify(describe())).not.toContain('sk-fixture')
+    // The in-process read is not redacted, so the provider still receives the key.
+    const calls = captureSearches()
+    await bench.web.search({ query: 'q' })
+    expect(calls[0]!.authorization).toBe('Bearer sk-fixture-stored-value')
+  })
+
   it('warns and lets the launch environment answer while the store fails', async () => {
     process.env[ENV] = 'from-env'
     const ctx = new Context()

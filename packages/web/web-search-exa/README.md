@@ -8,7 +8,7 @@ This is an **implementation** package: it registers a provider into `ctx.web`, i
 
 | Key | Default | Meaning |
 |---|---|---|
-| `apiKey` | (unset) | Exa API key inlined in the composition. Set, it wins over every other source; unset, the key resolves through `apiKeyEnv`. |
+| `apiKey` | (unset) | Exa API key inlined in the composition. Set, it wins over every other source; unset, the key resolves through `apiKeyEnv`. The field is `role('secret')`: a redacted settings read omits its value from every layer and reports only whether it is set. |
 | `apiKeyEnv` | `EXA_API_KEY` | Credential reference the key resolves through: the managed credential store first, then every launch-environment layer. An empty result makes the provider unavailable. |
 | `baseURL` | `https://api.exa.ai` | Endpoint base; `/search` is appended. An unparseable value makes the provider unavailable. |
 | `searchType` | `auto` | Retrieval mode sent as Exa's `type`: `auto` (Exa decides), `keyword`, or `neural`. |
