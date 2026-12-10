@@ -207,7 +207,12 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
   // child pid is read from the retained scrollback, not the send's viewport.
   // The delay is whole seconds because macOS bash 3.2 rejects a fractional `read -t`.
   async function signalThenKillBackgroundDescendant(postInterruptPromptDelaySeconds?: number): Promise<void> {
-    const { ctx, root, agent } = await harness('danger-full-access')
+    // The delay outlasts two silence bounds, so a send that settled on silence
+    // instead of the post-signal prompt would miss the line's output; the
+    // silence bound still leaves room for a loaded host's echo.
+    const { ctx, root, agent } = await harness('danger-full-access', postInterruptPromptDelaySeconds === undefined
+      ? {}
+      : { idleSilenceMs: 1_000, timeoutMs: 8_000 })
     const created = await ctx.terminals.spawn(agent, { type: 'shell' })
     if (postInterruptPromptDelaySeconds !== undefined) {
       // A builtin read on an idle FIFO delays the prompt after an interrupted
@@ -229,9 +234,9 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
       text: 'sh -c \'trap "" TERM; sleep 60\' & echo CHILD=$!',
       submit: true,
     }).done
-    // The delayed case only reproduces the issue when the send settles before the shell runs the line.
-    if (postInterruptPromptDelaySeconds !== undefined) expect(background.waitReason).toBe('inferred_idle')
     const childLine = /CHILD=(\d+)\r?\n/
+    // After a delayed post-signal prompt the send still owns its line's output.
+    if (postInterruptPromptDelaySeconds !== undefined) expect(background.viewport).toMatch(childLine)
     const scrollback = await waitForScrollback(
       () => ctx.terminals.read(agent, created.sessionId, { offset: 0, count: 100 }).text,
       childLine,
@@ -257,8 +262,8 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
   }, 10_000)
 
   it('collects the background descendant pid when the post-SIGINT prompt arrives late', async () => {
-    await signalThenKillBackgroundDescendant(1)
-  }, 10_000)
+    await signalThenKillBackgroundDescendant(3)
+  }, 20_000)
 
   it('quiesces a disowned same-session descendant after the shell exits naturally', async () => {
     const { ctx, root, agent } = await harness('danger-full-access')
