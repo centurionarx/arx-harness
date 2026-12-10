@@ -242,6 +242,19 @@ describe('registration', () => {
     expect(documents).toEqual([['ui-theme', 1]])
   })
 
+  it('does not count an empty write to a namespace with no stored section as a document change', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx } = await boot({})
+    ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
+    const documents: [string, number][] = []
+    ctx.on('settings/document-updated', (updated, revision) => { documents.push([String(updated), revision]) })
+
+    await ctx.settings.replace(ns, {})
+    await ctx.settings.update(ns, {})
+    expect(documents).toEqual([])
+    expect(ctx.settings.describe()[0]!.revision).toBe(0)
+  })
+
   it('still fails the registration when the base layer alone is invalid', async () => {
     const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 'big' } } })
     vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})

@@ -696,7 +696,10 @@ export abstract class SettingsProvider extends Service {
       // TODO(settings-replacement-resync): Re-resolve any replacement registration
       // from this persisted section so an old in-flight write cannot leave it stale.
       if (this.registrations.get(ns) === registration && !this.isStopped()) {
-        this.bumpRevision(registration, stored, section)
+        // An absent section and the empty section it is written from compare
+        // equal; a stored section that is not an object compares as stored, so
+        // replacing it always counts as a document change.
+        this.bumpRevision(registration, stored === undefined ? current : stored, section)
         this.commit(registration, next, 'update')
       }
     })
