@@ -959,7 +959,9 @@ describe('LocalPtySession readiness and output', () => {
     const session = makeSession(terminal, inspector, config({ timeoutMs: 1_000 }))
     await initialize(session, terminal)
 
+    inspector.pgid = 789
     await session.signal('SIGINT')
+    inspector.pgid = 456
     terminal.emitData('^C\r\n')
     const operation = session.startSend({ text: 'echo CHILD=$!', submit: true })
     await Promise.resolve()
@@ -984,12 +986,14 @@ describe('LocalPtySession readiness and output', () => {
     const session = makeSession(terminal, inspector, config({ timeoutMs: 200 }))
     await initialize(session, terminal)
 
-    const operation = session.startSend({ text: 'while :; do :; done', submit: true })
+    const operation = session.startSend({ text: 'sleep 60', submit: true })
     await Promise.resolve()
     await Promise.resolve()
+    inspector.pgid = 789
     expect(operation.cancel()).toBe(true)
     await vi.advanceTimersByTimeAsync(0)
-    expect(inspector.groups).toContainEqual([456, 'SIGINT'])
+    expect(inspector.groups).toContainEqual([789, 'SIGINT'])
+    inspector.pgid = 456
     await vi.advanceTimersByTimeAsync(200)
     expect((await operation.done).waitReason).toBe('timeout')
   })
@@ -1027,6 +1031,7 @@ describe('LocalPtySession readiness and output', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect((await unowed.done).waitReason).toBe('inferred_idle')
 
+    inspector.pgid = 789
     await session.signal('SIGINT')
     inspector.pgid = terminal.pid
     await expect(session.signal('SIGKILL')).rejects.toThrow('terminate the terminal session')
@@ -1039,6 +1044,89 @@ describe('LocalPtySession readiness and output', () => {
     terminal.emitData('\x1b]133;D;130\x07arx> ')
     await vi.advanceTimersByTimeAsync(10)
     expect((await owed.done).waitReason).toBe('stdin_read')
+  })
+
+  it('owes no prompt for a signal that reaches the shell group, keeping one owed earlier', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    const session = makeSession(terminal, inspector, config({ timeoutMs: 1_000 }))
+    await initialize(session, terminal)
+
+    // Interactive bash at its prompt ignores these and prints no prompt.
+    expect(await session.signal('SIGTERM')).toEqual({ delivered: true, targetPgid: 456 })
+    const suspend = session.startSend({ text: '\x1a', submit: false })
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await suspend.done).waitReason).toBe('inferred_idle')
+    const quiet = session.startSend({ text: 'sleep 100', submit: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    inspector.pgid = 789
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await quiet.done).waitReason).toBe('inferred_idle')
+
+    await session.signal('SIGINT')
+    inspector.pgid = 456
+    const owedSuspend = session.startSend({ text: '\x1c', submit: false })
+    let settled = false
+    void owedSuspend.done.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(settled).toBe(false)
+    terminal.emitData('\x1b]133;D;130\x07arx> ')
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await owedSuspend.done).waitReason).toBe('stdin_read')
+  })
+
+  it('owes a prompt for a typed signal character written while the foreground is unknown', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    const session = makeSession(terminal, inspector, config({ timeoutMs: 1_000 }))
+    await initialize(session, terminal)
+
+    inspector.pgid = undefined
+    const interrupt = session.startSend({ text: '\x03', submit: false })
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await interrupt.done).waitReason).toBe('inferred_idle')
+
+    inspector.pgid = 456
+    const next = session.startSend({ text: 'true', submit: true })
+    let settled = false
+    void next.done.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(settled).toBe(false)
+    terminal.emitData('\x1b]133;D;130\x07arx> ')
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await next.done).waitReason).toBe('stdin_read')
+  })
+
+  it('keeps silence readiness when a signal returns the foreground to an enclosing nested shell', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    const session = makeSession(terminal, inspector, config({ timeoutMs: 1_000 }))
+    await initialize(session, terminal)
+
+    const nested = session.startSend({ text: 'dash -i', submit: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    inspector.pgid = 700
+    terminal.emitData('arx> ')
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await nested.done).waitReason).toBe('inferred_idle')
+
+    const sleeping = session.startSend({ text: 'sleep 100', submit: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    inspector.pgid = 701
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await sleeping.done).waitReason).toBe('inferred_idle')
+    expect(await session.signal('SIGINT')).toEqual({ delivered: true, targetPgid: 701 })
+    // dash prints no prompt marker after the interrupted command.
+    inspector.pgid = 700
+    const inside = session.startSend({ text: 'echo hi', submit: true })
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await inside.done).waitReason).toBe('inferred_idle')
   })
 
   it('waits for the post-signal prompt while a new group runs before it', async () => {
