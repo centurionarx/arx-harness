@@ -998,7 +998,7 @@ describe('independent stored entries', () => {
     provider.pushExternal({ router: 'routes' })
     expect(scope.get()).toBe(before)
     expect(errors).toEqual([])
-    expect(warn.mock.calls.map(call => call.at(-1))).toEqual([' at $.retries', ' at $.routes', ''])
+    expect(warn.mock.calls.map((call): unknown => call.at(-1))).toEqual([' at $.retries', ' at $.routes', ''])
 
     // At registration the same failure rejects, or falls back to the base when asked to.
     expect(() => ctx.settings.register(settingsNamespace('strict'), RouteSchema, { independentEntries: routes }))
