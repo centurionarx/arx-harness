@@ -229,9 +229,12 @@ describe('registration', () => {
     expect(provider.doc['ui-theme']).toEqual({ theme: 'light' })
   })
 
-  it('counts an empty replacement of a stored section that is not an object as a document change', async () => {
+  it.each([
+    ['a string', 'dark'],
+    ['null', null],
+  ] as const)('counts an empty replacement of a stored section that is %s as a document change', async (_kind, stored) => {
     const ns = settingsNamespace('ui-theme')
-    const { ctx, provider } = await boot({ doc: { 'ui-theme': 'dark' } })
+    const { ctx, provider } = await boot({ doc: { 'ui-theme': stored } })
     vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
     ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
     const documents: [string, number][] = []
@@ -242,15 +245,18 @@ describe('registration', () => {
     expect(documents).toEqual([['ui-theme', 1]])
   })
 
-  it('does not count an empty write to a namespace with no stored section as a document change', async () => {
+  it.each([
+    ['replace', (ctx: Context, ns: SettingsNamespace) => ctx.settings.replace(ns, {})],
+    ['update', (ctx: Context, ns: SettingsNamespace) => ctx.settings.update(ns, {})],
+    ['mutate', (ctx: Context, ns: SettingsNamespace) => ctx.settings.mutate(ns, [])],
+  ] as const)('does not count an empty %s of a namespace with no stored section as a document change', async (_mode, write) => {
     const ns = settingsNamespace('ui-theme')
     const { ctx } = await boot({})
     ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
     const documents: [string, number][] = []
     ctx.on('settings/document-updated', (updated, revision) => { documents.push([String(updated), revision]) })
 
-    await ctx.settings.replace(ns, {})
-    await ctx.settings.update(ns, {})
+    await write(ctx, ns)
     expect(documents).toEqual([])
     expect(ctx.settings.describe()[0]!.revision).toBe(0)
   })
