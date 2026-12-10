@@ -104,15 +104,33 @@ function expectSurfaceTotal(measurement: TokenMeasurement): void {
 }
 
 describe('TokenMeter configuration and registration', () => {
-  it('exposes an empty public configuration type', () => {
+  it('exposes only the optional image-pricing keys in its public configuration type', () => {
     expectTypeOf<{}>().toExtend<TokenMeterConfig>()
+    expectTypeOf<{ imagePatchPixels: number; imageMaxTokens: number }>().toExtend<TokenMeterConfig>()
     expectTypeOf<{ contextWindow: number }>().not.toExtend<TokenMeterConfig>()
+  })
+
+  it('resolves default image pricing and accepts configured values', () => {
+    expect(meter().imagePricing).toEqual({ patchPixels: 28, maxTokens: 1568 })
+    expect(meter({ imagePatchPixels: 32, imageMaxTokens: 100 }).imagePricing)
+      .toEqual({ patchPixels: 32, maxTokens: 100 })
+    expect(Object.isFrozen(meter().imagePricing)).toBe(true)
+  })
+
+  it.each([
+    ['imagePatchPixels', 0],
+    ['imagePatchPixels', 1.5],
+    ['imageMaxTokens', -1],
+    ['imageMaxTokens', Number.NaN],
+  ])('rejects %s = %s', (key, value) => {
+    expect(() => meter({ [key]: value }))
+      .toThrow(`TokenMeterConfig: ${key} (${value}) must be a positive integer`)
   })
 
   it.each(['models', 'contextWindow', 'contextWidow'])(
     'rejects stale or unknown top-level config key %s',
     (key) => {
-      expect(() => meter({ [key]: {} } as unknown as TokenMeterConfig))
+      expect(() => meter({ [key]: {} }))
         .toThrow(`TokenMeterConfig: unknown key "${key}"`)
     },
   )
@@ -149,6 +167,33 @@ describe('TokenMeter pricing', () => {
     }))
     expect(estimated).toBeGreaterThan(30)
     expect(service.estimateMessage(textMessage('abcd'))).toBe(9)
+  })
+
+  it('prices an image by its configured patch area and cap, not by its reference JSON', () => {
+    const image = (width: number, height: number, name: string): Message => createUserMessage({
+      content: [{
+        type: 'image',
+        attachment: {
+          attachmentId: `sha256:${'a'.repeat(64)}` as never,
+          mediaType: 'image/png',
+          bytes: width * height,
+          width,
+          height,
+          name,
+        },
+      }],
+      source: { kind: 'user' },
+    })
+    const defaults = meter()
+    // ceil(64 / 28) ** 2 = 9 patches + block and role overhead.
+    expect(defaults.estimateMessage(image(64, 64, 'a.png'))).toBe(9 + 4 + 4)
+    expect(defaults.estimateMessage(image(64, 64, `${'long-name-'.repeat(20)}.png`))).toBe(9 + 4 + 4)
+    // 56 * 56 = 3136 patches capped at 1568.
+    expect(defaults.estimateMessage(image(1568, 1568, 'a.png'))).toBe(1568 + 4 + 4)
+    expect(defaults.estimateMessage(image(4000, 3000, 'a.png'))).toBe(1568 + 4 + 4)
+    const configured = meter({ imagePatchPixels: 32, imageMaxTokens: 100 })
+    expect(configured.estimateMessage(image(64, 64, 'a.png'))).toBe(4 + 4 + 4)
+    expect(configured.estimateMessage(image(4000, 3000, 'a.png'))).toBe(100 + 4 + 4)
   })
 
   it('returns a detached deeply immutable empty measurement', () => {

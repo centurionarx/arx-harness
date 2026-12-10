@@ -1,13 +1,15 @@
 /**
- * Fixed-density heuristic token pricing shared by the meter service and the
- * pure context-breakdown projection, so both surfaces price identical content
- * to identical numbers.
+ * Heuristic token pricing shared by the meter service and the pure projection
+ * units, so every surface prices identical content to identical numbers.
+ * Text, tool, and envelope content use a fixed character density; images use
+ * the configured {@link ImagePricing}.
  *
  * @module @arx-ai/arx-token-meter/estimate
  */
 
-import type { ContentBlock, Message } from '@arx-ai/arx-llm'
+import type { ContentBlock, ImageBlock, Message } from '@arx-ai/arx-llm'
 import type { EpochHeader } from '@arx-ai/arx-session'
+import type { ImagePricing } from './types.ts'
 
 /** Fixed text-density estimate used until exact tokenization is needed. */
 const CHARS_PER_TOKEN = 4
@@ -19,11 +21,26 @@ const BLOCK_OVERHEAD = 4
 export const ROLE_OVERHEAD = 4
 
 /**
- * Price content blocks recursively under the fixed density heuristic.
+ * Price one image by its intrinsic dimensions: one token per square patch,
+ * capped so that an image larger than any request version still prices at
+ * the size a provider accepts.
+ * @param image - durable image reference carrying intrinsic dimensions.
+ * @param pricing - resolved image pricing.
+ * @returns capped patch tokens without block overhead.
+ */
+export function estimateImage(image: ImageBlock['attachment'], pricing: ImagePricing): number {
+  const patches = Math.ceil(image.width / pricing.patchPixels)
+    * Math.ceil(image.height / pricing.patchPixels)
+  return Math.min(patches, pricing.maxTokens)
+}
+
+/**
+ * Price content blocks recursively under the heuristic.
  * @param blocks - content blocks to price without mutation.
+ * @param pricing - resolved image pricing.
  * @returns heuristic tokens including per-block structural overhead.
  */
-export function estimateContent(blocks: readonly ContentBlock[]): number {
+export function estimateContent(blocks: readonly ContentBlock[], pricing: ImagePricing): number {
   let tokens = 0
   for (const block of blocks) {
     switch (block.type) {
@@ -36,8 +53,11 @@ export function estimateContent(blocks: readonly ContentBlock[]): number {
           + Math.ceil(block.arguments.length / CHARS_PER_TOKEN)
           + BLOCK_OVERHEAD
         break
+      case 'image':
+        tokens += estimateImage(block.attachment, pricing) + BLOCK_OVERHEAD
+        break
       case 'tool-result':
-        tokens += estimateContent(block.content) + BLOCK_OVERHEAD
+        tokens += estimateContent(block.content, pricing) + BLOCK_OVERHEAD
         break
       default:
         // ContentBlockMap is merge-extensible; unknown blocks retain a
@@ -51,10 +71,11 @@ export function estimateContent(blocks: readonly ContentBlock[]): number {
 /**
  * Heuristically price one model-visible message.
  * @param message - message to price without mutation.
- * @returns content and role-framing tokens under the fixed heuristic.
+ * @param pricing - resolved image pricing.
+ * @returns content and role-framing tokens under the heuristic.
  */
-export function estimateMessage(message: Message): number {
-  return estimateContent(message.content) + ROLE_OVERHEAD
+export function estimateMessage(message: Message, pricing: ImagePricing): number {
+  return estimateContent(message.content, pricing) + ROLE_OVERHEAD
 }
 
 /**
