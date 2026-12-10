@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertServiceable, Config } from '../src/config.ts'
+import { assertServiceable, Config, resolveProfiles, resolveStoredProfiles } from '../src/config.ts'
 
 /** Validate one hand-declared route, with the caller's fields layered onto it. */
 const routeWith = (profile: Record<string, unknown>): (() => unknown) =>
@@ -85,5 +85,28 @@ describe('request image policy bounds', () => {
     expect(() => {
       assertServiceable(programmatic)
     }).toThrow(message)
+  })
+})
+
+describe('stored profile resolution', () => {
+  const stale = { modelOverrides: { 'no-such-model': { name: 'ghost' } } }
+
+  it('leaves out a stored route that cannot be served and resolves the others', () => {
+    const { profiles, unserviceable } = resolveStoredProfiles({ deepseek: {}, anthropic: stale, openai: {} }, new Map())
+    expect([...profiles.keys()]).toEqual(['deepseek', 'openai'])
+    expect([...unserviceable]).toEqual([
+      ['anthropic', 'llm-pi-ai: provider "anthropic" modelOverrides names "no-such-model", which the installed catalog does not describe'],
+    ])
+  })
+
+  it('keeps a failed route on the profile it last resolved to', () => {
+    const previous = resolveProfiles({ anthropic: { displayName: 'Before' } })
+    const { profiles, unserviceable } = resolveStoredProfiles({ anthropic: { displayName: 'After', ...stale } }, previous)
+    expect(profiles.get('anthropic')).toBe(previous.get('anthropic'))
+    expect([...unserviceable.keys()]).toEqual(['anthropic'])
+  })
+
+  it('resolves an absent provider dict to no routes', () => {
+    expect(resolveStoredProfiles(undefined, new Map())).toEqual({ profiles: new Map(), unserviceable: new Map() })
   })
 })

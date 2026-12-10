@@ -385,6 +385,29 @@ describe('settings domain', () => {
     expect(error.message).toContain('arx-settings-file')
   })
 
+  it('keeps the settings surface working when one stored section does not fit its schema', async () => {
+    const theme = settingsNamespace('ui-theme')
+    const ctx = await harness({ settings: {
+      doc: { 'llm-deepseek': { baseURL: 7 }, 'ui-theme': { theme: 'dark' } },
+    } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    // The registration `installSettingsSection` makes: the namespace stays
+    // registered over its base while its stored section is invalid.
+    ctx.settings.register(NS, AdapterConfig, { base: { baseURL: 'https://base' }, invalidStored: 'base' })
+    ctx.settings.register(theme, z.object({ theme: z.string() }))
+    const api = createApiProxy(ctx, DEFAULTS)
+
+    const described = expectOk(await api.settings.describe(request({})))
+    const view = described.namespaces.find(row => row.ns === 'llm-deepseek')!
+    expect(view.value).toEqual({ apiKeyEnv: 'DEEPSEEK_API_KEY', baseURL: 'https://base' })
+    expect(view).not.toHaveProperty('user')
+    // A write to another namespace and the replacement that corrects the
+    // invalid one both go through.
+    expectOk(await api.settings.update(request({ ns: String(theme), patch: { theme: 'light' } })))
+    expectOk(await api.settings.replace(request({ ns: String(NS), section: { baseURL: 'https://user' } })))
+    expect(ctx.settings.get(NS)).toEqual({ apiKeyEnv: 'DEEPSEEK_API_KEY', baseURL: 'https://user' })
+  })
+
   it('describes layered redacted namespaces with their secret slots', async () => {
     const ctx = await harness({ settings: {
       doc: { 'llm-deepseek': { apiKey: 'user-secret', baseURL: 'https://user' } },

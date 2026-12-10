@@ -240,4 +240,99 @@ describe('request-level dynamic profiles', () => {
     await ctx.settings.update(NS, { providers: { anthropic: {}, openai: {} } })
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(before)
   })
+
+  it('serves the valid stored routes at boot when another stored route cannot be served', async () => {
+    const dir = await home()
+    // What a pi-ai catalog update leaves behind: an override for a model the
+    // installed catalog no longer describes. The hand-declared route beside it
+    // lists no models, which no catalog can supply.
+    await writeFile(join(dir, 'settings.yaml'), [
+      'llm-pi-ai:',
+      '  providers:',
+      '    deepseek: {}',
+      '    anthropic:',
+      '      modelOverrides:',
+      '        claude-retired-model:',
+      '          contextWindow: 100000',
+      '    acme-gateway:',
+      '      api: openai-completions',
+      '      baseURL: https://acme.test',
+      '    openai: {}',
+      '',
+    ].join('\n'))
+    const errors: string[] = []
+    const ctx = new Context()
+    cleanups.push(async () => {
+      await ctx.fiber.dispose()
+    })
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(FileSettingsProvider, { path: join(dir, 'settings.yaml'), watch: false })
+    await ctx.plugin(LlmPiAi, {})
+
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('anthropic')
+    expect(errors[0]).toContain('is not registered')
+    expect(errors[0]).toContain('modelOverrides names "claude-retired-model"')
+    expect(errors[1]).toContain('acme-gateway')
+    // The failed routes keep a settings address, which is where they get
+    // corrected: the catalog route through the catalog, the declared one here.
+    expect(ctx.llm.listConfigurableProviders()).toContainEqual({
+      provider: 'acme-gateway',
+      displayName: 'acme-gateway',
+      settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'acme-gateway'],
+      declared: true,
+    })
+
+    // A write is judged whole, so one that leaves a failed route in place is
+    // refused naming it; the write that corrects both routes is accepted.
+    await expect(ctx.settings.update(NS, { providers: { deepseek: { displayName: 'DeepSeek' } } }))
+      .rejects.toThrow(/provider "anthropic" modelOverrides names "claude-retired-model"/)
+    await ctx.settings.mutate(NS, [
+      { op: 'unset', path: ['providers', 'anthropic', 'modelOverrides'] },
+      { op: 'unset', path: ['providers', 'acme-gateway'] },
+    ])
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'anthropic', 'openai'])
+    expect(errors).toHaveLength(2)
+  })
+
+  it('falls back to the entry routes when the stored section fails the schema, and applies the corrected document', async () => {
+    const dir = await home()
+    // A type error is judged by the section schema, before any route is
+    // resolved, so the whole stored section is left out: the entry route
+    // serves and the stored one does not.
+    await writeFile(join(dir, 'settings.yaml'), [
+      'llm-pi-ai:',
+      '  providers:',
+      '    deepseek: {}',
+      '    openai:',
+      '      defaultContextWindow: big',
+      '',
+    ].join('\n'))
+    const errors: string[] = []
+    const ctx = new Context()
+    cleanups.push(async () => {
+      await ctx.fiber.dispose()
+    })
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(FileSettingsProvider, { path: join(dir, 'settings.yaml'), watch: false })
+    await ctx.plugin(LlmPiAi, { providers: { groq: {} } })
+
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq'])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('$.providers.openai.defaultContextWindow')
+    expect(errors[0]).not.toContain('big')
+    // The namespace is registered, so a redacted read works and a write that
+    // replaces the section restores the stored routes without a restart.
+    expect(ctx.settings.describe({ redactSecrets: true }).map(entry => entry.ns)).toContain(NS)
+    await ctx.settings.replace(NS, { providers: { deepseek: {}, openai: {} } })
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq', 'deepseek', 'openai'])
+  })
 })

@@ -33,6 +33,14 @@ export function settingsNamespace(value: string): SettingsNamespace {
 /** When a namespace's changes take effect for its owner. */
 export type SettingsApplies = 'live' | 'restart'
 
+/**
+ * Where a value handed to an owner's `validate` came from. `write` is an
+ * in-process `update`, `replace`, or `mutate` whose caller receives the
+ * refusal. `stored` is a section already in the provider's document, read at
+ * registration or after an external change, where no caller can be refused.
+ */
+export type SettingsValueOrigin = 'write' | 'stored'
+
 /** Registration options beyond the namespace schema. */
 export interface SettingsRegisterOptions<T> {
   /** Composition-layer values resolved below the user layer (entry-config subset). */
@@ -42,23 +50,36 @@ export interface SettingsRegisterOptions<T> {
   /**
    * Reject a resolved section the owner could not act on, for constraints its
    * schema cannot express — a cross-field requirement, or one field's validity
-   * depending on another's. Throwing here refuses the *write* that produced the
-   * value, so a caller learns at `update`/`replace`/`mutate` instead of storing
-   * something that would silently disable the owner.
+   * depending on another's. Throwing for a `write` refuses the write that
+   * produced the value, so a caller learns at `update`/`replace`/`mutate`
+   * instead of storing something that would silently disable the owner.
    *
    * Kept separate from the schema because the schema is also what a
    * configuration surface renders and what an absent section resolves through;
    * folding a cross-field check into it would change both.
    *
-   * Once the owner is registered, a stored section that fails this keeps the
-   * namespace's last good value and warns, exactly as a schema failure does,
-   * so an externally edited document cannot strand a running owner. At
-   * registration there is no last good value yet, so a stored section that
-   * already fails rejects the registration itself — again exactly as a schema
-   * failure does.
+   * Throwing for a `stored` section keeps the namespace's last good value and
+   * warns once the owner is registered, exactly as a schema failure does, so an
+   * externally edited document cannot strand a running owner. At registration
+   * there is no last good value yet, so {@link invalidStored} decides. An owner
+   * that can serve the valid part of a stored section returns for `stored` and
+   * reports the rest itself; the section then commits like any valid one.
    * @param value - the resolved section, schema-valid by construction.
+   * @param origin - whether a write or a stored section produced the value.
    */
-  validate?: (value: T) => void
+  validate?: (value: T, origin: SettingsValueOrigin) => void
+  /**
+   * What a stored section that fails the schema or `validate` does at
+   * registration. `reject`, the default, fails the registration itself, which
+   * suits an owner that must not run over configuration it refuses. `base`
+   * registers the namespace over the composition `base` alone and logs an
+   * error naming the namespace and, for a schema failure, the failing path;
+   * later writes and document changes then resolve as for any registered
+   * namespace, which is how the stored section gets corrected without a
+   * restart. A `base` that fails by itself, judged as a `stored` value,
+   * rejects the registration either way.
+   */
+  invalidStored?: 'reject' | 'base'
 }
 
 /** One registered namespace as surfaced to configuration UIs. */
@@ -93,9 +114,11 @@ export interface SettingsDescriptor {
 export interface SettingsDescribeOptions {
   /**
    * Strip secret fields and undeclared keys from every data layer, sanitize
-   * schema defaults, and enumerate secret slots. Unsupported schemas or
-   * incompatible data reject with value-free errors. Every wire consumer MUST
-   * enable this; verbatim descriptors are for trusted same-process callers only.
+   * schema defaults, and enumerate secret slots. An unsupported schema, and a
+   * resolved value or `base` incompatible with the schema, reject with
+   * value-free errors; an incompatible stored `user` layer is omitted from the
+   * descriptor. Every wire consumer MUST enable this; verbatim descriptors are
+   * for trusted same-process callers only.
    */
   redactSecrets?: boolean
 }
@@ -305,6 +328,23 @@ function mergeLayers(under: unknown, over: unknown): unknown {
   return merged
 }
 
+/**
+ * The `$`-rooted location of a schema failure, without the rejected value.
+ * The error is recognized by name because this module imports schemastery for
+ * its types only.
+ * @param error - the failure a namespace resolution threw.
+ * @returns the path in the `$.key[index]` form schemastery messages use, or
+ *   `undefined` for a failure that is not a schema validation error.
+ */
+function schemaFailurePath(error: unknown): string | undefined {
+  if (!(error instanceof TypeError) || error.name !== 'ValidationError') return undefined
+  const path = (error as TypeError & { options?: { path?: readonly PropertyKey[] } }).options?.path ?? []
+  return path.reduce<string>(
+    (prefix, segment) => typeof segment === 'string' ? `${prefix}.${segment}` : `${prefix}[${String(segment)}]`,
+    '$',
+  )
+}
+
 /** Recursively freeze one resolved value so handed-out snapshots stay immutable. */
 function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value
@@ -328,7 +368,7 @@ interface SettingsRegistration {
   base: unknown
   applies: SettingsApplies
   /** Owner-supplied check for constraints the schema cannot express. */
-  validate?: (value: unknown) => void
+  validate?: (value: unknown, origin: SettingsValueOrigin) => void
   resolved: unknown
   /**
    * Monotonic counter over this namespace's RAW user section — bumped by any
@@ -427,10 +467,12 @@ export abstract class SettingsProvider extends Service {
    * Register a namespace schema and receive its owner scope. The registration
    * is an effect on the calling plugin's fiber: disposing that fiber removes
    * the namespace and its observers. An invalid stored section fails the
-   * registration itself — the earliest point where the schema can judge it.
+   * registration itself — the earliest point where the schema can judge it —
+   * unless `options.invalidStored` is `base`.
    * @param ns - unique namespace; duplicate registration fails loud.
    * @param schema - schemastery schema resolving this namespace's value.
-   * @param options - composition `base` layer and effect timing.
+   * @param options - composition `base` layer, effect timing, owner check,
+   *   and the disposition of an invalid stored section.
    * @returns the owner scope for reads, observation, and updates.
    */
   register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptions<T>): SettingsScope<T> {
@@ -444,8 +486,8 @@ export abstract class SettingsProvider extends Service {
       applies: options?.applies ?? 'live',
       ...options?.validate === undefined
         ? {}
-        : { validate: options.validate as (value: unknown) => void },
-      resolved: deepFreeze(this.resolve(schema, options?.base, this.section(ns), options?.validate)),
+        : { validate: options.validate as (value: unknown, origin: SettingsValueOrigin) => void },
+      resolved: deepFreeze(this.resolveAtRegistration(ns, schema, options)),
       revision: 0,
       watchers: new Set(),
     }
@@ -474,8 +516,11 @@ export abstract class SettingsProvider extends Service {
    * Describe every registered namespace for configuration surfaces, including
    * the composition `base` and raw user layers so a form can mark which fields
    * the user overrode (presence in `user`) and what a reset returns to.
-   * Redacted reads reject unsupported schemas, recursive graphs and incompatible
-   * data without quoting schema text or values; they never run schema callbacks.
+   * Redacted reads reject unsupported schemas, recursive graphs, and a resolved
+   * value or `base` incompatible with the schema, without quoting schema text
+   * or values. A stored `user` layer incompatible with the schema is omitted,
+   * so an absent `user` means either no stored section or one that redaction
+   * cannot project. Redacted reads never run schema callbacks.
    * @param options - redaction switch; wire surfaces must redact.
    * @returns one descriptor per registered namespace, in registration order.
    */
@@ -497,7 +542,16 @@ export abstract class SettingsProvider extends Service {
         return redacted === undefined ? structuredClone(value) : redactSecrets(schema, value).value
       }
       const base = detach(registration.base)
-      const detachedUser = detach(user)
+      let detachedUser: unknown
+      try {
+        detachedUser = detach(user)
+      } catch {
+        // The schema graph and the base layer redacted above, so only a stored
+        // section incompatible with the schema can throw here. It was already
+        // reported when it failed to resolve, and it cannot be redacted
+        // safely, so the redacted read describes it as "no user layer".
+        detachedUser = undefined
+      }
       return {
         ns: registration.ns,
         schema: redacted === undefined ? registration.schema.toJSON() : redactSchema(schema),
@@ -617,8 +671,11 @@ export abstract class SettingsProvider extends Service {
         throw new Error(`settings namespace "${ns}" registration was disposed before the queued ${verb} ran`)
       }
       // Every mode derives from the section as it stands NOW, at the front of
-      // the queue — never from whatever the caller last saw.
-      const current = this.section(ns) ?? {}
+      // the queue — never from whatever the caller last saw. A stored section
+      // that is not an object holds no keys to merge into or edit, so the
+      // write starts from an empty section and replaces it.
+      const stored = this.document[ns]
+      const current = isPlainObject(stored) ? stored : {}
       // The revision check belongs HERE, not at call time: the queue orders
       // writes but cannot tell a fresh writer from one holding a snapshot
       // that a predecessor already superseded.
@@ -630,7 +687,7 @@ export abstract class SettingsProvider extends Service {
         : mode === 'replace'
           ? snapshot
           : (snapshot['ops'] as SettingsPathOp[]).reduce(applyPathOp, current)
-      const next = deepFreeze(this.resolve(registration.schema, registration.base, section, registration.validate))
+      const next = deepFreeze(this.resolve(registration.schema, registration.base, section, 'write', registration.validate))
       await this.persist(ns, section)
       // The write reached storage either way; the cache must say so. Commit
       // only when this registration is still the namespace owner — a fiber
@@ -639,7 +696,10 @@ export abstract class SettingsProvider extends Service {
       // TODO(settings-replacement-resync): Re-resolve any replacement registration
       // from this persisted section so an old in-flight write cannot leave it stale.
       if (this.registrations.get(ns) === registration && !this.isStopped()) {
-        this.bumpRevision(registration, current, section)
+        // An absent section and the empty section it is written from compare
+        // equal; a stored section that is not an object compares as stored, so
+        // replacing it always counts as a document change.
+        this.bumpRevision(registration, stored === undefined ? current : stored, section)
         this.commit(registration, next, 'update')
       }
     })
@@ -672,7 +732,7 @@ export abstract class SettingsProvider extends Service {
     for (const registration of this.registrations.values()) {
       let next: unknown
       try {
-        next = deepFreeze(this.resolve(registration.schema, registration.base, this.section(registration.ns), registration.validate))
+        next = deepFreeze(this.resolve(registration.schema, registration.base, this.section(registration.ns), 'stored', registration.validate))
       } catch {
         // Schema and owner validation errors may quote credentials.
         this.ctx.logger.warn('settings: keeping last good "%s" after invalid stored section', registration.ns)
@@ -698,15 +758,41 @@ export abstract class SettingsProvider extends Service {
     schema: z<T>,
     base: unknown,
     section: Record<string, unknown> | undefined,
-    validate?: (value: T) => void,
+    origin: SettingsValueOrigin,
+    validate?: (value: T, origin: SettingsValueOrigin) => void,
   ): T {
     // The merged candidate is untyped by construction; the schema call is the
     // runtime validation that admits it into T.
     const value = schema(mergeLayers(base, section) as never)
     // The owner's own check runs on the admitted value, so it sees defaults
     // and the composition base exactly as the owner will.
-    validate?.(value)
+    validate?.(value, origin)
     return value
+  }
+
+  /**
+   * Resolve a namespace's first value. A stored section that fails either
+   * rejects the registration or, under `invalidStored: 'base'`, is left out
+   * of the resolution and reported.
+   */
+  private resolveAtRegistration<T>(ns: SettingsNamespace, schema: z<T>, options: SettingsRegisterOptions<T> | undefined): T {
+    try {
+      return this.resolve(schema, options?.base, this.section(ns), 'stored', options?.validate)
+    } catch (error) {
+      if (options?.invalidStored !== 'base') throw error
+      // The composition layer must resolve by itself: when it does not, the
+      // stored section is not what is wrong, and this throws that failure.
+      const value = this.resolve(schema, options.base, undefined, 'stored', options.validate)
+      // Only the path: schema and owner messages may quote a stored credential.
+      const path = schemaFailurePath(error)
+      this.ctx.logger.error(
+        'settings: the stored "%s" section is invalid%s and is ignored until a write or a document change corrects it;'
+        + ' the namespace resolves from its composition defaults',
+        ns,
+        path === undefined ? '' : ` at ${path}`,
+      )
+      return value
+    }
   }
 
   /**
@@ -842,8 +928,9 @@ export interface SettingsSectionHooks<T> {
    * Reject a resolved section this consumer could not act on, for constraints
    * its schema cannot express. See {@link SettingsRegisterOptions.validate}.
    * @param value - the resolved section, schema-valid by construction.
+   * @param origin - whether a write or a stored section produced the value.
    */
-  validate?: (value: T) => void
+  validate?: (value: T, origin: SettingsValueOrigin) => void
 }
 
 /**
@@ -851,8 +938,12 @@ export interface SettingsSectionHooks<T> {
  * service exists, register `ns` with the consumer's composition entry as the
  * `base` layer and point the source thunk at the resolved scope; when the
  * service goes away (disposal, provider reload), fall back to the entry so
- * the consumer keeps working exactly as composed. The registration rides the
- * scoped fiber, so no settings service ever mounted means none of this runs.
+ * the consumer keeps working exactly as composed. A stored section that is
+ * already invalid at attach leaves the consumer on its entry as well, with the
+ * namespace registered so a write or a corrected document reaches it
+ * ({@link SettingsRegisterOptions.invalidStored} `base`). The registration
+ * rides the scoped fiber, so no settings service ever mounted means none of
+ * this runs.
  * @param ctx - consumer plugin context owning the wiring.
  * @param ns - the consumer-owned settings namespace.
  * @param schema - schema resolving the namespace (typically the plugin Config).
@@ -869,6 +960,7 @@ export function installSettingsSection<T>(
   ctx.inject(['settings'], (sctx) => {
     const scope = sctx.settings.register(ns, schema, {
       base: entry,
+      invalidStored: 'base',
       ...hooks.validate === undefined ? {} : { validate: hooks.validate },
     })
     hooks.setSource(() => scope.get())

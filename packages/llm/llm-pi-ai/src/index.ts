@@ -7,7 +7,10 @@
  * credential seam, so a changed key, endpoint, model, or knob reaches the next
  * request without a restart; a changed *route set* (or a route's
  * registration-captured retry policy) re-registers the same adapter instance
- * in place.
+ * in place. A route in the composition entry or in a settings write that
+ * cannot be served fails the load or the write. A route already stored in the
+ * settings document that cannot be served is reported and kept off the route
+ * set, or on its last serviceable profile, while the other routes serve.
  *
  * ```yaml
  * - id: llm
@@ -63,8 +66,8 @@ import { deepEqualJson, installSettingsSection, settingsNamespace } from '@arx-a
 import { PiAiAdapter } from './adapter.ts'
 import { authContextFrom, credentialStoreFrom } from './auth.ts'
 import { catalogProviderIds } from './catalog.ts'
-import { assertServiceable, Config, resolveProfiles } from './config.ts'
-import type { ResolvedPiAiProviderProfile } from './config.ts'
+import { assertServiceable, Config, resolveProfiles, resolveStoredProfiles } from './config.ts'
+import type { ResolvedPiAiProviderProfile, StoredProfileResolution } from './config.ts'
 import { discoverModels } from './discovery.ts'
 import { registerPiAiFlows } from './login.ts'
 
@@ -111,13 +114,13 @@ function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderPro
  * The configurable-provider directory: every installed catalog route, plus
  * every route the current profiles declare. A hand-declared route has no
  * catalog entry, so without this union it would have no settings address and
- * configuration surfaces could neither show nor edit it.
- * @param profiles - the currently resolved provider profiles.
+ * configuration surfaces could neither show nor edit it. A stored route that
+ * cannot be served is listed for the same reason: its settings address is
+ * where it gets corrected.
+ * @param resolution - the currently resolved provider profiles and the stored routes that failed.
  * @returns the directory entries in catalog order, declared routes last.
  */
-function directoryEntries(
-  profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>,
-): LlmConfigurableProvider[] {
+function directoryEntries(resolution: StoredProfileResolution): LlmConfigurableProvider[] {
   const catalog = new Set(catalogProviderIds())
   const entries = new Map<string, LlmConfigurableProvider>()
   const declare = (provider: string, displayName: string): void => {
@@ -133,35 +136,50 @@ function directoryEntries(
     })
   }
   for (const provider of catalog) declare(provider, provider)
-  for (const [provider, profile] of profiles) declare(provider, profile.displayName)
+  for (const [provider, profile] of resolution.profiles) declare(provider, profile.displayName)
+  for (const provider of resolution.unserviceable.keys()) {
+    if (!entries.has(provider)) declare(provider, provider)
+  }
   return [...entries.values()]
 }
 
 /** Register one generic pi-ai adapter for all configured provider routes. */
 export function apply(ctx: Context, config: Config): void {
   let current: () => Config = () => config
-  let lastRaw: Config | undefined
-  let memoized: ReadonlyMap<string, ResolvedPiAiProviderProfile> | undefined
+  // The composition entry resolves as one set: a route it cannot serve fails
+  // the plugin at load, where the Loader names the entry.
+  let lastRaw = config
+  let resolution: StoredProfileResolution = { profiles: resolveProfiles(config.providers), unserviceable: new Map() }
   /**
-   * The resolved profiles for the current configuration, memoized by the raw
+   * The resolution for the current configuration, memoized by the raw
    * snapshot's identity — which is also what makes the adapter's own snapshot
    * stable across operations that observe no change.
    *
-   * No fallback for an unserviceable snapshot lives here: the section schema
-   * resolves the whole profile set, so a write that could not be served is
-   * refused where it is written, and the settings seam keeps a namespace's
-   * last good value for a stored section that fails. Anything reaching this
-   * point has already resolved once.
+   * A snapshot other than the entry comes from the settings document, which
+   * can hold a route that no longer resolves: its validity depends on the
+   * installed pi-ai catalog, and nothing rewrites a stored section when the
+   * catalog changes. Such a route is reported once per snapshot and stays on
+   * its last serviceable profile, or off the route set when it has none, so
+   * the other routes keep serving.
    */
-  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
+  const resolved = (): StoredProfileResolution => {
     const raw = current()
-    if (raw === lastRaw && memoized !== undefined) return memoized
-    const next = resolveProfiles(raw.providers)
+    if (raw === lastRaw) return resolution
+    const next = resolveStoredProfiles(raw.providers, resolution.profiles)
+    for (const [provider, reason] of next.unserviceable) {
+      ctx.logger.error(
+        'llm-pi-ai: the stored "%s" settings for provider route "%s" cannot be served, so the route %s: %s',
+        NS,
+        provider,
+        next.profiles.has(provider) ? 'keeps its last serviceable profile' : 'is not registered',
+        reason,
+      )
+    }
     lastRaw = raw
-    memoized = next
+    resolution = next
     return next
   }
-  profiles()
+  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => resolved().profiles
 
   const resolveApiKey = async (
     provider: string,
@@ -217,7 +235,7 @@ export function apply(ctx: Context, config: Config): void {
   let directory: DirectoryRegistrationHandle | undefined
   let directoryFacts: unknown
   const ensureDirectory = (): void => {
-    const entries = directoryEntries(profiles())
+    const entries = directoryEntries(resolved())
     if (deepEqualJson(entries, directoryFacts)) return
     // Atomic replace, never dispose-then-register: a route another adapter
     // family already declares (a profile keyed `deepseek-official`) would
@@ -284,10 +302,13 @@ export function apply(ctx: Context, config: Config): void {
   ensureRegistrationFacts()
 
   installSettingsSection(ctx, NS, Config, config, {
-    // Refuse an unserviceable section where it is written: without this a
-    // schema-valid profile the adapter cannot serve would be stored and then
-    // silently disable every route in this namespace.
-    validate: assertServiceable,
+    // Refuse an unserviceable section where it is written, so the caller
+    // learns which route and field to correct. A section already stored has
+    // no caller to refuse: it is admitted, and `resolved` serves the routes
+    // that resolve while reporting the ones that do not.
+    validate: (candidate, origin) => {
+      if (origin === 'write') assertServiceable(candidate)
+    },
     setSource: (source) => {
       current = source
     },

@@ -16,7 +16,7 @@
 
 import type { CacheRetention, ChatTemplateKwargValue, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
 import z from '@arx-ai/schemastery'
-import { credentialRef } from '@arx-ai/arx-credentials'
+import { credentialRef, isCredentialRefName } from '@arx-ai/arx-credentials'
 import type { CredentialRef } from '@arx-ai/arx-credentials'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import { resolveRetryPolicy, RetryPolicySchema } from '@arx-ai/arx-llm'
@@ -336,14 +336,15 @@ export const Config: z<Config> = z.object({
 })
 
 /**
- * Reject a section this adapter could not serve. Registered as the settings
- * namespace's validator, so an unserviceable profile is refused where it is
- * *written* — `settings.mutate` answers `settings-rejected` with the offending
- * route and model named — instead of being stored and then quietly disabling
- * every route in the namespace. It stays a validator rather than a schema
- * transform because the schema is also the shape a configuration surface
- * renders and the value an absent section resolves to; wrapping it would break
- * both.
+ * Reject a section this adapter could not serve. The settings namespace's
+ * validator calls it for a write, so an unserviceable profile is refused where
+ * it is *written* — the in-process rejection names the offending route and
+ * model, and the API proxy answers `settings-rejected` with a value-free
+ * message — instead of being stored. A section already
+ * stored goes through {@link resolveStoredProfiles} instead. It stays a
+ * validator rather than a schema transform because the schema is also the
+ * shape a configuration surface renders and the value an absent section
+ * resolves to; wrapping it would break both.
  * @param config - the resolved section to check.
  * @throws Error naming the route and model that cannot be served.
  */
@@ -370,12 +371,109 @@ function rejectRemovedFields(provider: string, source: PiAiProviderProfile): voi
 }
 
 /**
+ * Validate one route's profile and build its pi-ai provider.
+ * @param provider - provider route key.
+ * @param source - the route's configured profile.
+ * @returns the validated profile with every adapter-owned default resolved.
+ * @throws Error naming the route and the field that cannot be served.
+ */
+function resolveProfile(provider: string, source: PiAiProviderProfile): ResolvedPiAiProviderProfile {
+  rejectRemovedFields(provider, source)
+  if (provider.length === 0) throw new Error('llm-pi-ai: provider names must be non-empty')
+  if (source.baseURL !== undefined && source.baseURL.length === 0) {
+    throw new Error(`llm-pi-ai: provider "${provider}" has an empty baseURL`)
+  }
+  if (source.displayName !== undefined && source.displayName.length === 0) {
+    throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
+  }
+  const streamIdleTimeoutMs = source.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
+  if (!Number.isFinite(streamIdleTimeoutMs)
+    || streamIdleTimeoutMs <= 0
+    || streamIdleTimeoutMs > MAX_TIMER_DELAY_MS) {
+    throw new Error(
+      `llm-pi-ai: provider "${provider}" streamIdleTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`,
+    )
+  }
+  const maxRequestImageBytes = source.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES
+  if (!Number.isInteger(maxRequestImageBytes) || maxRequestImageBytes <= 0) {
+    throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must be a positive integer`)
+  }
+  const requestImagePixelBudget = source.requestImagePixelBudget ?? DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET
+  if (!Number.isSafeInteger(requestImagePixelBudget) || requestImagePixelBudget <= 0) {
+    throw new Error(`llm-pi-ai: provider "${provider}" requestImagePixelBudget must be a positive safe integer`)
+  }
+  const requestImageMaxBytes = source.requestImageMaxBytes ?? DEFAULT_REQUEST_IMAGE_MAX_BYTES
+  if (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0) {
+    throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxBytes must be a positive safe integer`)
+  }
+  // Detached from the configuration object because pi-ai types `Model.input`
+  // mutable. The schema's explicit default covers an absent key, so an empty
+  // list here is always one someone typed — and unlike an entry's, nothing
+  // below it can answer instead — so it is refused rather than read as "no
+  // answer".
+  const defaultInput = [...source.defaultInput ?? DEFAULT_INPUT]
+  if (defaultInput.length === 0) {
+    throw new Error(`llm-pi-ai: provider "${provider}" defaultInput must name at least one modality`)
+  }
+  // The route key, not the installed provider's own name: the directory has
+  // always shown route keys, and a catalog route must not silently rename
+  // itself on every configuration surface just because it gained a profile.
+  const displayName = source.displayName ?? provider
+  const catalog = resolveRouteModels({
+    provider,
+    ...source.api === undefined ? {} : { api: source.api },
+    ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
+    ...source.models === undefined ? {} : { models: source.models },
+    ...source.modelOverrides === undefined ? {} : { modelOverrides: source.modelOverrides },
+    ...source.compat === undefined ? {} : { compat: source.compat },
+    defaultInput,
+    defaultContextWindow: source.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+    defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
+  })
+  const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source
+  // Refused here without the value: a credential pasted where its reference
+  // name belongs would otherwise be quoted by the reference grammar's own
+  // error, and this failure reaches the log for a stored profile.
+  if (apiKeyEnv !== undefined && !isCredentialRefName(apiKeyEnv)) {
+    throw new Error(
+      `llm-pi-ai: provider "${provider}" apiKeyEnv must be a credential reference name (letters, digits, and`
+      + ' underscores, not starting with a digit), not the credential itself',
+    )
+  }
+  return {
+    ...rest,
+    provider,
+    displayName,
+    ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
+    streamIdleTimeoutMs,
+    maxRequestImageBytes,
+    requestImagePixelBudget,
+    requestImageMaxBytes,
+    retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
+    ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
+    ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
+    configuredMaxTokens: catalog.configuredMaxTokens,
+    piProvider: buildProvider({
+      provider,
+      displayName,
+      ...source.api === undefined ? {} : { api: source.api },
+      ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
+      models: catalog.models,
+      namesCredential: apiKeyEnv !== undefined,
+    }),
+  }
+}
+
+/**
  * Validate profiles and return a detached route-keyed map suitable for
  * per-request reads. This is the one explicit resolve step, so an omitted dict
  * resolves to the empty (dormant) route set here rather than through a hidden
  * fallback, and each route's models and pi-ai provider are materialized once.
+ * One route that cannot be served fails the whole set, which is the answer a
+ * composition entry and a settings write need: both have someone to refuse.
  * @param providers - configured provider profiles keyed by route.
  * @returns validated profiles in configuration order.
+ * @throws Error naming the first route that cannot be served.
  */
 export function resolveProfiles(
   providers: Readonly<Record<string, PiAiProviderProfile>> | undefined,
@@ -383,84 +481,46 @@ export function resolveProfiles(
   if (Array.isArray(providers)) {
     throw new Error('llm-pi-ai: providers is now a dict keyed by provider route, not an array of profiles')
   }
-  const entries = Object.entries(providers ?? {})
   const resolved = new Map<string, ResolvedPiAiProviderProfile>()
-  for (const [provider, source] of entries) {
-    rejectRemovedFields(provider, source)
-    if (provider.length === 0) throw new Error('llm-pi-ai: provider names must be non-empty')
-    if (source.baseURL !== undefined && source.baseURL.length === 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" has an empty baseURL`)
-    }
-    if (source.displayName !== undefined && source.displayName.length === 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
-    }
-    const streamIdleTimeoutMs = source.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
-    if (!Number.isFinite(streamIdleTimeoutMs)
-      || streamIdleTimeoutMs <= 0
-      || streamIdleTimeoutMs > MAX_TIMER_DELAY_MS) {
-      throw new Error(
-        `llm-pi-ai: provider "${provider}" streamIdleTimeoutMs must be a positive finite number no greater than ${MAX_TIMER_DELAY_MS}`,
-      )
-    }
-    const maxRequestImageBytes = source.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES
-    if (!Number.isInteger(maxRequestImageBytes) || maxRequestImageBytes <= 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must be a positive integer`)
-    }
-    const requestImagePixelBudget = source.requestImagePixelBudget ?? DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET
-    if (!Number.isSafeInteger(requestImagePixelBudget) || requestImagePixelBudget <= 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" requestImagePixelBudget must be a positive safe integer`)
-    }
-    const requestImageMaxBytes = source.requestImageMaxBytes ?? DEFAULT_REQUEST_IMAGE_MAX_BYTES
-    if (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxBytes must be a positive safe integer`)
-    }
-    // Detached from the configuration object because pi-ai types `Model.input`
-    // mutable. The schema's explicit default covers an absent key, so an empty
-    // list here is always one someone typed — and unlike an entry's, nothing
-    // below it can answer instead — so it is refused rather than read as "no
-    // answer".
-    const defaultInput = [...source.defaultInput ?? DEFAULT_INPUT]
-    if (defaultInput.length === 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" defaultInput must name at least one modality`)
-    }
-    // The route key, not the installed provider's own name: the directory has
-    // always shown route keys, and a catalog route must not silently rename
-    // itself on every configuration surface just because it gained a profile.
-    const displayName = source.displayName ?? provider
-    const catalog = resolveRouteModels({
-      provider,
-      ...source.api === undefined ? {} : { api: source.api },
-      ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
-      ...source.models === undefined ? {} : { models: source.models },
-      ...source.modelOverrides === undefined ? {} : { modelOverrides: source.modelOverrides },
-      ...source.compat === undefined ? {} : { compat: source.compat },
-      defaultInput,
-      defaultContextWindow: source.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-      defaultMaxTokens: source.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
-    })
-    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source
-    resolved.set(provider, {
-      ...rest,
-      provider,
-      displayName,
-      ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
-      streamIdleTimeoutMs,
-      maxRequestImageBytes,
-      requestImagePixelBudget,
-      requestImageMaxBytes,
-      retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
-      ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
-      ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
-      configuredMaxTokens: catalog.configuredMaxTokens,
-      piProvider: buildProvider({
-        provider,
-        displayName,
-        ...source.api === undefined ? {} : { api: source.api },
-        ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
-        models: catalog.models,
-        namesCredential: apiKeyEnv !== undefined,
-      }),
-    })
+  for (const [provider, source] of Object.entries(providers ?? {})) {
+    resolved.set(provider, resolveProfile(provider, source))
   }
   return resolved
+}
+
+/** A stored profile set resolved route by route. */
+export interface StoredProfileResolution {
+  /** The profiles that serve requests, in configuration order. */
+  profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
+  /** Why each route whose stored profile failed resolution cannot be served as stored, by route. */
+  unserviceable: ReadonlyMap<string, string>
+}
+
+/**
+ * Resolve a stored profile set so that one route's failure stays with that
+ * route. A stored document has no writer to refuse, and its validity depends
+ * on the installed pi-ai catalog, so a profile that resolved when it was
+ * written can fail after a catalog change. Such a route keeps the profile it
+ * last resolved to when `previous` holds one and is otherwise absent from
+ * `profiles`; every other route resolves as in {@link resolveProfiles}.
+ * @param providers - stored provider profiles keyed by route, schema-valid.
+ * @param previous - the profiles serving before this resolution.
+ * @returns the serving profiles and the reason for each failed route.
+ */
+export function resolveStoredProfiles(
+  providers: Readonly<Record<string, PiAiProviderProfile>> | undefined,
+  previous: ReadonlyMap<string, ResolvedPiAiProviderProfile>,
+): StoredProfileResolution {
+  const profiles = new Map<string, ResolvedPiAiProviderProfile>()
+  const unserviceable = new Map<string, string>()
+  for (const [provider, source] of Object.entries(providers ?? {})) {
+    try {
+      profiles.set(provider, resolveProfile(provider, source))
+    } catch (error) {
+      unserviceable.set(provider, (error as Error).message)
+      const lastGood = previous.get(provider)
+      if (lastGood !== undefined) profiles.set(provider, lastGood)
+    }
+  }
+  return { profiles, unserviceable }
 }

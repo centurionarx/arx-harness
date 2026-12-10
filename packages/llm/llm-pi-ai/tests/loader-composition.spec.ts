@@ -8,7 +8,7 @@
  * same guard.
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -44,11 +44,25 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-/** Boot the dormant composition: a bare `llm-pi-ai` row with no config at all. */
-async function loadComposition(): Promise<{ ctx: Context; settingsPath: string }> {
+/**
+ * Replaces a watched document in one rename. The watcher never observes the
+ * empty document a truncating write passes through, which matters to a test
+ * whose expectation depends on the snapshot observed before the new one.
+ */
+async function replaceDocument(path: string, lines: readonly string[]): Promise<void> {
+  const staged = `${path}.staged`
+  await writeFile(staged, lines.join('\n'))
+  await rename(staged, path)
+}
+
+/**
+ * Boot the dormant composition: a bare `llm-pi-ai` row with no config at all.
+ * @param settings - the settings document on disk before the composition loads.
+ */
+async function loadComposition(settings = '# personal settings\n'): Promise<{ ctx: Context; settingsPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'arx-pi-composition-'))
   const settingsPath = join(root, 'settings.yaml')
-  await writeFile(settingsPath, '# personal settings\n')
+  await writeFile(settingsPath, settings)
   await writeFile(join(root, '.credentials.yaml'), 'version: 1\nrefs:\n  PI_COMPOSITION_KEY: key-from-store\n', { mode: 0o600 })
 
   const configPath = join(root, 'cordis.yml')
@@ -121,6 +135,66 @@ describe('llm-pi-ai real dormant composition', () => {
     const result = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
     expect(server.headers[0]?.authorization).toBe('Bearer key-from-store')
+  })
+
+  it('keeps one unserviceable stored route from taking the other stored routes down', async () => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    const staleOverride = [
+      '      modelOverrides:',
+      '        retired-model:',
+      '          contextWindow: 100000',
+    ]
+    const servingRoute = [
+      '    deepseek:',
+      '      apiKeyEnv: PI_COMPOSITION_KEY',
+      `      baseURL: ${server.url}`,
+    ]
+    // The document as it stands when the application starts: one route
+    // overrides a model the installed catalog does not describe.
+    const { ctx, settingsPath } = await loadComposition([
+      'llm-pi-ai:',
+      '  providers:',
+      ...servingRoute,
+      '    openai:',
+      ...staleOverride,
+      '',
+    ].join('\n'))
+
+    const errors: string[] = []
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek'])
+    const first = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
+    expect(first.message.content).toEqual([{ type: 'text', text: 'hello' }])
+
+    // An external edit that breaks the serving route and adds a valid one: the
+    // broken route keeps the profile it last resolved to, and the edit to the
+    // other routes still applies.
+    await replaceDocument(settingsPath, [
+      'llm-pi-ai:',
+      '  providers:',
+      ...servingRoute,
+      ...staleOverride,
+      '    openai: {}',
+      '',
+    ])
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
+    }, { timeout: 5000 })
+    const second = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
+    expect(second.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.headers[1]?.authorization).toBe('Bearer key-from-store')
+    expect(errors.at(-1)).toContain('keeps its last serviceable profile')
+    expect(errors.at(-1)).toContain('retired-model')
+
+    // The next document is resolved as stored: the route it no longer names
+    // loses its last serviceable profile.
+    await replaceDocument(settingsPath, ['llm-pi-ai:', '  providers:', '    openai: {}', ''])
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    }, { timeout: 5000 })
   })
 
   it('continues natively after max-token assembly drops a tool call, with pruned replay metadata', async () => {
