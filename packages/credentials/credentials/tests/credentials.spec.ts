@@ -24,6 +24,18 @@ describe('credentialRef', () => {
       expect(() => credentialRef(invalid)).toThrow(TypeError)
     }
   })
+
+  it('does not repeat the rejected value, which may be a credential typed where its name belongs', () => {
+    const pasted = 'sk-fixture-private-value'
+    let message = ''
+    try {
+      credentialRef(pasted)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toContain('credential ref must match')
+    expect(message).not.toContain(pasted)
+  })
 })
 
 describe('isCredentialKeySegment', () => {

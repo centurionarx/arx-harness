@@ -2,9 +2,15 @@
  * Fail-closed projection of settings values and schemas for wire consumers.
  * Only data described by supported schema nodes is returned; schema callbacks
  * never run during redaction or serialization.
+ *
+ * A string with `role('credential-ref')` holds the name a credential is stored
+ * under, which is not secret, so a well-formed name is returned. A value
+ * outside the reference-name grammar cannot name a credential and may be the
+ * credential itself, typed where its name belongs, so it is omitted.
  * @module @arx-ai/arx-settings/redact
  */
 
+import { isCredentialRefName } from '@arx-ai/arx-credentials'
 import type z from '@arx-ai/schemastery'
 
 /** One schema-declared secret position inside a redacted value. */
@@ -34,9 +40,13 @@ interface SchemaNode {
   list?: SchemaNode[]
 }
 
-/** A checked schema graph; opaque secret nodes have no traversable children. */
-type Plan = { node: SchemaNode; hasSecrets: boolean } & (
-  | { type: 'secret' | 'string' | 'number' | 'boolean' | 'never' | 'const' }
+/**
+ * A checked schema graph; opaque secret nodes have no traversable children.
+ * `withholds` marks a subtree holding a secret or a credential reference, the
+ * two positions whose value the projection can leave out.
+ */
+type Plan = { node: SchemaNode; withholds: boolean } & (
+  | { type: 'secret' | 'credential-ref' | 'string' | 'number' | 'boolean' | 'never' | 'const' }
   | { type: 'object'; dict: Record<string, Plan> }
   | { type: 'array'; inner: Plan }
   | { type: 'dict'; inner: Plan; sKey: Plan }
@@ -95,7 +105,12 @@ function compile(schema: z<never>): Plan {
     if (cached !== undefined) return cached
     let plan: Plan
     if (node.meta.role === 'secret') {
-      plan = { node, type: 'secret', hasSecrets: true }
+      plan = { node, type: 'secret', withholds: true }
+    } else if (node.meta.role === 'credential-ref') {
+      // The grammar check below is defined for strings only; a reference
+      // declared on any other node has no projection that is known to be safe.
+      if (node.type !== 'string') return unsupported()
+      plan = { node, type: 'credential-ref', withholds: true }
     } else {
       visiting.add(node)
       const { type } = node
@@ -106,12 +121,12 @@ function compile(schema: z<never>): Plan {
         case 'never':
         case 'const':
           if (type === 'const' && !isScalar(node.value)) return unsupported()
-          plan = { node, type, hasSecrets: false }
+          plan = { node, type, withholds: false }
           break
         case 'object': {
           if (node.dict === undefined) return unsupported()
           const dict = Object.fromEntries(Object.entries(node.dict).map(([key, child]) => [key, visit(child)]))
-          plan = { node, type, dict, hasSecrets: Object.values(dict).some(child => child.hasSecrets) }
+          plan = { node, type, dict, withholds: Object.values(dict).some(child => child.withholds) }
           break
         }
         case 'array':
@@ -119,20 +134,21 @@ function compile(schema: z<never>): Plan {
           const inner = visit(node.inner)
           if (type === 'dict') {
             const sKey = visit(node.sKey)
-            if (sKey.hasSecrets) return unsupported()
-            plan = { node, type, inner, sKey, hasSecrets: inner.hasSecrets }
+            if (sKey.withholds) return unsupported()
+            plan = { node, type, inner, sKey, withholds: inner.withholds }
           } else {
-            plan = { node, type, inner, hasSecrets: inner.hasSecrets }
+            plan = { node, type, inner, withholds: inner.withholds }
           }
           break
         }
         case 'union': {
           if (!node.list?.length) return unsupported()
           const list = node.list.map(child => visit(child))
-          // A different branch may classify the same data as secret. Selecting
-          // a branch by validation can also execute schema callbacks.
-          if (list.some(child => child.hasSecrets)) return unsupported()
-          plan = { node, type, list, hasSecrets: false }
+          // A different branch may classify the same data as secret or as a
+          // credential reference. Selecting a branch by validation can also
+          // execute schema callbacks.
+          if (list.some(child => child.withholds)) return unsupported()
+          plan = { node, type, list, withholds: false }
           break
         }
         default:
@@ -194,6 +210,9 @@ function walk(plan: Plan, value: unknown, path: string[], secrets: RedactedSecre
       case 'const':
         if (value !== plan.node.value) return invalidValue()
         return value
+      case 'credential-ref':
+        if (typeof value !== 'string') return invalidValue()
+        return isCredentialRefName(value) ? value : undefined
       case 'string':
       case 'number':
       case 'boolean':
@@ -215,7 +234,9 @@ function walk(plan: Plan, value: unknown, path: string[], secrets: RedactedSecre
  * Supports objects, arrays, dictionaries, primitives and secret-free unions.
  * Unsupported or recursive schemas and incompatible values throw value-free
  * errors, even when the unsupported branch has no current value. A secret-role
- * node is opaque and may wrap any schema. Inputs are never mutated.
+ * node is opaque and may wrap any schema. A `credential-ref` string outside the
+ * reference-name grammar is omitted like an undeclared key and is not listed
+ * among the secret positions. Inputs are never mutated.
  * @param schema - live schema describing the value.
  * @param value - resolved value or an unresolved composition/user layer.
  * @returns detached projected data and ordered secret positions.
@@ -251,7 +272,7 @@ export function redactSchema(schema: z<never>): unknown {
     const meta = cloneMetadata(metadata) as Record<string, unknown>
     if (fallback !== undefined) Object.assign(meta, { default: walk(plan, fallback, [], [], new Set()) })
     refs[String(uid)] = {
-      type: plan.type,
+      type: plan.node.type,
       meta,
       ...plan.type === 'const' ? { value: plan.node.value } : {},
       ...plan.type === 'object'

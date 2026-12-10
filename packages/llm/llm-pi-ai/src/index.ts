@@ -9,8 +9,9 @@
  * registration-captured retry policy) re-registers the same adapter instance
  * in place. A route in the composition entry or in a settings write that
  * cannot be served fails the load or the write. A route already stored in the
- * settings document that cannot be served is reported and kept off the route
- * set, or on its last serviceable profile, while the other routes serve.
+ * settings document that cannot be served, or that fails the profile schema,
+ * is reported and kept off the route set, or on its last serviceable profile,
+ * while the other routes serve.
  *
  * ```yaml
  * - id: llm
@@ -309,6 +310,10 @@ export function apply(ctx: Context, config: Config): void {
     validate: (candidate, origin) => {
       if (origin === 'write') assertServiceable(candidate)
     },
+    // A stored route with a field of the wrong type fails the section schema
+    // before `resolved` sees it. Each route is served by itself, so the
+    // settings seam sets only that route aside and reports its path.
+    independentEntries: [['providers']],
     setSource: (source) => {
       current = source
     },

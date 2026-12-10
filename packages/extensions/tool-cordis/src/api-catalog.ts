@@ -2177,12 +2177,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptions<T>): SettingsScope<T>',
         description: 'Register a namespace schema and receive its owner scope. The registration is an effect on the calling plugin\'s fiber: disposing that fiber removes the namespace and its observers. An invalid stored section fails the registration itself — the earliest point where the schema can judge it — unless `options.invalidStored` is `base`.',
-        parameters: [{ name: 'ns', description: 'unique namespace; duplicate registration fails loud.' }, { name: 'schema', description: 'schemastery schema resolving this namespace\'s value.' }, { name: 'options', description: 'composition `base` layer, effect timing, owner check, and the disposition of an invalid stored section.' }],
+        parameters: [{ name: 'ns', description: 'unique namespace; duplicate registration fails loud.' }, { name: 'schema', description: 'schemastery schema resolving this namespace\'s value.' }, { name: 'options', description: 'composition `base` layer, effect timing, owner check, the disposition of an invalid stored section, and the dicts whose stored entries fail one at a time.' }],
         returns: 'the owner scope for reads, observation, and updates.',
       },
       {
         signature: 'describe(options?: SettingsDescribeOptions): SettingsDescriptor[]',
-        description: 'Describe every registered namespace for configuration surfaces, including the composition `base` and raw user layers so a form can mark which fields the user overrode (presence in `user`) and what a reset returns to. Redacted reads reject unsupported schemas, recursive graphs, and a resolved value or `base` incompatible with the schema, without quoting schema text or values. A stored `user` layer incompatible with the schema is omitted, so an absent `user` means either no stored section or one that redaction cannot project. Redacted reads never run schema callbacks.',
+        description: 'Describe every registered namespace for configuration surfaces, including the composition `base` and raw user layers so a form can mark which fields the user overrode (presence in `user`) and what a reset returns to. Redacted reads reject unsupported schemas, recursive graphs, and a resolved value or `base` incompatible with the schema, without quoting schema text or values. A stored `user` layer incompatible with the schema is described without the independent entries its resolution set aside, and omitted when it is incompatible even then, so an absent `user` means either no stored section or one that redaction cannot project. Redacted reads never run schema callbacks.',
         parameters: [{ name: 'options', description: 'redaction switch; wire surfaces must redact.' }],
         returns: 'one descriptor per registered namespace, in registration order.',
       },
@@ -5716,7 +5716,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SettingsRegisterOptions',
-    declaration: 'export interface SettingsRegisterOptions<T> {\n    base?: Partial<T>;\n    applies?: SettingsApplies;\n    validate?: (value: T, origin: SettingsValueOrigin) => void;\n    invalidStored?: \'reject\' | \'base\';\n}',
+    declaration: 'export interface SettingsRegisterOptions<T> {\n    base?: Partial<T>;\n    applies?: SettingsApplies;\n    validate?: (value: T, origin: SettingsValueOrigin) => void;\n    invalidStored?: \'reject\' | \'base\';\n    independentEntries?: readonly (readonly string[])[];\n}',
   },
   {
     name: 'SettingsUpdateSource',

@@ -300,17 +300,20 @@ describe('request-level dynamic profiles', () => {
     expect(errors).toHaveLength(2)
   })
 
-  it('falls back to the entry routes when the stored section fails the schema, and applies the corrected document', async () => {
+  it('sets aside only the stored route whose field has the wrong type', async () => {
     const dir = await home()
     // A type error is judged by the section schema, before any route is
-    // resolved, so the whole stored section is left out: the entry route
-    // serves and the stored one does not.
+    // resolved. The stored `groq` route is typed wrong over an entry route of
+    // the same key, and `openai` is typed wrong with no entry route.
     await writeFile(join(dir, 'settings.yaml'), [
       'llm-pi-ai:',
       '  providers:',
       '    deepseek: {}',
       '    openai:',
       '      defaultContextWindow: big',
+      '    groq:',
+      '      displayName: Stored Groq',
+      '      timeoutMs: soon',
       '',
     ].join('\n'))
     const errors: string[] = []
@@ -325,14 +328,90 @@ describe('request-level dynamic profiles', () => {
     await ctx.plugin(FileSettingsProvider, { path: join(dir, 'settings.yaml'), watch: false })
     await ctx.plugin(LlmPiAi, { providers: { groq: {} } })
 
+    // The valid stored route serves beside the entry route. `groq` resolves
+    // from the entry alone, so its stored display name does not apply either.
+    expect(ctx.llm.listProviders().map(provider => [provider.id, provider.name]))
+      .toEqual([['groq', 'groq'], ['deepseek', 'deepseek']])
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('$.providers.groq $.providers.groq.timeoutMs resolves from its composition defaults')
+    expect(errors[1]).toContain('$.providers.openai $.providers.openai.defaultContextWindow is left out')
+    expect(errors.join(' ')).not.toMatch(/big|soon/)
+    // A redacted read describes the stored layer without the routes set aside.
+    const described = ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
+    expect(described?.user).toEqual({ providers: { deepseek: {} } })
+
+    // A write is judged whole: it is refused while a route is typed wrong, and
+    // the write that corrects both routes restores them without a restart.
+    await expect(ctx.settings.update(NS, { providers: { deepseek: { displayName: 'DeepSeek' } } })).rejects.toThrow()
+    await ctx.settings.mutate(NS, [
+      { op: 'unset', path: ['providers', 'openai', 'defaultContextWindow'] },
+      { op: 'unset', path: ['providers', 'groq', 'timeoutMs'] },
+    ])
+    expect(ctx.llm.listProviders().map(provider => [provider.id, provider.name]))
+      .toEqual([['groq', 'Stored Groq'], ['deepseek', 'deepseek'], ['openai', 'openai']])
+    expect(errors).toHaveLength(2)
+  })
+
+  it('falls back to the entry routes when the stored section fails the schema outside its routes', async () => {
+    const dir = await home()
+    await writeFile(join(dir, 'settings.yaml'), ['llm-pi-ai:', '  providers: none', ''].join('\n'))
+    const errors: string[] = []
+    const ctx = new Context()
+    cleanups.push(async () => {
+      await ctx.fiber.dispose()
+    })
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(FileSettingsProvider, { path: join(dir, 'settings.yaml'), watch: false })
+    await ctx.plugin(LlmPiAi, { providers: { groq: {} } })
+
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq'])
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('$.providers.openai.defaultContextWindow')
-    expect(errors[0]).not.toContain('big')
+    expect(errors[0]).toContain('section is invalid%s')
+    expect(errors[0]).toContain(' at $.providers')
     // The namespace is registered, so a redacted read works and a write that
     // replaces the section restores the stored routes without a restart.
     expect(ctx.settings.describe({ redactSecrets: true }).map(entry => entry.ns)).toContain(NS)
     await ctx.settings.replace(NS, { providers: { deepseek: {}, openai: {} } })
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq', 'deepseek', 'openai'])
+  })
+
+  it('keeps a credential stored in apiKeyEnv out of the redacted settings read and of the log', async () => {
+    const dir = await home()
+    const pasted = 'sk-fixture-private-value'
+    await writeFile(join(dir, 'settings.yaml'), [
+      'llm-pi-ai:',
+      '  providers:',
+      '    deepseek:',
+      `      apiKeyEnv: ${pasted}`,
+      '    openai:',
+      '      apiKeyEnv: OPENAI_API_KEY',
+      '',
+    ].join('\n'))
+    const logged: string[] = []
+    const ctx = new Context()
+    cleanups.push(async () => {
+      await ctx.fiber.dispose()
+    })
+    for (const level of ['error', 'warn', 'info', 'debug'] as const) {
+      vi.spyOn(ctx.logger, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.join(' '))
+      })
+    }
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(FileSettingsProvider, { path: join(dir, 'settings.yaml'), watch: false })
+    await ctx.plugin(LlmPiAi, {})
+
+    // The route is refused, and the refusal names the field without the value.
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expect(logged.join('\n')).toContain('provider "deepseek" apiKeyEnv must be a credential reference name')
+    expect(logged.join('\n')).not.toContain(pasted)
+    // What a configuration surface reads holds the reference name and not the
+    // credential, in the resolved value and in the stored layer alike.
+    const described = ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
+    expect(described?.user).toEqual({ providers: { deepseek: {}, openai: { apiKeyEnv: 'OPENAI_API_KEY' } } })
+    expect(JSON.stringify(described)).not.toContain(pasted)
   })
 })

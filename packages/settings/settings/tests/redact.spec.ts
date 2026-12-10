@@ -90,6 +90,43 @@ describe('redactSecrets', () => {
     ])
   })
 
+  it('omits a credential reference that is not a reference name, in every container', () => {
+    const pasted = 'sk-fixture-private-value'
+    const { value, secrets } = redactSecrets(Adapter as z<never>, {
+      providers: {
+        openai: { apiKeyEnv: pasted, baseURL: 'https://x' },
+        anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY' },
+      },
+      fallbacks: [{ apiKeyEnv: pasted }, { apiKeyEnv: '' }],
+      nested: {},
+    })
+    // A well-formed name is not a secret and is returned. A value outside the
+    // grammar cannot name a credential, so it is left out like an undeclared key.
+    expect(value).toEqual({
+      providers: { openai: { baseURL: 'https://x' }, anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY' } },
+      fallbacks: [{}, {}],
+      nested: {},
+    })
+    // The omission is not a secret slot: the field stays an ordinary, writable name.
+    expect(secrets.map(secret => secret.path.at(-1))).not.toContain('apiKeyEnv')
+  })
+
+  it('refuses a credential reference that is not a string without echoing it', () => {
+    expect(() => redactSecrets(Profile as z<never>, { apiKeyEnv: 7 }))
+      .toThrow('settings value cannot be safely redacted')
+    expect(redactSecrets(Profile as z<never>, { apiKeyEnv: null }).value).toEqual({ apiKeyEnv: null })
+  })
+
+  it.each([
+    ['on a node that is not a string', z.object({ ref: z.number().role('credential-ref') })],
+    ['inside a union', z.object({ ref: z.union([z.string(), z.string().role('credential-ref')]) })],
+    ['as a dict key', z.object({ refs: z.dict(z.string(), z.string().role('credential-ref')) })],
+  ])('rejects a credential reference declared %s', (_label, schema) => {
+    // Each placement would let a value the grammar refuses reach the output:
+    // through an unchecked type, another union branch, or a dict key.
+    expect(() => redactSecrets(schema as z<never>, undefined)).toThrow('settings schema cannot be safely redacted')
+  })
+
   it.each(['dict', 'object', 'array'])('rejects incomplete %s schema nodes', (type) => {
     expect(() => redactSecrets(z({ type }), undefined)).toThrow('settings schema cannot be safely redacted')
   })
@@ -314,6 +351,29 @@ describe('describe() layers and redaction', () => {
     expect(warn).toHaveBeenCalledTimes(3)
     expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain(fake)
     warn.mockRestore()
+  })
+
+  it('keeps a credential typed into a reference field out of every redacted layer and of the schema default', async () => {
+    const pasted = 'sk-fixture-private-value'
+    const schema = z.object({
+      apiKeyEnv: z.string().role('credential-ref').default(pasted),
+      providers: z.dict(Profile),
+    })
+    const ctx = await boot({ adapter: { providers: { openai: { apiKeyEnv: pasted, baseURL: 'https://user' } } } })
+    // The assertion admits a sparse composition entry: the layer names one field of one route.
+    ctx.settings.register(NS, schema, { base: { providers: { anthropic: { apiKeyEnv: pasted } } } as never })
+    const [descriptor] = ctx.settings.describe({ redactSecrets: true })
+    expect(descriptor?.value).toEqual({ providers: { anthropic: {}, openai: { baseURL: 'https://user' } } })
+    expect(descriptor?.base).toEqual({ providers: { anthropic: {} } })
+    expect(descriptor?.user).toEqual({ providers: { openai: { baseURL: 'https://user' } } })
+    expect(JSON.stringify(descriptor)).not.toContain(pasted)
+    // The serialized node stays a string that carries its role, so a
+    // configuration surface still renders the field as a reference name.
+    const refs = (descriptor?.schema as { refs: Record<string, { type: string; meta: { role?: string } }> }).refs
+    expect(Object.values(refs).filter(node => node.meta.role === 'credential-ref').map(node => node.type))
+      .toEqual(['string', 'string'])
+    // A same-process read stays verbatim, which is what lets the owner refuse the value.
+    expect(JSON.stringify(ctx.settings.describe())).toContain(pasted)
   })
 
   it('redacts every layer and enumerates secret slots under redactSecrets', async () => {

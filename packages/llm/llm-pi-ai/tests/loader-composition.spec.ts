@@ -197,6 +197,68 @@ describe('llm-pi-ai real dormant composition', () => {
     }, { timeout: 5000 })
   })
 
+  it('keeps a stored route serving when an edit gives one of its fields the wrong type', async () => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    // The route holds a plain dict (`headers`) and a dict inside a union
+    // (`reasoningEfforts`), which its last resolved value must carry through
+    // a second resolution.
+    const servingRoute = [
+      '    deepseek:',
+      '      apiKeyEnv: PI_COMPOSITION_KEY',
+      `      baseURL: ${server.url}`,
+      '      headers:',
+      '        x-fixture-team: one',
+      '      modelOverrides:',
+      '        deepseek-v4-pro:',
+      '          reasoningEfforts:',
+      '            off: null',
+      '            high: high',
+    ]
+    const { ctx, settingsPath } = await loadComposition(['llm-pi-ai:', '  providers:', ...servingRoute, ''].join('\n'))
+    const errors: string[] = []
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    const first = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
+    expect(first.message.content).toEqual([{ type: 'text', text: 'hello' }])
+
+    // An external edit that types one field of the serving route wrong, adds a
+    // valid route, and adds a route that never resolved. The section schema
+    // refuses the two wrong-typed routes; the rest of the edit applies.
+    await replaceDocument(settingsPath, [
+      'llm-pi-ai:',
+      '  providers:',
+      ...servingRoute,
+      '      timeoutMs: soon',
+      '    openai: {}',
+      '    groq:',
+      '      defaultMaxTokens: many',
+      '',
+    ])
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
+    }, { timeout: 5000 })
+    const second = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
+    expect(second.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.headers[1]?.authorization).toBe('Bearer key-from-store')
+    expect(server.headers[1]?.['x-fixture-team']).toBe('one')
+    // The watcher may publish one document more than once, and each
+    // publication reports again, so the distinct diagnostics are compared.
+    const reported = (): string[] => [...new Set(errors)]
+    expect(reported()).toHaveLength(2)
+    expect(reported()[0]).toContain('$.providers.deepseek $.providers.deepseek.timeoutMs keeps its last good value')
+    expect(reported()[1]).toContain('$.providers.groq $.providers.groq.defaultMaxTokens is left out')
+    expect(errors.join(' ')).not.toMatch(/soon|many/)
+
+    // The corrected document applies as stored.
+    await replaceDocument(settingsPath, ['llm-pi-ai:', '  providers:', '    openai: {}', '    groq: {}', ''])
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'groq'])
+    }, { timeout: 5000 })
+    expect(reported()).toHaveLength(2)
+  })
+
   it('continues natively after max-token assembly drops a tool call, with pruned replay metadata', async () => {
     vi.stubEnv('PI_COMPOSITION_KEY', '')
     const server = await mockServer([

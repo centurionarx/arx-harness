@@ -21,6 +21,9 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../credentials/credentials"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     }
   ]
