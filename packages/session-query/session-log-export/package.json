@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-session-log-export",
   "description": "Web Session-log export command and shared download dialog",
-  "version": "1.0.115",
+  "version": "1.0.116",
   "publishConfig": { "access": "public" },
   "repository": {
     "type": "git",
