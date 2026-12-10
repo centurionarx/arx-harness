@@ -51,12 +51,13 @@ function consumerEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
 
 /**
  * How long a registry publication must be visible before the packed install
- * resolves it. The npm registry lists a new version in its metadata before every
- * mirror serves the tarball; for minutes after a publish, an install that picks
- * the new version can fail with E404. One hour exceeds that propagation delay
- * with margin and delays a broken external release's failure by at most an hour.
+ * resolves it. The npm registry lists a new version in its metadata before its
+ * CDN serves the tarball at every edge; for minutes after a publish, an install
+ * that picks the new version can fail with E404. One hour exceeds that
+ * propagation delay with margin and delays a broken external release's failure
+ * by at most an hour.
  */
-export const REGISTRY_SETTLE_MS = 60 * 60 * 1000
+const REGISTRY_SETTLE_MS = 60 * 60 * 1000
 
 /**
  * Arguments for the consumer's `npm install`.

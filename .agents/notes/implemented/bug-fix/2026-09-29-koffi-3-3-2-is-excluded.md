@@ -18,7 +18,7 @@ Six packages declare koffi: `arx-fs-local`, `arx-directory-picker-native`, `arx-
 
 **Cap the ranges below 3.3.2.** It also excludes every later release, including the first one to ship the upstream fix, so a fixed koffi would reach no consumer until the ranges change again.
 
-**Pass npm `--before` with the workspace's release-age window.** The check would verify an older registry snapshot than a consumer installs today, so it would stop reporting a broken dependency release instead of preventing it. The check now passes `--before` with a one-hour window that only covers registry propagation, recorded in [the unsettled-releases note](2026-12-10-packed-install-ignores-unsettled-releases.md).
+**Pass npm `--before` with the workspace's release-age window.** The check would verify an older registry snapshot than a consumer installs today, so it would stop reporting a broken dependency release instead of preventing it. The check instead passes `--before` with a one-hour window that covers only registry propagation ([unsettled-releases note](2026-12-10-packed-install-ignores-unsettled-releases.md)).
 
 ## Consequences
 
