@@ -13,7 +13,7 @@
 
 import { deriveEventMessage } from '@arx-ai/arx-session'
 import type { SurfaceEvent } from '@arx-ai/arx-session'
-import type { TokenSurfaceNode } from './types.ts'
+import type { ImagePricing, TokenSurfaceNode } from './types.ts'
 import { estimateMessage } from './estimate.ts'
 
 /** One surface event's placement and cost against the surface preceding it. */
@@ -34,6 +34,7 @@ export interface SurfaceTokenFold {
  * the same malformed event fails identically on every retry.
  * @param nodes - the priced surface preceding this event, in model-visible order.
  * @param event - the surface event to place.
+ * @param pricing - resolved image pricing.
  * @returns the event's price, the next surface, and the signed total delta.
  * @throws when a replacement names a range absent from `nodes` — committed
  *   logs are surface-validated at append time, so an unresolvable range is log
@@ -42,9 +43,10 @@ export interface SurfaceTokenFold {
 export function foldSurfaceTokens(
   nodes: readonly TokenSurfaceNode[],
   event: SurfaceEvent,
+  pricing: ImagePricing,
 ): SurfaceTokenFold {
   const message = deriveEventMessage(event)
-  const tokens = message === null ? 0 : estimateMessage(message)
+  const tokens = message === null ? 0 : estimateMessage(message, pricing)
   const op = event.surfaceOp
   if (op === 'append') {
     return { tokens, nodes: [...nodes, { seq: event.seq, tokens }], deltaTokens: tokens }

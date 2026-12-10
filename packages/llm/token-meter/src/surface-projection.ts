@@ -10,7 +10,7 @@
  * heuristic price of the exact replaced range, so the fold keeps a running
  * total plus at most one pending claim and never retains per-node prices.
  * The counts are exact by construction: producers derive them from the same
- * fixed estimator this module prices appends with. A replacement without an
+ * estimator and image pricing this module prices appends with. A replacement without an
  * armed claim folds with zero delta because bounded state cannot reconstruct
  * the replaced range; this preserves replay at the cost of possible drift.
  *
@@ -22,6 +22,7 @@ import type { SessionEvent } from '@arx-ai/arx-session'
 // Type-only: the `compaction/*` SessionEventMap merges (shadow-price events).
 import type {} from '@arx-ai/arx-compaction'
 import { estimateMessage } from './estimate.ts'
+import type { ImagePricing } from './types.ts'
 
 /**
  * One armed shadow price: the heuristic tokens of the surface range the
@@ -33,7 +34,7 @@ export interface ShadowPriceClaim {
   start: number
   /** Declared inclusive last surface-node seq of the priced range. */
   end: number
-  /** Heuristic tokens of the priced range under the fixed estimator. */
+  /** Heuristic tokens of the priced range under the service's estimator. */
   tokens: number
 }
 
@@ -43,6 +44,22 @@ export interface SurfaceTokensFold {
   readonly deltaTokens: number
   /** Claim to carry into the next event; undefined when none survives. */
   readonly claim: ShadowPriceClaim | undefined
+}
+
+/**
+ * Apply a fold's signed delta to a running surface-token total.
+ *
+ * A logged shadow price was computed under the image pricing active when it
+ * was written. When a session resumes under different pricing, or under the
+ * earlier fixed estimator, a replacement can subtract more than the total
+ * holds; the total stops at zero so the non-negative state and view schemas
+ * stay valid.
+ * @param total - the running total before the event.
+ * @param deltaTokens - the fold's signed delta.
+ * @returns the next total, never below zero.
+ */
+export function addSurfaceDelta(total: number, deltaTokens: number): number {
+  return Math.max(0, total + deltaTokens)
 }
 
 /**
@@ -57,6 +74,8 @@ export interface SurfaceTokensFold {
  * still fails because the adjacent events contradict each other.
  * @param claim - the claim armed by the immediately preceding event, if any.
  * @param event - the next committed session event.
+ * @param pricing - resolved image pricing; must equal the pricing that
+ *   produced the logged shadow prices for the totals to stay exact.
  * @returns the signed token delta and the claim state after this event.
  * @throws when a replacement arrives with an armed claim for a different
  *   range — the metering event was adjacent, so this is a live producer's
@@ -66,6 +85,7 @@ export interface SurfaceTokensFold {
 export function foldSurfaceProjection(
   claim: ShadowPriceClaim | undefined,
   event: SessionEvent,
+  pricing: ImagePricing,
 ): SurfaceTokensFold {
   if (event.type === 'compaction/summary' || event.type === 'compaction/prune') {
     const { shadowedRange, shadowedTokenCount } = event.data
@@ -76,7 +96,7 @@ export function foldSurfaceProjection(
   }
   if (!isSurfaceEvent(event)) return { deltaTokens: 0, claim: undefined }
   const message = deriveEventMessage(event)
-  const tokens = message === null ? 0 : estimateMessage(message)
+  const tokens = message === null ? 0 : estimateMessage(message, pricing)
   const op = event.surfaceOp
   if (op === 'append') return { deltaTokens: tokens, claim: undefined }
   // Sessions recorded before the shadow-price protocol log replacements with

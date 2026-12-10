@@ -15,11 +15,13 @@ import type {} from '@arx-ai/arx-session-projection'
 import type {
   TokenMeasurement,
   TokenMeasurementBaseline,
+  ImagePricing,
   TokenMeterConfig,
   TokenSurfaceNode,
 } from './types.ts'
-import { contextBreakdownProjectionDefinition } from './breakdown-projection.ts'
-import { contextPressureProjectionDefinition, tokenUsageProjectionDefinition } from './usage-projection.ts'
+import { createContextBreakdownProjectionDefinition } from './breakdown-projection.ts'
+import { createContextPressureProjectionDefinition, tokenUsageProjectionDefinition } from './usage-projection.ts'
+import { DEFAULT_IMAGE_PRICING, resolveConfig } from './config.ts'
 import { estimateContent, estimateHeader, estimateMessage, ROLE_OVERHEAD } from './estimate.ts'
 import { foldSurfaceTokens } from './surface-fold.ts'
 
@@ -57,13 +59,6 @@ function optionalHeaderEquals(
   return headerEquals(left, right)
 }
 
-/** Reject stale or misspelled keys before defaults can hide them. */
-function validateConfigKeys(config: TokenMeterConfig): void {
-  for (const key of Object.keys(config)) {
-    throw new Error(`TokenMeterConfig: unknown key "${key}" (no settings are supported)`)
-  }
-}
-
 declare module '@arx-ai/cordis' {
   interface Context {
     tokenMeter: TokenMeter
@@ -72,22 +67,29 @@ declare module '@arx-ai/cordis' {
 
 /** Replay owner for one service-wide estimator and isolated per-session folds. */
 export class TokenMeter extends Service {
-  // Schemastery preserves untrusted loader keys on an empty object schema;
-  // the public type excludes settings while validateConfigKeys rejects them.
-  static Config: z<TokenMeterConfig> = z.object({}) as unknown as z<TokenMeterConfig>
+  // Schemastery preserves untrusted loader keys on an object schema;
+  // resolveConfig rejects them.
+  static Config: z<TokenMeterConfig> = z.object({
+    imagePatchPixels: z.number().step(1).min(1).default(DEFAULT_IMAGE_PRICING.patchPixels),
+    imageMaxTokens: z.number().step(1).min(1).default(DEFAULT_IMAGE_PRICING.maxTokens),
+  })
+
+  /** Resolved image pricing shared by measurement and the projection units. */
+  private readonly imagePricing: ImagePricing
 
   private readonly states = new WeakMap<Session, ReplayState>()
 
   constructor(ctx: Context, config: TokenMeterConfig = {}) {
     super(ctx, 'tokenMeter')
-    validateConfigKeys(config)
+    this.imagePricing = resolveConfig(config)
+    const pricing = this.imagePricing
 
     // Projection registration is an optional child: compositions without the
     // generic registry keep the meter's standalone read shape.
     ctx.inject(['sessionProjections'], (projectionCtx) => {
       projectionCtx.sessionProjections.register(tokenUsageProjectionDefinition)
-      projectionCtx.sessionProjections.register(contextPressureProjectionDefinition)
-      projectionCtx.sessionProjections.register(contextBreakdownProjectionDefinition)
+      projectionCtx.sessionProjections.register(createContextPressureProjectionDefinition(pricing))
+      projectionCtx.sessionProjections.register(createContextBreakdownProjectionDefinition(pricing))
     })
 
     // Readers catch up independently, while eager observation bounds ordinary
@@ -150,10 +152,11 @@ export class TokenMeter extends Service {
    * Heuristically price one model-visible message (instance face of the pure
    * `estimateMessage` export from `estimate.ts`).
    * @param message - message to price without mutation.
-   * @returns content and role-framing tokens under the fixed service heuristic.
+   * @returns content and role-framing tokens under the service heuristic and
+   *   its configured image pricing.
    */
   estimateMessage(message: Message): number {
-    return estimateMessage(message)
+    return estimateMessage(message, this.imagePricing)
   }
 
   /** Catch one session's fold up to the current durable tail. */
@@ -215,7 +218,7 @@ export class TokenMeter extends Service {
     }
 
     const surface = isSurfaceEvent(event)
-      ? foldSurfaceTokens(state.surface, event)
+      ? foldSurfaceTokens(state.surface, event, this.imagePricing)
       : undefined
 
     if (event.type === 'assistant/message') {
@@ -306,7 +309,7 @@ export class TokenMeter extends Service {
       assembler.push(sourceEvent.data.chunk)
     }
     const providerContent = assembler.blocks()
-    return providerContent.length === 0 ? 0 : estimateContent(providerContent) + ROLE_OVERHEAD
+    return providerContent.length === 0 ? 0 : estimateContent(providerContent, this.imagePricing) + ROLE_OVERHEAD
   }
 }
 

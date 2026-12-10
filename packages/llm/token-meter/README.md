@@ -4,14 +4,28 @@ Replay-aware token measurement through the singleton `ctx.tokenMeter` service. I
 
 ## Configuration
 
-The estimator has no settings. It intentionally uses one fixed heuristic: four characters per token plus structural overhead for roles, blocks, and request-envelope fields. Any key is rejected; model capacity belongs to the adapter that owns an exact provider/model route and is available through `ctx.llm.resolveModelInfo().context`.
+Text, reasoning, tool-call, unknown blocks, and the request envelope use one fixed heuristic: four characters per token plus structural overhead for roles, blocks, and request-envelope fields. Image blocks, including images nested in tool results, are priced from the attachment's intrinsic `width` and `height`; two optional keys configure that price:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `imagePatchPixels` | `28` | Edge length in pixels of the square patch priced as one token. |
+| `imageMaxTokens` | `1568` | Upper bound in tokens on one image's patch price. |
+
+One image costs `min(ceil(width / imagePatchPixels) * ceil(height / imagePatchPixels), imageMaxTokens)` tokens plus the block overhead. The defaults are the standard-resolution figures of the [Claude vision documentation](https://platform.claude.com/docs/en/build-with-claude/vision); the cap stands in for the downscaling each adapter applies to its request version, which the meter does not see. Both values must be positive integers, and any other key is rejected. Model capacity belongs to the adapter that owns an exact provider/model route and is available through `ctx.llm.resolveModelInfo().context`.
+
+```yaml
+- name: '@arx-ai/arx-token-meter'
+  config:
+    imagePatchPixels: 28
+    imageMaxTokens: 1568
+```
 
 ## Measurement contract
 
 `ctx.tokenMeter` directly exposes two operations:
 
 - `measure(session, requestHeader?)` returns request pressure and the current priced surface at one consumed-log revision.
-- `estimateMessage(message)` prices one message with the fixed heuristic.
+- `estimateMessage(message)` prices one message with the heuristic and the configured image pricing.
 
 `measure()` synchronizes once and returns one detached, deeply immutable snapshot. `totalTokens` is request-and-response pressure, while `surfaceTokens` is the surface-only heuristic total and equals the sum of `nodes[].tokens`. A `requestHeader` override affects pressure fields only; the surface fields still describe the current session. Every call clones the positional nodes, so measurement is O(surface).
 
@@ -29,7 +43,7 @@ When the composition provides `ctx.sessionProjections`, token-meter registers th
 
 `projectedTokens` is what the NEXT request's prompt would cost: the sample plus the heuristic repricing of everything the surface gained or lost since it was taken, clamped at zero and folded through the same `surface-fold.ts` the measurement service replays. Only the delta is estimated, so the figure stays anchored to the provider while reacting the moment content lands — or a compaction shadows a span. That last case is why the field exists: compaction summarizes through a direct `ctx.llm.stream()` call and appends no usage of its own, so `pressureTokens` alone reports the pre-compaction prompt until an entire further turn completes. Occupancy displays read `projectedTokens`.
 
-`contextBreakdown` carries heuristic `systemTokens`, `toolsTokens`, and `messageTokens` — the context's composition rather than its provider-billed size. The envelope figures reprice last-wins on every `request/header`; the message figure replays `surface-fold.ts` — the same positional fold `measure()` runs — so it equals `measure().surfaceTokens` at every event boundary and compaction shrinks it the way it shrinks the next request. All three figures use the measurement service's fixed heuristic and are estimates: they will not sum to `projectedTokens`, whose provider anchor carries exactly the error — CJK text and JSON schemas underprice badly at four characters per token — that the composition rows still contain. Present them as an approximate composition, never as a total.
+`contextBreakdown` carries heuristic `systemTokens`, `toolsTokens`, and `messageTokens` — the context's composition rather than its provider-billed size. The envelope figures reprice last-wins on every `request/header`; the message figure replays `surface-fold.ts` — the same positional fold `measure()` runs — so it equals `measure().surfaceTokens` at every event boundary and compaction shrinks it the way it shrinks the next request. All three figures use the measurement service's heuristic and image pricing and are estimates: they will not sum to `projectedTokens`, whose provider anchor carries exactly the error — CJK text and JSON schemas underprice badly at four characters per token — that the composition rows still contain. Present them as an approximate composition, never as a total.
 
 All three units use the standard projection baseline, live frame, higher-seq-wins store, and JSON checkpoint paths. Unloading token-meter removes all three keys. A composition without the projection seam keeps the measurement service's existing behavior.
 
@@ -61,6 +75,9 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 ## Known Limitations and Deferred Work
 
 - **The fixed heuristic is approximate** — content without reusable provider usage is priced by character count plus structural overhead, not an exact provider tokenizer or request serializer.
+- **Image pricing is route-independent** — the meter has no model route, so one configured patch size and cap price every image. A provider that tiles images differently differs from the estimate until the next provider usage anchor. A text-only route replaces each image with a short text placeholder, so the defaults overestimate it by up to about 75 times; a text-only deployment that measures pressure before any usage anchor should lower `imageMaxTokens`.
+- **The image handle text is not priced** — an adapter that writes a request-image handle beside each image adds those tokens to the request; the meter prices the image block only.
+- **Recorded shadow prices keep the pricing they were written with** — `compaction/summary` and `compaction/prune` log shadow prices computed when they were written, and a persisted projection checkpoint keeps the prices it already folded. Logs written before image pricing existed priced each image at about 60 tokens. After a pricing change, or when such a log is refolded, the projections' message figures differ from `measure()` by the price difference of the replaced images, and the totals stop at zero rather than go negative. `measure()` reprices from the log and is unaffected.
 - **Every measurement clones the current surface** — coherent immutable snapshots make reads O(surface), including below-threshold pressure checks.
 - **Provider usage is only reusable for an identical canonical envelope** — prompt, prefix, tools, provider, model, or call-config changes deliberately fall back to full heuristic estimation.
 - **Missing legacy source seqs are handled conservatively** — assistant messages without `sourceEventSeqs` cannot distinguish provider output from listener rewrites, so the fold avoids claiming a known empty or exact chunk stream.

@@ -9,12 +9,15 @@ import SessionStore from '@arx-ai/arx-session'
 import type { Session, SessionEvent } from '@arx-ai/arx-session'
 import SessionProjectionRegistry from '@arx-ai/arx-session-projection'
 import TokenMeter from '@arx-ai/arx-token-meter'
+import type { TokenMeterConfig } from '@arx-ai/arx-token-meter'
 import type { ContextBreakdownProjection } from '@arx-ai/arx-token-meter/client'
 import { CompactionId } from '@arx-ai/arx-compaction'
-import { contextBreakdownProjectionDefinition } from '../src/breakdown-projection.ts'
+import { createContextBreakdownProjectionDefinition } from '../src/breakdown-projection.ts'
+import { DEFAULT_IMAGE_PRICING } from '../src/config.ts'
 import {
   estimateContent,
   estimateHeader,
+  estimateImage,
   estimateMessage,
   estimateSystemTokens,
   estimateToolsTokens,
@@ -28,11 +31,11 @@ const TOOLS: ToolSchema[] = [{
   parameters: { type: 'object', properties: {} },
 }]
 
-async function harness(): Promise<{ ctx: Context; session: Session }> {
+async function harness(config: TokenMeterConfig = {}): Promise<{ ctx: Context; session: Session }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(TokenMeter)
+  await ctx.plugin(TokenMeter, config)
   return { ctx, session: ctx.sessions.create() }
 }
 
@@ -135,7 +138,7 @@ describe('contextBreakdown session projection', () => {
       surfaceOp: { op: 'replace', start: first, end: second },
       sourceEventSeqs: [first, second],
     })
-    expect(projected(ctx, session).messageTokens).toBe(estimateMessage(summary))
+    expect(projected(ctx, session).messageTokens).toBe(estimateMessage(summary, DEFAULT_IMAGE_PRICING))
   })
 
   it('keeps the message figure equal to the service result across appends and a compaction', async () => {
@@ -182,8 +185,97 @@ describe('contextBreakdown session projection', () => {
     expect(agree()).toBeLessThan(grown)
   })
 
+  it('prices images with the service-configured pricing in the projections and in measure()', async () => {
+    const { ctx, session } = await harness({ imagePatchPixels: 32, imageMaxTokens: 50 })
+    const attachment = (width: number, height: number) => ({
+      attachmentId: `sha256:${'b'.repeat(64)}` as never,
+      mediaType: 'image/png' as const,
+      bytes: 10,
+      width,
+      height,
+    })
+    session.append('user/message', createUserMessage({
+      content: [
+        { type: 'text', text: 'abcd' },
+        { type: 'image', attachment: attachment(64, 96) },
+      ],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('user/message', createUserMessage({
+      content: [{
+        type: 'tool-result',
+        toolCallId: 'c' as never,
+        content: [{ type: 'image', attachment: attachment(4000, 3000) }],
+      }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    // (1 + 4) text + (2 * 3 + 4) image + 4 role; (50 + 4) image + 4 tool-result + 4 role.
+    expect(projected(ctx, session).messageTokens).toBe(19 + 62)
+    expect(ctx.tokenMeter.measure(session).surfaceTokens).toBe(19 + 62)
+  })
+
+  it('stops the projected totals at zero when a shadow price was logged under higher pricing', async () => {
+    const { ctx, session } = await harness({ imageMaxTokens: 100 })
+    const image = createUserMessage({
+      content: [{
+        type: 'image',
+        attachment: {
+          attachmentId: `sha256:${'e'.repeat(64)}` as never,
+          mediaType: 'image/png',
+          bytes: 10,
+          width: 1568,
+          height: 1568,
+        },
+      }],
+      source: { kind: 'user' },
+    })
+    const seq = session.append('user/message', image, { surfaceOp: 'append' }).seq
+    // The shadow price an earlier run logged under the default pricing.
+    session.append('compaction/summary', {
+      compactionId: CompactionId('repriced-summary'),
+      summary: [{ type: 'text', text: 'summary' }],
+      shadowedRange: { start: seq, end: seq },
+      shadowedSeqs: [seq],
+      shadowedTokenCount: estimateMessage(image, DEFAULT_IMAGE_PRICING),
+      provider: 'mock',
+      model: 'mock',
+    })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'summary' }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', start: seq, end: seq }, sourceEventSeqs: [seq] })
+
+    expect(projected(ctx, session).messageTokens).toBe(0)
+    const checkpoint = JSON.parse(JSON.stringify(
+      ctx.sessionProjections.checkpoint(session),
+    )) as ReturnType<typeof ctx.sessionProjections.checkpoint>
+    const restored = ctx.sessionProjections.viewCheckpoint(checkpoint)
+    expect(restored.contextBreakdown?.messageTokens).toBe(0)
+    expect(restored.contextPressure).toEqual({})
+    expect((checkpoint['contextPressure']?.val as { surfaceTokens: number }).surfaceTokens).toBe(0)
+  })
+
+  it('prices nested and capped images with explicit pricing', () => {
+    const pricing = { patchPixels: 28, maxTokens: 1568 }
+    const ref = (width: number, height: number) => ({
+      attachmentId: `sha256:${'c'.repeat(64)}` as never,
+      mediaType: 'image/png' as const,
+      bytes: 10,
+      width,
+      height,
+    })
+    expect(estimateImage(ref(1, 1), pricing)).toBe(1)
+    expect(estimateImage(ref(28, 29), pricing)).toBe(2)
+    expect(estimateImage(ref(1568, 1568), pricing)).toBe(1568)
+    expect(estimateContent([{
+      type: 'tool-result',
+      toolCallId: 'c' as never,
+      content: [{ type: 'image', attachment: ref(56, 56) }],
+    }], pricing)).toBe(4 + 4 + 4)
+  })
+
   it('folds a replacement without a claim at zero and fails on a mismatched claim', () => {
-    const definition = contextBreakdownProjectionDefinition
+    const definition = createContextBreakdownProjectionDefinition(DEFAULT_IMAGE_PRICING)
     const replace = (start: number, end: number): SessionEvent => ({
       type: 'user/message',
       seq: 9,
@@ -205,7 +297,7 @@ describe('contextBreakdown session projection', () => {
       time: 0,
       data: { shadowedRange: { start, end }, shadowedSeqs: [start, end], shadowedTokenCount: 5 },
     } as unknown as SessionEvent)
-    let state = definition.init()
+    let state = definition.init({} as never, 0)
     state = definition.apply(state, append(1))
     state = definition.apply(state, append(3))
     // No metering event: the replacement contributes zero instead of throwing.
@@ -224,6 +316,7 @@ describe('contextBreakdown session projection', () => {
     expect(definition.wire.view(definition.apply(armed, replace(1, 3))).messageTokens)
       .toBe(definition.wire.view(state).messageTokens - 5 + estimateMessage(
         createUserMessage({ content: [{ type: 'text', text: 'x' }], source: { kind: 'user' } }),
+        DEFAULT_IMAGE_PRICING,
       ))
   })
 
@@ -285,15 +378,15 @@ describe('contextBreakdown session projection', () => {
 
 describe('shared estimator', () => {
   it('prices every content-block shape under the fixed heuristic', () => {
-    expect(estimateContent([{ type: 'text', text: 'abcd' }])).toBe(5)
-    expect(estimateContent([{ type: 'reasoning', text: 'abcdefgh' }] as ContentBlock[])).toBe(6)
-    expect(estimateContent([{ type: 'tool-call', id: 'c' as never, name: 'bash', arguments: '{"a":1}' }])).toBe(7)
+    expect(estimateContent([{ type: 'text', text: 'abcd' }], DEFAULT_IMAGE_PRICING)).toBe(5)
+    expect(estimateContent([{ type: 'reasoning', text: 'abcdefgh' }] as ContentBlock[], DEFAULT_IMAGE_PRICING)).toBe(6)
+    expect(estimateContent([{ type: 'tool-call', id: 'c' as never, name: 'bash', arguments: '{"a":1}' }], DEFAULT_IMAGE_PRICING)).toBe(7)
     expect(estimateContent([{
       type: 'tool-result', toolCallId: 'c' as never,
       content: [{ type: 'text', text: 'abcd' }],
-    }])).toBe(9)
+    }], DEFAULT_IMAGE_PRICING)).toBe(9)
     const unknown = { type: 'mystery', payload: 'abc' } as unknown as ContentBlock
-    expect(estimateContent([unknown])).toBe(4 + Math.ceil(JSON.stringify(unknown).length / 4))
+    expect(estimateContent([unknown], DEFAULT_IMAGE_PRICING)).toBe(4 + Math.ceil(JSON.stringify(unknown).length / 4))
   })
 
   it('prices envelope parts independently and absent parts to zero', () => {

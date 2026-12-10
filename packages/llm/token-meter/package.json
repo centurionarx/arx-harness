@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-token-meter",
   "description": "Replay-aware token measurement service (ctx.tokenMeter) for the arx Harness",
-  "version": "1.0.116",
+  "version": "1.0.117",
   "publishConfig": {
     "access": "public"
   },
@@ -54,6 +54,8 @@
     "@arx-ai/arx-llm": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-session-projection": "workspace:^",
-    "@arx-ai/cordis": "workspace:^"
+    "@arx-ai/cordis": "workspace:^",
+    "@arx-ai/cordis-plugin-include": "workspace:^",
+    "@arx-ai/cordis-plugin-loader": "workspace:^"
   }
 }

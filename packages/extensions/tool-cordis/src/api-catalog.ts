@@ -2660,7 +2660,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'estimateMessage(message: Message): number',
         description: 'Heuristically price one model-visible message (instance face of the pure `estimateMessage` export from `estimate.ts`).',
         parameters: [{ name: 'message', description: 'message to price without mutation.' }],
-        returns: 'content and role-framing tokens under the fixed service heuristic.',
+        returns: 'content and role-framing tokens under the service heuristic and its configured image pricing.',
       },
     ],
   },

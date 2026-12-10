@@ -8,8 +8,24 @@ import type { TokenUsage } from '@arx-ai/arx-llm'
 
 export type { ContextBreakdownProjection, ContextPressureProjection, TokenUsageProjection } from './projection.ts'
 
-/** Token-meter plugin configuration; the fixed estimator has no settings. */
-export type TokenMeterConfig = Record<string, never>
+/**
+ * Token-meter plugin configuration. Only image pricing is configurable; text,
+ * tool, and envelope pricing keep the fixed character-density heuristic.
+ */
+export interface TokenMeterConfig {
+  /** Edge length in pixels of the square image patch priced as one token; a positive integer, default 28. */
+  imagePatchPixels?: number
+  /** Upper bound in tokens on one image's patch price; a positive integer, default 1568. */
+  imageMaxTokens?: number
+}
+
+/** Validated image pricing resolved from {@link TokenMeterConfig}. */
+export interface ImagePricing {
+  /** Edge length in pixels of the square patch priced as one token. */
+  readonly patchPixels: number
+  /** Upper bound in tokens on one image's patch price. */
+  readonly maxTokens: number
+}
 
 /** The baseline from which a signed surface delta produces current pressure. */
 export type TokenMeasurementBaseline =

@@ -317,7 +317,7 @@ Source: [`packages/compaction/compaction/src/types.ts:71`](../packages/compactio
   shadowedRange: { start: number; end: number }
   /** The seqs of all shadowed surface nodes, in surface order. */
   shadowedSeqs: number[]
-  /** Heuristic price of the shadowed content under the token-meter's fixed estimator. */
+  /** Heuristic price of the shadowed content under the token-meter's estimator and image pricing. */
   shadowedTokenCount: number
 }
 ```

@@ -2986,11 +2986,19 @@ Source: [`packages/context/tmux-context/src/index.ts:34`](../packages/context/tm
 ## `@arx-ai/arx-token-meter`
 
 ```ts config-catalog
-/** Token-meter plugin configuration; the fixed estimator has no settings. */
-export type TokenMeterConfig = Record<string, never>
+/**
+ * Token-meter plugin configuration. Only image pricing is configurable; text,
+ * tool, and envelope pricing keep the fixed character-density heuristic.
+ */
+export interface TokenMeterConfig {
+  /** Edge length in pixels of the square image patch priced as one token; a positive integer, default 28. */
+  imagePatchPixels?: number
+  /** Upper bound in tokens on one image's patch price; a positive integer, default 1568. */
+  imageMaxTokens?: number
+}
 ```
 
-Source: [`packages/llm/token-meter/src/types.ts:12`](../packages/llm/token-meter/src/types.ts)
+Source: [`packages/llm/token-meter/src/types.ts:15`](../packages/llm/token-meter/src/types.ts)
 
 <a id="arx-aiarx-tool-bash"></a>
 

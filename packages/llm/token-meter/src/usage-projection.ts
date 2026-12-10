@@ -7,7 +7,8 @@ import type { TokenUsage } from '@arx-ai/arx-llm'
 import type { SessionEvent } from '@arx-ai/arx-session'
 import type { ProjectionDefinition } from '@arx-ai/arx-session-projection'
 import type { ContextPressureProjection, TokenUsageProjection } from './projection.ts'
-import { foldSurfaceProjection } from './surface-projection.ts'
+import { addSurfaceDelta, foldSurfaceProjection } from './surface-projection.ts'
+import type { ImagePricing } from './types.ts'
 
 const zeroBuckets = (): TokenUsageProjection => ({
   uncachedInputTokens: 0,
@@ -106,6 +107,10 @@ const contextPressureStateSchema = z.object({
 
 type ContextPressureState = z.infer<typeof contextPressureStateSchema>
 
+/** The unit definition with its required wire projection. */
+type WiredPressureDefinition = ProjectionDefinition<'contextPressure', ContextPressureState>
+  & { wire: NonNullable<ProjectionDefinition<'contextPressure', ContextPressureState>['wire']> }
+
 /**
  * Token-meter's session projection unit.
  *
@@ -170,50 +175,53 @@ export const tokenUsageProjectionDefinition = {
  * without a claim preserves the previous total. A usage sample is stamped
  * BEFORE the same event joins the surface, so an `assistant/message` anchors
  * against the surface its own request saw.
+ * @param pricing - the measurement service's resolved image pricing.
+ * @returns the unit definition pricing surface content with `pricing`.
  */
-export const contextPressureProjectionDefinition = {
-  key: 'contextPressure',
-  stateVersion: 4,
-  stateSchema: contextPressureStateSchema,
-  init: () => ({ surfaceTokens: 0 }),
-  apply: (state, event) => {
-    const fold = foldSurfaceProjection(state.claim, event)
-    let next = state
-    if (event.type === 'request/context') {
-      const contextWindow = event.data.contextWindow
-      if (contextWindow !== state.contextWindow) {
-        if (contextWindow !== undefined) {
-          next = { ...next, contextWindow }
-        } else {
-          const { contextWindow: _removed, ...withoutContextWindow } = next
-          next = withoutContextWindow
+export function createContextPressureProjectionDefinition(pricing: ImagePricing): WiredPressureDefinition {
+  return {
+    key: 'contextPressure',
+    stateVersion: 5,
+    stateSchema: contextPressureStateSchema,
+    init: () => ({ surfaceTokens: 0 }),
+    apply: (state, event) => {
+      const fold = foldSurfaceProjection(state.claim, event, pricing)
+      let next = state
+      if (event.type === 'request/context') {
+        const contextWindow = event.data.contextWindow
+        if (contextWindow !== state.contextWindow) {
+          if (contextWindow !== undefined) {
+            next = { ...next, contextWindow }
+          } else {
+            const { contextWindow: _removed, ...withoutContextWindow } = next
+            next = withoutContextWindow
+          }
         }
       }
-    }
-    const usage = usageOf(event)
-    if (usage !== undefined) {
-      const pressureTokens = pressureFrom(usage)
-      if (pressureTokens !== next.pressureTokens || next.sampledSurfaceTokens !== next.surfaceTokens) {
-        next = { ...next, pressureTokens, sampledSurfaceTokens: next.surfaceTokens }
+      const usage = usageOf(event)
+      if (usage !== undefined) {
+        const pressureTokens = pressureFrom(usage)
+        if (pressureTokens !== next.pressureTokens || next.sampledSurfaceTokens !== next.surfaceTokens) {
+          next = { ...next, pressureTokens, sampledSurfaceTokens: next.surfaceTokens }
+        }
       }
-    }
-    if (fold.deltaTokens !== 0) {
-      next = { ...next, surfaceTokens: next.surfaceTokens + fold.deltaTokens }
-    }
-    // A defined fold.claim is always freshly built, so presence decides claim
-    // bookkeeping: no claim before or after this event leaves `next` as is.
-    if (state.claim === undefined && fold.claim === undefined) return next
-    const { claim: _expired, ...withoutClaim } = next
-    return fold.claim === undefined ? withoutClaim : { ...withoutClaim, claim: fold.claim }
-  },
-  wire: {
-    viewSchema: pressureSchema,
-    view: ({ contextWindow, pressureTokens, surfaceTokens, sampledSurfaceTokens }) => ({
-      ...contextWindow === undefined ? {} : { contextWindow },
-      ...pressureTokens === undefined ? {} : { pressureTokens },
-      ...pressureTokens === undefined || sampledSurfaceTokens === undefined
-        ? {}
-        : { projectedTokens: Math.max(0, pressureTokens + surfaceTokens - sampledSurfaceTokens) },
-    }),
-  },
-} satisfies ProjectionDefinition<'contextPressure', ContextPressureState>
+      const surfaceTokens = addSurfaceDelta(next.surfaceTokens, fold.deltaTokens)
+      if (surfaceTokens !== next.surfaceTokens) next = { ...next, surfaceTokens }
+      // A defined fold.claim is always freshly built, so presence decides claim
+      // bookkeeping: no claim before or after this event leaves `next` as is.
+      if (state.claim === undefined && fold.claim === undefined) return next
+      const { claim: _expired, ...withoutClaim } = next
+      return fold.claim === undefined ? withoutClaim : { ...withoutClaim, claim: fold.claim }
+    },
+    wire: {
+      viewSchema: pressureSchema,
+      view: ({ contextWindow, pressureTokens, surfaceTokens, sampledSurfaceTokens }) => ({
+        ...contextWindow === undefined ? {} : { contextWindow },
+        ...pressureTokens === undefined ? {} : { pressureTokens },
+        ...pressureTokens === undefined || sampledSurfaceTokens === undefined
+          ? {}
+          : { projectedTokens: Math.max(0, pressureTokens + surfaceTokens - sampledSurfaceTokens) },
+      }),
+    },
+  }
+}
