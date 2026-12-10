@@ -110,11 +110,10 @@ describe('TokenMeter configuration and registration', () => {
     expectTypeOf<{ contextWindow: number }>().not.toExtend<TokenMeterConfig>()
   })
 
-  it('resolves default image pricing and accepts configured values', () => {
-    expect(meter().imagePricing).toEqual({ patchPixels: 28, maxTokens: 1568 })
-    expect(meter({ imagePatchPixels: 32, imageMaxTokens: 100 }).imagePricing)
-      .toEqual({ patchPixels: 32, maxTokens: 100 })
-    expect(Object.isFrozen(meter().imagePricing)).toBe(true)
+  it('rejects a fractional value through the plugin schema before construction', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionProjectionRegistry)
+    await expect(ctx.plugin(TokenMeter, { imagePatchPixels: 1.5 })).rejects.toThrow()
   })
 
   it.each([

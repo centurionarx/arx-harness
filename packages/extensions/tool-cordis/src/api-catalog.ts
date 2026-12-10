@@ -2651,11 +2651,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Replay owner for one service-wide estimator and isolated per-session folds.',
     methods: [
       {
-        signature: 'readonly imagePricing: ImagePricing',
-        description: 'Resolved image pricing shared by measurement and the projection units.',
-        parameters: [],
-      },
-      {
         signature: 'measure(session: Session, requestHeader?: EpochHeader): TokenMeasurement',
         description: 'Measure current request pressure and surface through the durable tail.\n\nProvider usage is reused only when the latest successful call\'s canonical request envelope matches `requestHeader` and its total is no lower than that call\'s full heuristic anchor; otherwise the complete envelope and surface are heuristically repriced.\n\n`requestHeader` affects request pressure only; surface fields always describe the current session surface. Every call clones those positional nodes, so measurement is O(surface).',
         parameters: [{ name: 'session', description: 'session to replay through its current durable tail.' }, { name: 'requestHeader', description: 'optional effective request envelope replacing the latest logged header.' }],
@@ -4558,10 +4553,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ImageMediaType',
     declaration: 'export type ImageMediaType = \'image/png\' | \'image/jpeg\' | \'image/webp\' | \'image/gif\';',
-  },
-  {
-    name: 'ImagePricing',
-    declaration: 'export interface ImagePricing {\n    readonly patchPixels: number;\n    readonly maxTokens: number;\n}',
   },
   {
     name: 'ImageRequestPolicy',

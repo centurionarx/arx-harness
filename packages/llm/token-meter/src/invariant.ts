@@ -23,8 +23,9 @@ export const inject = ['invariants']
  * composition fold prices through the same `estimate.ts` heuristic as the
  * measurement service and subtracts producer-logged shadow prices derived
  * from that service's own nodes, which makes its message figure equal
- * `measure().surfaceTokens` by construction rather than by a relation worth
- * observing at runtime.
+ * `measure().surfaceTokens` by construction while the logged shadow prices
+ * share the current image pricing; a log written under other pricing differs
+ * by design, so there is no relation worth observing at runtime.
  */
 const install: InvariantInstaller = () => {}
 

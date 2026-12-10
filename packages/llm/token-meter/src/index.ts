@@ -75,7 +75,7 @@ export class TokenMeter extends Service {
   })
 
   /** Resolved image pricing shared by measurement and the projection units. */
-  readonly imagePricing: ImagePricing
+  private readonly imagePricing: ImagePricing
 
   private readonly states = new WeakMap<Session, ReplayState>()
 

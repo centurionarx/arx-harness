@@ -214,6 +214,47 @@ describe('contextBreakdown session projection', () => {
     expect(ctx.tokenMeter.measure(session).surfaceTokens).toBe(19 + 62)
   })
 
+  it('stops the projected totals at zero when a shadow price was logged under higher pricing', async () => {
+    const { ctx, session } = await harness({ imageMaxTokens: 100 })
+    const image = createUserMessage({
+      content: [{
+        type: 'image',
+        attachment: {
+          attachmentId: `sha256:${'e'.repeat(64)}` as never,
+          mediaType: 'image/png',
+          bytes: 10,
+          width: 1568,
+          height: 1568,
+        },
+      }],
+      source: { kind: 'user' },
+    })
+    const seq = session.append('user/message', image, { surfaceOp: 'append' }).seq
+    // The shadow price an earlier run logged under the default pricing.
+    session.append('compaction/summary', {
+      compactionId: CompactionId('repriced-summary'),
+      summary: [{ type: 'text', text: 'summary' }],
+      shadowedRange: { start: seq, end: seq },
+      shadowedSeqs: [seq],
+      shadowedTokenCount: estimateMessage(image, DEFAULT_IMAGE_PRICING),
+      provider: 'mock',
+      model: 'mock',
+    })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'summary' }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: { op: 'replace', start: seq, end: seq }, sourceEventSeqs: [seq] })
+
+    expect(projected(ctx, session).messageTokens).toBe(0)
+    const checkpoint = JSON.parse(JSON.stringify(
+      ctx.sessionProjections.checkpoint(session),
+    )) as ReturnType<typeof ctx.sessionProjections.checkpoint>
+    const restored = ctx.sessionProjections.viewCheckpoint(checkpoint)
+    expect(restored.contextBreakdown?.messageTokens).toBe(0)
+    expect(restored.contextPressure).toEqual({})
+    expect((checkpoint['contextPressure']?.val as { surfaceTokens: number }).surfaceTokens).toBe(0)
+  })
+
   it('prices nested and capped images with explicit pricing', () => {
     const pricing = { patchPixels: 28, maxTokens: 1568 }
     const ref = (width: number, height: number) => ({

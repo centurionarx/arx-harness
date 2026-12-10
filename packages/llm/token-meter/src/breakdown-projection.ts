@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { canonicalHeader } from '@arx-ai/arx-session'
 import type { ProjectionDefinition } from '@arx-ai/arx-session-projection'
 import { estimateSystemTokens, estimateToolsTokens } from './estimate.ts'
-import { foldSurfaceProjection } from './surface-projection.ts'
+import { addSurfaceDelta, foldSurfaceProjection } from './surface-projection.ts'
 import type { ImagePricing } from './types.ts'
 // Import for the `contextBreakdown` SessionProjectionStateMap key merge.
 import type {} from './projection.ts'
@@ -82,7 +82,7 @@ export function createContextBreakdownProjectionDefinition(pricing: ImagePricing
       return {
         systemTokens,
         toolsTokens,
-        messageTokens: state.messageTokens + fold.deltaTokens,
+        messageTokens: addSurfaceDelta(state.messageTokens, fold.deltaTokens),
         ...fold.claim === undefined ? {} : { claim: fold.claim },
       }
     },

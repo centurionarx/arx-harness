@@ -47,6 +47,22 @@ export interface SurfaceTokensFold {
 }
 
 /**
+ * Apply a fold's signed delta to a running surface-token total.
+ *
+ * A logged shadow price was computed under the image pricing active when it
+ * was written. When a session resumes under different pricing, or under the
+ * earlier fixed estimator, a replacement can subtract more than the total
+ * holds; the total stops at zero so the non-negative state and view schemas
+ * stay valid.
+ * @param total - the running total before the event.
+ * @param deltaTokens - the fold's signed delta.
+ * @returns the next total, never below zero.
+ */
+export function addSurfaceDelta(total: number, deltaTokens: number): number {
+  return Math.max(0, total + deltaTokens)
+}
+
+/**
  * Fold one committed event onto a running surface-token total.
  *
  * A shadow-price event arms a claim; any other event expires it, and a

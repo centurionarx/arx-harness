@@ -7,7 +7,7 @@ import type { TokenUsage } from '@arx-ai/arx-llm'
 import type { SessionEvent } from '@arx-ai/arx-session'
 import type { ProjectionDefinition } from '@arx-ai/arx-session-projection'
 import type { ContextPressureProjection, TokenUsageProjection } from './projection.ts'
-import { foldSurfaceProjection } from './surface-projection.ts'
+import { addSurfaceDelta, foldSurfaceProjection } from './surface-projection.ts'
 import type { ImagePricing } from './types.ts'
 
 const zeroBuckets = (): TokenUsageProjection => ({
@@ -205,9 +205,8 @@ export function createContextPressureProjectionDefinition(pricing: ImagePricing)
           next = { ...next, pressureTokens, sampledSurfaceTokens: next.surfaceTokens }
         }
       }
-      if (fold.deltaTokens !== 0) {
-        next = { ...next, surfaceTokens: next.surfaceTokens + fold.deltaTokens }
-      }
+      const surfaceTokens = addSurfaceDelta(next.surfaceTokens, fold.deltaTokens)
+      if (surfaceTokens !== next.surfaceTokens) next = { ...next, surfaceTokens }
       // A defined fold.claim is always freshly built, so presence decides claim
       // bookkeeping: no claim before or after this event leaves `next` as is.
       if (state.claim === undefined && fold.claim === undefined) return next

@@ -45,10 +45,28 @@ async function load(lines: readonly string[]): Promise<Context> {
   return ctx
 }
 
+/** One user message carrying a single image of the given intrinsic size. */
+function imageMessage(width: number, height: number): ReturnType<typeof createUserMessage> {
+  return createUserMessage({
+    content: [{
+      type: 'image',
+      attachment: {
+        attachmentId: `sha256:${'d'.repeat(64)}` as never,
+        mediaType: 'image/jpeg',
+        bytes: 10,
+        width,
+        height,
+      },
+    }],
+    source: { kind: 'user' },
+  })
+}
+
 describe('token-meter real Loader composition', () => {
   it('fills schema defaults for an entry without config', async () => {
     const ctx = await load([])
-    expect(ctx.tokenMeter.imagePricing).toEqual({ patchPixels: 28, maxTokens: 1568 })
+    // 56 * 56 patches capped at 1568 + block and role overhead.
+    expect(ctx.tokenMeter.estimateMessage(imageMessage(1568, 1568))).toBe(1568 + 4 + 4)
   })
 
   it('applies YAML image pricing to message estimates', async () => {
@@ -57,21 +75,8 @@ describe('token-meter real Loader composition', () => {
       '    imagePatchPixels: 16',
       '    imageMaxTokens: 40',
     ])
-    expect(ctx.tokenMeter.imagePricing).toEqual({ patchPixels: 16, maxTokens: 40 })
-    const message = createUserMessage({
-      content: [{
-        type: 'image',
-        attachment: {
-          attachmentId: `sha256:${'d'.repeat(64)}` as never,
-          mediaType: 'image/jpeg',
-          bytes: 10,
-          width: 32,
-          height: 48,
-        },
-      }],
-      source: { kind: 'user' },
-    })
     // 2 * 3 patches + block and role overhead.
-    expect(ctx.tokenMeter.estimateMessage(message)).toBe(6 + 4 + 4)
+    expect(ctx.tokenMeter.estimateMessage(imageMessage(32, 48))).toBe(6 + 4 + 4)
+    expect(ctx.tokenMeter.estimateMessage(imageMessage(4000, 3000))).toBe(40 + 4 + 4)
   })
 })
