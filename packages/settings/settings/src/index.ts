@@ -76,7 +76,8 @@ export interface SettingsRegisterOptions<T> {
    * error naming the namespace and, for a schema failure, the failing path;
    * later writes and document changes then resolve as for any registered
    * namespace, which is how the stored section gets corrected without a
-   * restart. A `base` that fails by itself rejects the registration either way.
+   * restart. A `base` that fails by itself, judged as a `stored` value,
+   * rejects the registration either way.
    */
   invalidStored?: 'reject' | 'base'
 }
@@ -536,7 +537,16 @@ export abstract class SettingsProvider extends Service {
         return redacted === undefined ? structuredClone(value) : redactSecrets(schema, value).value
       }
       const base = detach(registration.base)
-      const detachedUser = detach(user)
+      let detachedUser: unknown
+      try {
+        detachedUser = detach(user)
+      } catch {
+        // The schema graph and the base layer redacted above, so only a stored
+        // section that does not fit the schema can throw here. It was already
+        // reported when it failed to resolve, and it cannot be redacted
+        // safely, so the redacted read describes it as "no user layer".
+        detachedUser = undefined
+      }
       return {
         ns: registration.ns,
         schema: redacted === undefined ? registration.schema.toJSON() : redactSchema(schema),
@@ -656,8 +666,11 @@ export abstract class SettingsProvider extends Service {
         throw new Error(`settings namespace "${ns}" registration was disposed before the queued ${verb} ran`)
       }
       // Every mode derives from the section as it stands NOW, at the front of
-      // the queue — never from whatever the caller last saw.
-      const current = this.section(ns) ?? {}
+      // the queue — never from whatever the caller last saw. A stored section
+      // that is not an object holds no keys to merge into or edit, so the
+      // write starts from an empty section and replaces it.
+      const stored = this.document[ns]
+      const current = isPlainObject(stored) ? stored : {}
       // The revision check belongs HERE, not at call time: the queue orders
       // writes but cannot tell a fresh writer from one holding a snapshot
       // that a predecessor already superseded.

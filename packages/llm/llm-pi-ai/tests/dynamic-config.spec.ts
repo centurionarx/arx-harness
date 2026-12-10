@@ -299,4 +299,40 @@ describe('request-level dynamic profiles', () => {
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'anthropic', 'openai'])
     expect(errors).toHaveLength(2)
   })
+
+  it('falls back to the entry routes when the stored section fails the schema, and applies the corrected document', async () => {
+    const dir = await home()
+    // A type error is judged by the section schema, before any route is
+    // resolved, so the whole stored section is left out: the entry route
+    // serves and the stored one does not.
+    await writeFile(join(dir, 'settings.yaml'), [
+      'llm-pi-ai:',
+      '  providers:',
+      '    deepseek: {}',
+      '    openai:',
+      '      defaultContextWindow: big',
+      '',
+    ].join('\n'))
+    const errors: string[] = []
+    const ctx = new Context()
+    cleanups.push(async () => {
+      await ctx.fiber.dispose()
+    })
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(FileSettingsProvider, { path: join(dir, 'settings.yaml'), watch: false })
+    await ctx.plugin(LlmPiAi, { providers: { groq: {} } })
+
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq'])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('$.providers.openai.defaultContextWindow')
+    expect(errors[0]).not.toContain('big')
+    // The namespace is registered, so a redacted read works and a write that
+    // replaces the section restores the stored routes without a restart.
+    expect(ctx.settings.describe({ redactSecrets: true }).map(entry => entry.ns)).toContain(NS)
+    await ctx.settings.replace(NS, { providers: { deepseek: {}, openai: {} } })
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq', 'deepseek', 'openai'])
+  })
 })

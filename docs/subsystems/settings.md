@@ -53,7 +53,8 @@ interface SettingsRegisterOptions<T> {
    * error naming the namespace and, for a schema failure, the failing path;
    * later writes and document changes then resolve as for any registered
    * namespace, which is how the stored section gets corrected without a
-   * restart. A `base` that fails by itself rejects the registration either way.
+   * restart. A `base` that fails by itself, judged as a `stored` value,
+   * rejects the registration either way.
    */
   invalidStored?: 'reject' | 'base'
 }

@@ -196,6 +196,39 @@ describe('registration', () => {
     expect(scope.get()).toBe(3)
   })
 
+  it('describes a namespace registered over its base layer, with and without redaction', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 'big' } } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
+    ctx.settings.register(settingsNamespace('workspace'), NestedSchema)
+
+    // A stored section that does not fit the schema cannot be redacted, so the
+    // redacted read omits it instead of failing for every namespace.
+    const redacted = ctx.settings.describe({ redactSecrets: true })
+    expect(redacted.map(entry => entry.ns)).toEqual(['ui-theme', 'workspace'])
+    expect(redacted[0]).not.toHaveProperty('user')
+    expect(redacted[0]!.value).toEqual({ theme: 'dark', fontSize: 14 })
+    expect(ctx.settings.describe()[0]!.user).toEqual({ fontSize: 'big' })
+  })
+
+  it.each([
+    ['replace', (ctx: Context, ns: SettingsNamespace) => ctx.settings.replace(ns, { theme: 'light' })],
+    ['update', (ctx: Context, ns: SettingsNamespace) => ctx.settings.update(ns, { theme: 'light' })],
+    ['mutate', (ctx: Context, ns: SettingsNamespace) => ctx.settings.mutate(ns, [{ op: 'set', path: ['theme'], value: 'light' }])],
+  ] as const)('corrects a stored section that is not an object through %s', async (_mode, write) => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx, provider } = await boot({ doc: { 'ui-theme': 'dark' } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const scope = ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
+
+    // A non-object section holds no keys to merge into or edit, so the write
+    // starts from an empty section and replaces it.
+    await write(ctx, ns)
+    expect(scope.get()).toEqual({ theme: 'light', fontSize: 14 })
+    expect(provider.doc['ui-theme']).toEqual({ theme: 'light' })
+  })
+
   it('still fails the registration when the base layer alone is invalid', async () => {
     const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 'big' } } })
     vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})

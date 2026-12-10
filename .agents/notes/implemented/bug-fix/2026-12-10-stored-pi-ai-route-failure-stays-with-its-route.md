@@ -19,6 +19,8 @@ On the headless CLI the only output was `NO_ADAPTER: no adapter registered for p
 - The owner's `validate` receives a `SettingsValueOrigin`: `write` for `update`, `replace`, and `mutate`, and `stored` for a section read at registration or publish. An owner that throws for both keeps the previous behavior.
 - The pi-ai adapter refuses only writes in `validate`. Its composition entry still resolves through `resolveProfiles`, so an unserviceable entry fails the plugin at load. Every later snapshot resolves through `resolveStoredProfiles`, route by route: a route that fails keeps the profile it last resolved to, or is absent from the route set when it has none, and the adapter logs an error naming the route and the reason.
 - A stored route that failed stays in the configurable-provider directory, because its settings address is where it is corrected.
+- `describe({ redactSecrets: true })` omits the `user` layer of a stored section that does not fit the schema instead of failing, and a write over a stored section that is not an object starts from an empty section. A namespace registered over its base would otherwise fail every redacted read, which the API proxy performs for `settings.describe` and before each wire write to any namespace, and could not be corrected by a write.
+- `resolveProfile` refuses an `apiKeyEnv` that is not a reference name without quoting it, because the resolution message of a stored profile reaches the log.
 
 ## Alternatives considered
 
@@ -32,8 +34,10 @@ On the headless CLI the only output was `NO_ADAPTER: no adapter registered for p
 
 ## Consequences
 
-- One stored route that stops resolving no longer affects the other routes, at startup or after an external edit.
-- A write to the namespace is still judged as one set, so it is refused, naming the failed route, until that route's stored profile is corrected or removed. This is where a configuration surface shows the reason.
+- One stored route that the section schema admits and that stops resolving no longer affects the other routes, at startup or after an external edit.
+- The profile a failed route keeps is the one from the snapshot published before it, held in memory. A snapshot published without the route, including an empty document read while an editor rewrites the file in place, discards it, and the route is then not registered until its stored profile is corrected.
+- A type error in one stored route fails the section schema, which judges the whole document: the adapter runs on its composition entry, at startup, or keeps its last good value, after an external edit, until the section is corrected. The seam error names the failing path.
+- A write to the namespace is still judged as one set, so it is refused until the failed route's stored profile is corrected or removed. The in-process rejection names the route; the API proxy replaces it with a value-free message, so a configuration surface does not show the reason.
 - The reason for a failed stored route reaches only the log. The shipped profiles mount no log exporter, and a request for that route gets `NO_ADAPTER` naming the route.
-- The pi-ai error line carries the resolution message, which quotes route keys, model ids, field names, and an invalid `apiKeyEnv` reference name. The settings seam's own line carries only the namespace and the schema path.
-- The [seam tests](../../../../packages/settings/settings/tests/settings.spec.ts) pin both `invalidStored` values, the origin passed to `validate`, and the `installSettingsSection` repair path. The [adapter composition tests](../../../../packages/llm/llm-pi-ai/tests/loader-composition.spec.ts) pin startup with a failed stored route beside a valid one and an external edit that breaks a serving route.
+- The pi-ai error line carries the resolution message, which quotes route keys, model ids, and field names. The settings seam's own line carries only the namespace and the schema path, so an owner `validate` failure at registration is reported without its cause.
+- The [seam tests](../../../../packages/settings/settings/tests/settings.spec.ts) pin both `invalidStored` values, the origin passed to `validate`, redacted `describe`, writes over a non-object section, and the `installSettingsSection` repair path. An [API proxy test](../../../../packages/host/apiproxy/tests/api-proxy-config.spec.ts) pins `describe` and a correcting write over the wire. The [adapter composition tests](../../../../packages/llm/llm-pi-ai/tests/loader-composition.spec.ts) pin startup with a failed stored route beside a valid one and an external edit that breaks a serving route.
