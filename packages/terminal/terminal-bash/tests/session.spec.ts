@@ -1124,9 +1124,14 @@ describe('LocalPtySession readiness and output', () => {
     expect(await session.signal('SIGINT')).toEqual({ delivered: true, targetPgid: 701 })
     // dash prints no prompt marker after the interrupted command.
     inspector.pgid = 700
-    const inside = session.startSend({ text: 'echo hi', submit: true })
+    const server = session.startSend({ text: 'python3 -m http.server', submit: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    // A new group started inside the nested shell after the signal is not a
+    // PROMPT_COMMAND child of the outer bash.
+    inspector.pgid = 702
     await vi.advanceTimersByTimeAsync(100)
-    expect((await inside.done).waitReason).toBe('inferred_idle')
+    expect((await server.done).waitReason).toBe('inferred_idle')
   })
 
   it('waits for the post-signal prompt while a new group runs before it', async () => {

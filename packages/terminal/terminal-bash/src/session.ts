@@ -32,6 +32,7 @@ const SIGNAL_CHARACTERS = /[\x03\x1a\x1c]/
 /** A prompt bash owes after a foreground signal; see `LocalPtySession.signalPrompt`. */
 interface SignalPrompt {
   readonly knownGroups: Set<number>
+  targetPgid: number | undefined
 }
 
 function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
@@ -309,7 +310,7 @@ export class LocalPtySession implements TerminalBackendSession {
     try {
       if (this.active !== operation || this.closing || this.interrupting === operation) return
       operation.setInitialForeground(foreground)
-      if (foreground !== undefined) this.foregroundGroups.add(foreground.processGroupId)
+      if (foreground !== undefined) this.observeForeground(foreground.processGroupId)
       const input = `${request.text}${request.submit ? '\r' : ''}`
       if (input.length > 0 && !operation.cancelRequested) {
         this.resetReadinessEvidence()
@@ -501,7 +502,7 @@ export class LocalPtySession implements TerminalBackendSession {
       }
       const foreground = await this.terminal.inspectForeground()
       if (this.active !== operation || this.closing || this.interrupting === operation) return
-      if (foreground !== undefined) this.foregroundGroups.add(foreground.processGroupId)
+      if (foreground !== undefined) this.observeForeground(foreground.processGroupId)
       const idleFor = Date.now() - this.lastOutputAt
       if (this.promptSeen && foreground !== undefined && this.shellPgid === undefined) {
         this.shellPgid = foreground.processGroupId
@@ -527,9 +528,9 @@ export class LocalPtySession implements TerminalBackendSession {
       // Until the post-signal prompt, the shell's group or a group first seen
       // after the signal (a PROMPT_COMMAND child) means bash is still finishing
       // the interrupted command and has not read submitted input; only the
-      // prompt or the timeout settles the send. A group known before the signal,
-      // such as a surviving signalled child or an enclosing nested shell, keeps
-      // the silence fallback.
+      // prompt or the timeout settles the send. A surviving signalled child keeps
+      // the silence fallback, and observeForeground drops the owed prompt once
+      // an enclosing nested shell regains the foreground.
       const owed = this.signalPrompt
       const awaitingSignalPrompt = owed !== undefined && foreground !== undefined
         && (foreground.processGroupId === this.shellPgid || !owed.knownGroups.has(foreground.processGroupId))
@@ -625,19 +626,40 @@ export class LocalPtySession implements TerminalBackendSession {
    */
   private expectSignalPrompt(): SignalPrompt | undefined {
     if (this.config.shellDialect !== 'bash') return undefined
-    this.signalPrompt = { knownGroups: new Set(this.foregroundGroups) }
+    this.signalPrompt = { knownGroups: new Set(this.foregroundGroups), targetPgid: undefined }
     return this.signalPrompt
   }
 
   /**
    * Attach the signalled group to its owed-prompt record. A signal to the
    * shell's own group owes no prompt of its own: interactive bash ignores
-   * SIGTERM, SIGTSTP, and SIGQUIT and prints no prompt for them.
+   * SIGTERM, SIGTSTP, and SIGQUIT and prints no prompt for them, and after
+   * SIGINT it redraws its prompt at once unless a builtin was running; the
+   * [Agent Note](../../../../.agents/notes/implemented/bug-fix/2026-12-10-post-signal-silence-waits-for-the-shell-prompt.md)
+   * records that accepted gap.
    */
   private settleSignalTarget(owed: SignalPrompt | undefined, previous: SignalPrompt | undefined, targetPgid: number): void {
     if (owed === undefined) return
-    if (targetPgid === this.shellPgid) this.withdrawSignalPrompt(owed, previous)
-    else owed.knownGroups.add(targetPgid)
+    if (targetPgid === this.shellPgid) {
+      this.withdrawSignalPrompt(owed, previous)
+      return
+    }
+    owed.targetPgid = targetPgid
+    owed.knownGroups.add(targetPgid)
+  }
+
+  /**
+   * Record a group observed owning the foreground. A group known before the
+   * owed prompt's signal that is neither the shell's nor the signalled one is
+   * an enclosing nested shell that regained the terminal, so bash's prompt is
+   * not near and the owed prompt is dropped.
+   */
+  private observeForeground(group: number): void {
+    this.foregroundGroups.add(group)
+    const owed = this.signalPrompt
+    if (owed !== undefined && group !== this.shellPgid && group !== owed.targetPgid && owed.knownGroups.has(group)) {
+      this.signalPrompt = undefined
+    }
   }
 
   /** Restore the previous owed prompt unless a prompt marker already cleared this one. */
