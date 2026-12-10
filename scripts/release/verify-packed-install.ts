@@ -14,6 +14,12 @@
  * What this proves is that `files` selected a complete payload and that the
  * published dependency ranges resolve. A workspace link or a stale `lib/` in the
  * checkout cannot stand in for a missing file here.
+ *
+ * External dependencies resolve against the registry as it stood
+ * {@link REGISTRY_SETTLE_MS} before the install, not against the lockfile, so a
+ * broken external release still fails this check while a release that the
+ * registry has not finished propagating does not
+ * ([rationale](../../.agents/notes/implemented/bug-fix/2026-12-10-packed-install-ignores-unsettled-releases.md)).
  */
 
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -41,6 +47,32 @@ function consumerEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
   environment.ARX_AGENTS_HOME = resolve(consumerRoot, '.agents')
   environment.ARX_TELEMETRY_DISABLED = '1'
   return environment
+}
+
+/**
+ * How long a registry publication must be visible before the packed install
+ * resolves it. The npm registry lists a new version in its metadata before every
+ * mirror serves the tarball; for minutes after a publish, an install that picks
+ * the new version can fail with E404. One hour exceeds that propagation delay
+ * with margin and delays a broken external release's failure by at most an hour.
+ */
+export const REGISTRY_SETTLE_MS = 60 * 60 * 1000
+
+/**
+ * Arguments for the consumer's `npm install`.
+ *
+ * Optional dependencies are omitted: the Landlock platform packages behind them
+ * need a musl toolchain and one build per architecture, and a consumer that
+ * cannot install them must still start — which is what optional means here.
+ * Their entry package is a plain dependency of arx-sandbox-local, so its tarball
+ * is supplied through --from. `--before` excludes every registry version
+ * published within {@link REGISTRY_SETTLE_MS} of `now`.
+ * @param now - the install time.
+ * @returns The npm arguments, starting with `install`.
+ */
+export function consumerInstallArguments(now: Date): string[] {
+  const before = new Date(now.getTime() - REGISTRY_SETTLE_MS).toISOString()
+  return ['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional', `--before=${before}`]
 }
 
 /**
@@ -99,13 +131,7 @@ function main(): void {
 
     const environment = consumerEnvironment(consumerRoot)
     console.log(`release verify-packed-install: installing ${String(packed.size)} tarball(s) into ${consumerRoot}`)
-    // Optional dependencies are omitted: the Landlock platform packages behind
-    // them need a musl toolchain and one build per architecture, and a consumer
-    // that cannot install them must still start — which is what optional means
-    // here. Their entry package is a plain dependency of arx-sandbox-local, so
-    // its tarball is supplied through --from.
-    capture('npm', ['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'],
-      { cwd: consumerRoot, env: environment })
+    capture('npm', consumerInstallArguments(new Date()), { cwd: consumerRoot, env: environment })
 
     const bin = join(consumerRoot, 'node_modules', ...entry.packageName.split('/'), entry.binPath)
     const version = capture(process.execPath, [bin, '--version'], { cwd: consumerRoot, env: environment })
