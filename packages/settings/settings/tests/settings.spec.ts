@@ -203,7 +203,7 @@ describe('registration', () => {
     ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
     ctx.settings.register(settingsNamespace('workspace'), NestedSchema)
 
-    // A stored section that does not fit the schema cannot be redacted, so the
+    // A stored section incompatible with the schema cannot be redacted, so the
     // redacted read omits it instead of failing for every namespace.
     const redacted = ctx.settings.describe({ redactSecrets: true })
     expect(redacted.map(entry => entry.ns)).toEqual(['ui-theme', 'workspace'])
@@ -227,6 +227,19 @@ describe('registration', () => {
     await write(ctx, ns)
     expect(scope.get()).toEqual({ theme: 'light', fontSize: 14 })
     expect(provider.doc['ui-theme']).toEqual({ theme: 'light' })
+  })
+
+  it('counts an empty replacement of a stored section that is not an object as a document change', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx, provider } = await boot({ doc: { 'ui-theme': 'dark' } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
+    const documents: [string, number][] = []
+    ctx.on('settings/document-updated', (updated, revision) => { documents.push([String(updated), revision]) })
+
+    await ctx.settings.replace(ns, {})
+    expect(provider.doc['ui-theme']).toEqual({})
+    expect(documents).toEqual([['ui-theme', 1]])
   })
 
   it('still fails the registration when the base layer alone is invalid', async () => {

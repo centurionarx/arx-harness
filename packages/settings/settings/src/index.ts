@@ -114,9 +114,11 @@ export interface SettingsDescriptor {
 export interface SettingsDescribeOptions {
   /**
    * Strip secret fields and undeclared keys from every data layer, sanitize
-   * schema defaults, and enumerate secret slots. Unsupported schemas or
-   * incompatible data reject with value-free errors. Every wire consumer MUST
-   * enable this; verbatim descriptors are for trusted same-process callers only.
+   * schema defaults, and enumerate secret slots. An unsupported schema, and a
+   * resolved value or `base` incompatible with the schema, reject with
+   * value-free errors; an incompatible stored `user` layer is omitted from the
+   * descriptor. Every wire consumer MUST enable this; verbatim descriptors are
+   * for trusted same-process callers only.
    */
   redactSecrets?: boolean
 }
@@ -514,8 +516,11 @@ export abstract class SettingsProvider extends Service {
    * Describe every registered namespace for configuration surfaces, including
    * the composition `base` and raw user layers so a form can mark which fields
    * the user overrode (presence in `user`) and what a reset returns to.
-   * Redacted reads reject unsupported schemas, recursive graphs and incompatible
-   * data without quoting schema text or values; they never run schema callbacks.
+   * Redacted reads reject unsupported schemas, recursive graphs, and a resolved
+   * value or `base` incompatible with the schema, without quoting schema text
+   * or values. A stored `user` layer incompatible with the schema is omitted,
+   * so an absent `user` means either no stored section or one that redaction
+   * cannot project. Redacted reads never run schema callbacks.
    * @param options - redaction switch; wire surfaces must redact.
    * @returns one descriptor per registered namespace, in registration order.
    */
@@ -542,7 +547,7 @@ export abstract class SettingsProvider extends Service {
         detachedUser = detach(user)
       } catch {
         // The schema graph and the base layer redacted above, so only a stored
-        // section that does not fit the schema can throw here. It was already
+        // section incompatible with the schema can throw here. It was already
         // reported when it failed to resolve, and it cannot be redacted
         // safely, so the redacted read describes it as "no user layer".
         detachedUser = undefined
@@ -691,7 +696,7 @@ export abstract class SettingsProvider extends Service {
       // TODO(settings-replacement-resync): Re-resolve any replacement registration
       // from this persisted section so an old in-flight write cannot leave it stale.
       if (this.registrations.get(ns) === registration && !this.isStopped()) {
-        this.bumpRevision(registration, current, section)
+        this.bumpRevision(registration, stored, section)
         this.commit(registration, next, 'update')
       }
     })

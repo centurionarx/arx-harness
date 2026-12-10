@@ -45,10 +45,6 @@ afterEach(async () => {
 })
 
 /**
- * Boot the dormant composition: a bare `llm-pi-ai` row with no config at all.
- * @param settings - the settings document on disk before the composition loads.
- */
-/**
  * Replaces a watched document in one rename. The watcher never observes the
  * empty document a truncating write passes through, which matters to a test
  * whose expectation depends on the snapshot observed before the new one.
@@ -59,6 +55,10 @@ async function replaceDocument(path: string, lines: readonly string[]): Promise<
   await rename(staged, path)
 }
 
+/**
+ * Boot the dormant composition: a bare `llm-pi-ai` row with no config at all.
+ * @param settings - the settings document on disk before the composition loads.
+ */
 async function loadComposition(settings = '# personal settings\n'): Promise<{ ctx: Context; settingsPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'arx-pi-composition-'))
   const settingsPath = join(root, 'settings.yaml')
@@ -189,7 +189,8 @@ describe('llm-pi-ai real dormant composition', () => {
     expect(errors.at(-1)).toContain('keeps its last serviceable profile')
     expect(errors.at(-1)).toContain('retired-model')
 
-    // The corrected document returns the route to what is stored.
+    // The next document is resolved as stored: the route it no longer names
+    // loses its last serviceable profile.
     await replaceDocument(settingsPath, ['llm-pi-ai:', '  providers:', '    openai: {}', ''])
     await vi.waitFor(() => {
       expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])

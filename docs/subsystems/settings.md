@@ -106,7 +106,7 @@ interface SettingsScope<T> {
 
 ## Descriptors
 
-`describe()` returns a Schemastery uid/refs envelope, the resolved value, and detached `base`/`user` layers for each registered namespace. Every wire consumer must request `describe({ redactSecrets: true })`: it removes secret fields and undeclared keys from all three layers, sanitizes schema defaults and metadata without serializing callbacks, and enumerates `{path, set}` slots for write-only inputs. Unsupported schemas or incompatible data reject with value-free errors rather than returning a partial unsafe descriptor. Verbatim descriptors are reserved for trusted same-process callers.
+`describe()` returns a Schemastery uid/refs envelope, the resolved value, and detached `base`/`user` layers for each registered namespace. Every wire consumer must request `describe({ redactSecrets: true })`: it removes secret fields and undeclared keys from all three layers, sanitizes schema defaults and metadata without serializing callbacks, and enumerates `{path, set}` slots for write-only inputs. An unsupported schema, and a resolved value or `base` incompatible with the schema, reject with value-free errors rather than returning unsafe data; an incompatible stored `user` layer is omitted from that namespace's descriptor. Verbatim descriptors are reserved for trusted same-process callers.
 
 ```ts type-equiv
 /** One registered namespace as surfaced to configuration UIs. */
@@ -156,9 +156,11 @@ type SettingsPathOp =
 interface SettingsDescribeOptions {
   /**
    * Strip secret fields and undeclared keys from every data layer, sanitize
-   * schema defaults, and enumerate secret slots. Unsupported schemas or
-   * incompatible data reject with value-free errors. Every wire consumer MUST
-   * enable this; verbatim descriptors are for trusted same-process callers only.
+   * schema defaults, and enumerate secret slots. An unsupported schema, and a
+   * resolved value or `base` incompatible with the schema, reject with
+   * value-free errors; an incompatible stored `user` layer is omitted from the
+   * descriptor. Every wire consumer MUST enable this; verbatim descriptors are
+   * for trusted same-process callers only.
    */
   redactSecrets?: boolean
 }
@@ -214,8 +216,11 @@ register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptio
  * Describe every registered namespace for configuration surfaces, including
  * the composition `base` and raw user layers so a form can mark which fields
  * the user overrode (presence in `user`) and what a reset returns to.
- * Redacted reads reject unsupported schemas, recursive graphs and incompatible
- * data without quoting schema text or values; they never run schema callbacks.
+ * Redacted reads reject unsupported schemas, recursive graphs, and a resolved
+ * value or `base` incompatible with the schema, without quoting schema text
+ * or values. A stored `user` layer incompatible with the schema is omitted,
+ * so an absent `user` means either no stored section or one that redaction
+ * cannot project. Redacted reads never run schema callbacks.
  * @param options - redaction switch; wire surfaces must redact.
  * @returns one descriptor per registered namespace, in registration order.
  */

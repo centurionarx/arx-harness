@@ -338,8 +338,9 @@ export const Config: z<Config> = z.object({
 /**
  * Reject a section this adapter could not serve. The settings namespace's
  * validator calls it for a write, so an unserviceable profile is refused where
- * it is *written* — `settings.mutate` answers `settings-rejected` with the
- * offending route and model named — instead of being stored. A section already
+ * it is *written* — the in-process rejection names the offending route and
+ * model, and the API proxy answers `settings-rejected` with a value-free
+ * message — instead of being stored. A section already
  * stored goes through {@link resolveStoredProfiles} instead. It stays a
  * validator rather than a schema transform because the schema is also the
  * shape a configuration surface renders and the value an absent section
