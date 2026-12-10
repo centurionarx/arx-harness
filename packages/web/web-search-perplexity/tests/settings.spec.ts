@@ -237,6 +237,19 @@ describe('web-search-perplexity settings section', () => {
     expect(available(bench)).toBe(false)
   })
 
+  it('keeps a credential typed into the reference field out of a redacted settings read', async () => {
+    const pasted = 'sk-fixture-private-value'
+    const bench = await boot({ baseURL: 'https://composed.test' }, { settings: true })
+    const describe = () => bench.ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
+    await bench.ctx.settings.update(NS, { apiKeyEnv: pasted })
+    expect(describe()?.value).toEqual({ baseURL: 'https://composed.test' })
+    expect(describe()?.user).toEqual({})
+    expect(JSON.stringify(describe())).not.toContain(pasted)
+    // A reference name is not a secret and is still described.
+    await bench.ctx.settings.update(NS, { apiKeyEnv: 'ALT_KEY' })
+    expect(describe()?.user).toEqual({ apiKeyEnv: 'ALT_KEY' })
+  })
+
   it('warns and lets the launch environment answer while the store fails', async () => {
     process.env[ENV] = 'from-env'
     const ctx = new Context()

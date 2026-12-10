@@ -57,10 +57,25 @@ interface SettingsRegisterOptions<T> {
    * rejects the registration either way.
    */
   invalidStored?: 'reject' | 'base'
+  /**
+   * Dicts, as key paths from the section root through object fields, whose
+   * entries the owner serves independently: one entry being unusable does not
+   * change what the owner does with the others. A stored section that fails
+   * the schema inside an entry of such a dict resolves without that entry
+   * deciding the whole section. The failing entry takes the value it last
+   * resolved to, which at registration is the value the composition `base`
+   * alone gives it, or is left out when it has none; the removal covers the
+   * entry's `base` fields too, so a partly applied entry never resolves. An
+   * error names the entry and the failing path, never a value. A schema
+   * failure outside every such entry, a `validate` failure, and every failure
+   * of a write are judged for the whole section, as without this option. A
+   * path that does not lead to a dict in the schema rejects the registration.
+   */
+  independentEntries?: readonly (readonly string[])[]
 }
 ```
 
-`validate` runs after the schema admits a value, so it sees defaults and the composition base exactly as the owner will. Its `origin` argument is `write` for `update`, `replace`, and `mutate` and `stored` for a section read at registration or publish. `arx-llm-pi-ai` uses it to refuse a provider profile it could not serve at the write that produced it, and admits a stored section so that it can serve the routes that resolve. `invalidStored: 'base'` is what `installSettingsSection` passes: a consumer whose stored section fails at attach runs on its composition entry with the namespace registered, so a write or a corrected document reaches it.
+`validate` runs after the schema admits a value, so it sees defaults and the composition base exactly as the owner will. Its `origin` argument is `write` for `update`, `replace`, and `mutate` and `stored` for a section read at registration or publish. `arx-llm-pi-ai` uses it to refuse a provider profile it could not serve at the write that produced it, and admits a stored section so that it can serve the routes that resolve. `invalidStored: 'base'` is what `installSettingsSection` passes: a consumer whose stored section fails at attach runs on its composition entry with the namespace registered, so a write or a corrected document reaches it. `independentEntries` narrows a stored schema failure from the section to one dict entry; `arx-llm-pi-ai` declares its `providers` dict, so a stored route with a field of the wrong type is set aside while the other stored routes resolve.
 
 `applies` is a UI hint, not a mechanism: a `restart` owner simply never watches, so its value is read once at construction and configuration surfaces can badge the pending change.
 
@@ -158,9 +173,12 @@ interface SettingsDescribeOptions {
    * Strip secret fields and undeclared keys from every data layer, sanitize
    * schema defaults, and enumerate secret slots. An unsupported schema, and a
    * resolved value or `base` incompatible with the schema, reject with
-   * value-free errors; an incompatible stored `user` layer is omitted from the
-   * descriptor. Every wire consumer MUST enable this; verbatim descriptors are
-   * for trusted same-process callers only.
+   * value-free errors; an incompatible stored `user` layer is described without
+   * the independent entries the last stored resolution set aside, and omitted
+   * from the descriptor when it is incompatible even then. A `credential-ref`
+   * string outside the reference-name grammar is omitted from every layer.
+   * Every wire consumer MUST enable this; verbatim descriptors are for trusted
+   * same-process callers only.
    */
   redactSecrets?: boolean
 }
@@ -207,7 +225,8 @@ prepareDocument(): Promise<string | undefined>
  * @param ns - unique namespace; duplicate registration fails loud.
  * @param schema - schemastery schema resolving this namespace's value.
  * @param options - composition `base` layer, effect timing, owner check,
- *   and the disposition of an invalid stored section.
+ *   the disposition of an invalid stored section, and the dicts whose
+ *   stored entries fail one at a time.
  * @returns the owner scope for reads, observation, and updates.
  */
 register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptions<T>): SettingsScope<T>
@@ -218,9 +237,11 @@ register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptio
  * the user overrode (presence in `user`) and what a reset returns to.
  * Redacted reads reject unsupported schemas, recursive graphs, and a resolved
  * value or `base` incompatible with the schema, without quoting schema text
- * or values. A stored `user` layer incompatible with the schema is omitted,
- * so an absent `user` means either no stored section or one that redaction
- * cannot project. Redacted reads never run schema callbacks.
+ * or values. A stored `user` layer incompatible with the schema is described
+ * without the independent entries its resolution set aside, and omitted when
+ * it is incompatible even then, so an absent `user` means either no stored
+ * section or one that redaction cannot project. Redacted reads never run
+ * schema callbacks.
  * @param options - redaction switch; wire surfaces must redact.
  * @returns one descriptor per registered namespace, in registration order.
  */

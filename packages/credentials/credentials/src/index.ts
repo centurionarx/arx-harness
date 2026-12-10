@@ -22,10 +22,14 @@ const KEY_SEGMENT_PATTERN = /^[a-z][a-z0-9-]*$/
  * Brand a raw string as a {@link CredentialRef}.
  * @param value - candidate reference; a POSIX shell identifier such as `DEEPSEEK_API_KEY`.
  * @returns the branded reference.
+ * @throws TypeError when the value is outside the reference grammar. The
+ *   message omits the value: a string typed where a reference name belongs
+ *   can be the credential itself, and this message reaches logs and wire
+ *   diagnostics.
  */
 export function credentialRef(value: string): CredentialRef {
   if (!isCredentialRefName(value)) {
-    throw new TypeError(`credential ref "${value}" must match ${String(REF_PATTERN)}`)
+    throw new TypeError(`credential ref must match ${String(REF_PATTERN)}; the rejected value is omitted because it may be a credential`)
   }
   return value as CredentialRef
 }

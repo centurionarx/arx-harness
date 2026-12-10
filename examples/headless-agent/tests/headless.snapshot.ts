@@ -579,7 +579,15 @@ describe('headless stream-json snapshots', () => {
     expect(normalized).not.toContain('ByteString')
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
-  it('answers through a valid stored route while another stored route cannot be served', async () => {
+  it.each([
+    // What a pi-ai catalog update leaves behind: the override names a model
+    // the installed catalog does not describe.
+    ['cannot be served', ['      modelOverrides:', '        retired-model:', '          contextWindow: 100000']],
+    // What a hand edit leaves behind: a number field holding a word.
+    ['has a field of the wrong type', ['      defaultContextWindow: big']],
+  ])('answers through a valid stored route while another stored route %s', async (_defect, openaiProfile) => {
+    // One expected transcript serves both defects: the route the prompt is
+    // sent to answers the same way whichever way the other stored route fails.
     const streamExpected = join(storedRouteScenarioDir, 'stream-json.expected.jsonl')
     let runCwd = ''
     const result = await runLoaderSmoke({
@@ -597,9 +605,8 @@ describe('headless stream-json snapshots', () => {
       },
       prepare: async (cwd) => {
         runCwd = cwd
-        // The settings document as a pi-ai catalog update leaves it: the
-        // `openai` override names a model the installed catalog does not
-        // describe, beside the declared route the prompt is sent to.
+        // The settings document holds the `openai` route that fails beside
+        // the declared route the prompt is sent to.
         await mkdir(join(cwd, '.arx'), { recursive: true })
         await writeFile(join(cwd, '.arx', 'settings.yaml'), [
           'llm-pi-ai:',
@@ -618,9 +625,7 @@ describe('headless stream-json snapshots', () => {
           '            off:',
           '            high: high',
           '    openai:',
-          '      modelOverrides:',
-          '        retired-model:',
-          '          contextWindow: 100000',
+          ...openaiProfile,
           '',
         ].join('\n'))
       },

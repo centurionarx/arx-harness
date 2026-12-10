@@ -408,6 +408,30 @@ describe('settings domain', () => {
     expect(ctx.settings.get(NS)).toEqual({ apiKeyEnv: 'DEEPSEEK_API_KEY', baseURL: 'https://user' })
   })
 
+  it('keeps a credential stored in a reference field out of the wire descriptor', async () => {
+    const pasted = 'sk-fixture-private-value'
+    const routes = settingsNamespace('llm-routes')
+    const ctx = await harness({ settings: {
+      doc: { 'llm-routes': { providers: {
+        openai: { apiKeyEnv: pasted, baseURL: 'https://user' },
+        anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY' },
+      } } },
+    } })
+    ctx.settings.register(routes, z.object({
+      providers: z.dict(z.object({ apiKeyEnv: z.string().role('credential-ref'), baseURL: z.string() })),
+    }))
+    const api = createApiProxy(ctx, DEFAULTS)
+
+    const view = expectOk(await api.settings.describe(request({}))).namespaces[0]!
+    // The field names where a credential is stored. A value that cannot be
+    // such a name is left out of every layer, so a client never receives it
+    // and never sends it back as a reference to describe.
+    const expected = { providers: { openai: { baseURL: 'https://user' }, anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY' } } }
+    expect(view.value).toEqual(expected)
+    expect(view.user).toEqual(expected)
+    expect(JSON.stringify(view)).not.toContain(pasted)
+  })
+
   it('describes layered redacted namespaces with their secret slots', async () => {
     const ctx = await harness({ settings: {
       doc: { 'llm-deepseek': { apiKey: 'user-secret', baseURL: 'https://user' } },

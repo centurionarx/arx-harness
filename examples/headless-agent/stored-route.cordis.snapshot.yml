@@ -1,8 +1,9 @@
 # Keyless stored-route composition: the adapter mounts with no entry routes, so
 # every route comes from the `llm-pi-ai` section of the isolated run home's
 # settings document. The snapshot scenario stores a declared route beside a
-# catalog route whose override names a model the installed catalog does not
-# describe, and pins that the declared route still answers the prompt.
+# catalog route that fails, once through an override naming a model the
+# installed catalog does not describe and once through a field of the wrong
+# type, and pins that the declared route still answers the prompt.
 - id: base
   name: '@arx-ai/cordis-plugin-include'
   config:

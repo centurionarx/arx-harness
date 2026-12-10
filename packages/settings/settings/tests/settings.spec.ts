@@ -842,6 +842,230 @@ describe('watch', () => {
   })
 })
 
+describe('independent stored entries', () => {
+  interface RouteConfig {
+    routes: Record<string, { url: string; limit: number }>
+    retries: number
+  }
+
+  const RouteSchema: z<RouteConfig> = z.object({
+    routes: z.dict(z.object({ url: z.string().default('https://default'), limit: z.number().default(1) })),
+    retries: z.number().default(3),
+  })
+  const NS = settingsNamespace('router')
+  const routes = [['routes']] as const
+
+  function errorsOf(ctx: Context): string[] {
+    const messages: string[] = []
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      messages.push(args.join(' '))
+    })
+    return messages
+  }
+
+  it('leaves out only the stored entry that fails the schema at registration', async () => {
+    const { ctx } = await boot({ doc: { router: { routes: { a: { limit: 5 }, b: { limit: 'fixture-private-value' } }, retries: 9 } } })
+    const errors = errorsOf(ctx)
+    const scope = ctx.settings.register(NS, RouteSchema, { independentEntries: routes })
+
+    expect(scope.get()).toEqual({ routes: { a: { url: 'https://default', limit: 5 } }, retries: 9 })
+    // One diagnostic, naming the entry and the failing path and no value.
+    expect(errors).toEqual([
+      'settings: the stored "%s" entry at %s is invalid at %s and %s until a write or a document change corrects it'
+      + ' router $.routes.b $.routes.b.limit is left out',
+    ])
+  })
+
+  it('resolves a failing stored entry from the composition base at registration', async () => {
+    const { ctx } = await boot({ doc: { router: { routes: { a: { url: 'https://stored', limit: 'big' }, b: 7 } } } })
+    const errors = errorsOf(ctx)
+    const scope = ctx.settings.register(NS, RouteSchema, {
+      base: { routes: { a: { url: 'https://composed', limit: 2 } } },
+      independentEntries: routes,
+    })
+
+    // The entry takes what the composition layer alone resolves to: no stored
+    // field of it applies, including the ones that were valid.
+    expect(scope.get()).toEqual({ routes: { a: { url: 'https://composed', limit: 2 } }, retries: 3 })
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('$.routes.a $.routes.a.limit resolves from its composition defaults')
+    // An entry that is not an object fails at the entry itself.
+    expect(errors[1]).toContain('$.routes.b $.routes.b is left out')
+  })
+
+  it('keeps a failing entry on its last good value, and drops it once the document does', async () => {
+    const { ctx, provider } = await boot({ doc: { router: { routes: { a: { limit: 5 }, b: { limit: 6 } } } } })
+    const errors = errorsOf(ctx)
+    const scope = ctx.settings.register(NS, RouteSchema, { independentEntries: routes })
+    const revision = (): number => ctx.settings.describe()[0]!.revision
+
+    provider.pushExternal({ router: { routes: { a: { limit: 'big' }, b: { limit: 7 }, c: { limit: 'big' } } } })
+    // `a` keeps what it last resolved to, `c` never resolved, and `b` commits.
+    expect(scope.get().routes).toEqual({
+      a: { url: 'https://default', limit: 5 },
+      b: { url: 'https://default', limit: 7 },
+    })
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('$.routes.a $.routes.a.limit keeps its last good value')
+    expect(errors[1]).toContain('$.routes.c $.routes.c.limit is left out')
+    // The stored section changed, so configuration surfaces are told to re-read it.
+    expect(revision()).toBe(1)
+
+    // Removing the entry from the document removes it: the last good value
+    // stands in for a failing entry, not for an absent one.
+    provider.pushExternal({ router: { routes: { b: { limit: 7 } } } })
+    expect(scope.get().routes).toEqual({ b: { url: 'https://default', limit: 7 } })
+    expect(errors).toHaveLength(2)
+  })
+
+  it('removes an entry whose previous value no longer resolves either', async () => {
+    // The resolved entry is a string and the stored one must be a number, so
+    // the value kept from the previous resolution cannot be resolved again.
+    const schema = z.object({
+      counts: z.dict(z.transform(z.number(), count => String(count))),
+    }) as unknown as z<{ counts: Record<string, string> }>
+    const { ctx, provider } = await boot({ doc: { router: { counts: { a: 1 } } } })
+    const errors = errorsOf(ctx)
+    const scope = ctx.settings.register(NS, schema, { independentEntries: [['counts']] })
+    expect(scope.get()).toEqual({ counts: { a: '1' } })
+
+    provider.pushExternal({ router: { counts: { a: 'many', b: 2 } } })
+    expect(scope.get()).toEqual({ counts: { b: '2' } })
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('$.counts.a $.counts.a is left out')
+  })
+
+  it('judges a failure outside every entry for the whole section', async () => {
+    const { ctx, provider } = await boot({ doc: { router: { routes: { a: { limit: 5 } } } } })
+    const errors = errorsOf(ctx)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const scope = ctx.settings.register(NS, RouteSchema, { independentEntries: routes })
+    const before = scope.get()
+
+    // A wrong-typed sibling field, the dict itself, and a section that is not
+    // an object all leave the last good value in place.
+    provider.pushExternal({ router: { routes: { a: { limit: 9 } }, retries: 'many' } })
+    provider.pushExternal({ router: { routes: 5 } })
+    provider.pushExternal({ router: 'routes' })
+    expect(scope.get()).toBe(before)
+    expect(errors).toEqual([])
+    expect(warn.mock.calls.map(call => call.at(-1))).toEqual([' at $.retries', ' at $.routes', ''])
+
+    // At registration the same failure rejects, or falls back to the base when asked to.
+    expect(() => ctx.settings.register(settingsNamespace('strict'), RouteSchema, { independentEntries: routes }))
+      .not.toThrow()
+    provider.doc = { lenient: { retries: 'many' } }
+    provider.pushExternal(provider.doc)
+    expect(() => ctx.settings.register(settingsNamespace('lenient'), RouteSchema, { independentEntries: routes }))
+      .toThrow(/retries/)
+    const lenient = ctx.settings.register(settingsNamespace('lenient'), RouteSchema, {
+      independentEntries: routes,
+      invalidStored: 'base',
+    })
+    expect(lenient.get()).toEqual({ routes: {}, retries: 3 })
+  })
+
+  it('judges a failure whose path names no stored entry for the whole section', async () => {
+    // A schema whose failure names an entry the candidate does not hold: the
+    // entry cannot be set aside, so the failure stands for the section.
+    const refusing = Object.assign(
+      () => {
+        throw Object.assign(new TypeError('refused'), { name: 'ValidationError', options: { path: ['routes', 'ghost', 'limit'] } })
+      },
+      { type: 'object', dict: { routes: { type: 'dict' } } },
+    ) as unknown as z<RouteConfig>
+    const { ctx } = await boot({ doc: { router: { routes: { a: {} } } } })
+    expect(() => ctx.settings.register(NS, refusing, { independentEntries: routes })).toThrow('refused')
+    // A failure that is not a schema validation error names no path at all.
+    const throwing = Object.assign(
+      () => {
+        throw new Error('schema callback failed')
+      },
+      { type: 'object', dict: { routes: { type: 'dict' } } },
+    ) as unknown as z<RouteConfig>
+    expect(() => ctx.settings.register(NS, throwing, { independentEntries: routes })).toThrow('schema callback failed')
+  })
+
+  it('leaves the owner check and every write judged whole', async () => {
+    const { ctx, provider } = await boot({ doc: { router: { routes: { a: { limit: 5 } } } } })
+    const errors = errorsOf(ctx)
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const scope = ctx.settings.register(NS, RouteSchema, {
+      independentEntries: routes,
+      validate: (value) => {
+        if (value.routes['forbidden'] !== undefined) throw new Error('router: route "forbidden" is not allowed')
+      },
+    })
+
+    // The owner check sees the entries that resolved. Its refusal keeps the
+    // whole last good value, so no entry is reported as set aside.
+    provider.pushExternal({ router: { routes: { a: { limit: 6 }, b: { limit: 'big' }, forbidden: {} } } })
+    expect(scope.get().routes).toEqual({ a: { url: 'https://default', limit: 5 } })
+    expect(errors).toEqual([])
+
+    // A write is refused whole while any entry of the section fails the schema.
+    provider.pushExternal({ router: { routes: { a: { limit: 6 }, b: { limit: 'big' } } } })
+    expect(scope.get().routes).toEqual({ a: { url: 'https://default', limit: 6 } })
+    await expect(scope.update({ routes: { a: { limit: 7 } } })).rejects.toThrow(/\$\.routes\.b\.limit/)
+    await ctx.settings.mutate(NS, [{ op: 'unset', path: ['routes', 'b'] }, { op: 'set', path: ['routes', 'a', 'limit'], value: 7 }])
+    expect(scope.get().routes).toEqual({ a: { url: 'https://default', limit: 7 } })
+  })
+
+  it('describes the stored layer without the entries set aside, under redaction only', async () => {
+    const stored = { routes: { a: { limit: 5 }, b: { limit: 'fixture-private-value' } } }
+    const { ctx, provider } = await boot({ doc: { router: stored, plain: { fontSize: 'big' } } })
+    errorsOf(ctx)
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const scope = ctx.settings.register(NS, RouteSchema, { independentEntries: routes })
+    ctx.settings.register(settingsNamespace('plain'), ThemeSchema, { invalidStored: 'base' })
+    const redacted = (): unknown => ctx.settings.describe({ redactSecrets: true })[0]!.user
+
+    // The entry that failed is the one redaction cannot project, so the layer
+    // is described without it; a same-process read stays verbatim.
+    expect(redacted()).toEqual({ routes: { a: { limit: 5 } } })
+    expect(ctx.settings.describe()[0]!.user).toEqual(stored)
+    // A namespace that declares no independent entries still loses the whole layer.
+    expect(ctx.settings.describe({ redactSecrets: true })[1]).not.toHaveProperty('user')
+
+    // A section that fails outside its entries sets none aside, so its layer has no projection.
+    provider.pushExternal({ router: { routes: { b: { limit: 'big' } }, retries: 'many' } })
+    expect(redacted()).toBeUndefined()
+    provider.pushExternal({ router: { routes: { a: { limit: 5 }, b: { limit: 'big' } } } })
+    expect(redacted()).toEqual({ routes: { a: { limit: 5 } } })
+
+    // A write resolves the section whole, so nothing stays set aside after it.
+    await scope.replace({ routes: { a: { limit: 8 } } })
+    expect(redacted()).toEqual({ routes: { a: { limit: 8 } } })
+  })
+
+  it.each([
+    ['a field that is not a dict', ['retries']],
+    ['a field the schema does not declare', ['missing', 'routes']],
+    ['a dict reached through another dict', ['routes', 'a']],
+  ])('rejects a registration that declares independent entries at %s', async (_label, path) => {
+    const { ctx } = await boot()
+    expect(() => ctx.settings.register(NS, RouteSchema, { independentEntries: [path] }))
+      .toThrow(/declares independent entries at .* which is not a dict reached through object fields/)
+    expect(ctx.settings.get(NS)).toBeUndefined()
+  })
+
+  it('reaches a consumer through installSettingsSection', async () => {
+    const { ctx } = await boot({ doc: { router: { routes: { a: { limit: 5 }, b: { limit: 'big' } } } } })
+    errorsOf(ctx)
+    let source: () => RouteConfig = () => ({ routes: {}, retries: 0 })
+    installSettingsSection(ctx, NS, RouteSchema, { routes: {}, retries: 2 }, {
+      setSource: (current) => {
+        source = current
+      },
+      onChange: () => {},
+      independentEntries: routes,
+    })
+    await vi.waitFor(() => {
+      expect(source()).toEqual({ routes: { a: { url: 'https://default', limit: 5 } }, retries: 2 })
+    })
+  })
+})
+
 describe('installSettingsSection', () => {
   const HelperSchema: z<{ theme: string }> = z.object({
     theme: z.string().default('default'),

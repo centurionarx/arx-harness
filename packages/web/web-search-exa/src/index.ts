@@ -57,7 +57,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   apiKey: z.string(),
-  apiKeyEnv: z.string(),
+  apiKeyEnv: z.string().role('credential-ref'),
   baseURL: z.string(),
   searchType: z.union(['auto', 'keyword', 'neural'] as const),
   numResults: z.number().step(1).min(1),

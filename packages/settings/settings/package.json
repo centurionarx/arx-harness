@@ -38,12 +38,14 @@
   "license": "MIT",
   "peerDependencies": {
     "@arx-ai/arx-brand": "workspace:^",
+    "@arx-ai/arx-credentials": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
     "@arx-ai/schemastery": "workspace:^"
   },
   "devDependencies": {
     "@arx-ai/arx-brand": "workspace:^",
+    "@arx-ai/arx-credentials": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
     "@arx-ai/schemastery": "workspace:^"

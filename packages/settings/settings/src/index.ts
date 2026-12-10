@@ -80,6 +80,21 @@ export interface SettingsRegisterOptions<T> {
    * rejects the registration either way.
    */
   invalidStored?: 'reject' | 'base'
+  /**
+   * Dicts, as key paths from the section root through object fields, whose
+   * entries the owner serves independently: one entry being unusable does not
+   * change what the owner does with the others. A stored section that fails
+   * the schema inside an entry of such a dict resolves without that entry
+   * deciding the whole section. The failing entry takes the value it last
+   * resolved to, which at registration is the value the composition `base`
+   * alone gives it, or is left out when it has none; the removal covers the
+   * entry's `base` fields too, so a partly applied entry never resolves. An
+   * error names the entry and the failing path, never a value. A schema
+   * failure outside every such entry, a `validate` failure, and every failure
+   * of a write are judged for the whole section, as without this option. A
+   * path that does not lead to a dict in the schema rejects the registration.
+   */
+  independentEntries?: readonly (readonly string[])[]
 }
 
 /** One registered namespace as surfaced to configuration UIs. */
@@ -116,9 +131,12 @@ export interface SettingsDescribeOptions {
    * Strip secret fields and undeclared keys from every data layer, sanitize
    * schema defaults, and enumerate secret slots. An unsupported schema, and a
    * resolved value or `base` incompatible with the schema, reject with
-   * value-free errors; an incompatible stored `user` layer is omitted from the
-   * descriptor. Every wire consumer MUST enable this; verbatim descriptors are
-   * for trusted same-process callers only.
+   * value-free errors; an incompatible stored `user` layer is described without
+   * the independent entries the last stored resolution set aside, and omitted
+   * from the descriptor when it is incompatible even then. A `credential-ref`
+   * string outside the reference-name grammar is omitted from every layer.
+   * Every wire consumer MUST enable this; verbatim descriptors are for trusted
+   * same-process callers only.
    */
   redactSecrets?: boolean
 }
@@ -337,12 +355,79 @@ function mergeLayers(under: unknown, over: unknown): unknown {
  *   `undefined` for a failure that is not a schema validation error.
  */
 function schemaFailurePath(error: unknown): string | undefined {
-  if (!(error instanceof TypeError) || error.name !== 'ValidationError') return undefined
-  const path = (error as TypeError & { options?: { path?: readonly PropertyKey[] } }).options?.path ?? []
-  return path.reduce<string>(
+  return schemaFailureKeys(error)?.reduce<string>(
     (prefix, segment) => typeof segment === 'string' ? `${prefix}.${segment}` : `${prefix}[${String(segment)}]`,
     '$',
   )
+}
+
+/**
+ * The keys leading to a schema failure, from the section root.
+ * @param error - the failure a namespace resolution threw.
+ * @returns the object keys and array indexes in order, or `undefined` for a
+ *   failure that is not a schema validation error.
+ */
+function schemaFailureKeys(error: unknown): readonly PropertyKey[] | undefined {
+  if (!(error instanceof TypeError) || error.name !== 'ValidationError') return undefined
+  return (error as TypeError & { options?: { path?: readonly PropertyKey[] } }).options?.path ?? []
+}
+
+/**
+ * The independent dict entry a stored schema failure falls inside.
+ * @param error - the failure the schema threw for the candidate.
+ * @param dicts - the registration's independent dict paths.
+ * @param candidate - the merged candidate the schema refused.
+ * @returns the entry's path from the section root, or `undefined` when the
+ *   failure is not a schema validation error or lies outside every entry.
+ */
+function failingEntry(
+  error: unknown,
+  dicts: readonly (readonly string[])[],
+  candidate: unknown,
+): string[] | undefined {
+  const path = schemaFailureKeys(error)
+  if (path === undefined) return undefined
+  for (const dict of dicts) {
+    const key = path[dict.length]
+    if (typeof key !== 'string' || !dict.every((segment, index) => path[index] === segment)) continue
+    const entries = valueAtPath(candidate, dict)
+    if (isPlainObject(entries) && Object.hasOwn(entries, key)) return [...dict, key]
+  }
+  return undefined
+}
+
+/** Read the value a key path leads to through plain objects, or `undefined` when it leads nowhere. */
+function valueAtPath(root: unknown, path: readonly string[]): unknown {
+  let value = root
+  for (const segment of path) {
+    if (!isPlainObject(value) || !Object.hasOwn(value, segment)) return undefined
+    value = value[segment]
+  }
+  return value
+}
+
+/**
+ * Reject an independent-entries path that the schema cannot honor. The check
+ * reads the schema's node relations, so it runs no schema callback.
+ * @param ns - the namespace being registered, for the diagnostic.
+ * @param schema - the namespace schema.
+ * @param dicts - the declared independent dict paths.
+ */
+function assertIndependentDicts(
+  ns: SettingsNamespace,
+  schema: z<unknown>,
+  dicts: readonly (readonly string[])[],
+): void {
+  /** The schemastery node relations this walk reads; an `object` node always carries `dict`. */
+  interface Node { type: string; dict: Record<string, Node | undefined> }
+  for (const path of dicts) {
+    let node: Node | undefined = schema as unknown as Node
+    for (const segment of path) node = node?.type === 'object' ? node.dict[segment] : undefined
+    if (node?.type !== 'dict') {
+      throw new TypeError(`settings namespace "${ns}" declares independent entries at ${
+        JSON.stringify(path)}, which is not a dict reached through object fields of its schema`)
+    }
+  }
 }
 
 /** Recursively freeze one resolved value so handed-out snapshots stay immutable. */
@@ -369,6 +454,13 @@ interface SettingsRegistration {
   applies: SettingsApplies
   /** Owner-supplied check for constraints the schema cannot express. */
   validate?: (value: unknown, origin: SettingsValueOrigin) => void
+  /** Dict paths whose stored entries fail the schema one at a time. */
+  independentEntries: readonly (readonly string[])[]
+  /**
+   * Paths of the independent entries the current document's stored resolution
+   * set aside; empty after a write, whose section resolved whole.
+   */
+  setAside: readonly (readonly string[])[]
   resolved: unknown
   /**
    * Monotonic counter over this namespace's RAW user section — bumped by any
@@ -380,6 +472,12 @@ interface SettingsRegistration {
    */
   revision: number
   watchers: Set<SettingsWatcher>
+}
+
+/** A stored section's resolved value and the independent entries that did not resolve as stored. */
+interface StoredResolution<T> {
+  value: T
+  setAside: string[][]
 }
 
 /**
@@ -472,13 +570,17 @@ export abstract class SettingsProvider extends Service {
    * @param ns - unique namespace; duplicate registration fails loud.
    * @param schema - schemastery schema resolving this namespace's value.
    * @param options - composition `base` layer, effect timing, owner check,
-   *   and the disposition of an invalid stored section.
+   *   the disposition of an invalid stored section, and the dicts whose
+   *   stored entries fail one at a time.
    * @returns the owner scope for reads, observation, and updates.
    */
   register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptions<T>): SettingsScope<T> {
     if (this.registrations.has(ns)) {
       throw new Error(`settings namespace "${ns}" is already registered`)
     }
+    const independentEntries = options?.independentEntries ?? []
+    assertIndependentDicts(ns, schema as z<unknown>, independentEntries)
+    const first = this.resolveAtRegistration(ns, schema, options)
     const registration: SettingsRegistration = {
       ns,
       schema: schema as z<unknown>,
@@ -487,7 +589,9 @@ export abstract class SettingsProvider extends Service {
       ...options?.validate === undefined
         ? {}
         : { validate: options.validate as (value: unknown, origin: SettingsValueOrigin) => void },
-      resolved: deepFreeze(this.resolveAtRegistration(ns, schema, options)),
+      independentEntries,
+      setAside: first.setAside,
+      resolved: deepFreeze(first.value),
       revision: 0,
       watchers: new Set(),
     }
@@ -518,9 +622,11 @@ export abstract class SettingsProvider extends Service {
    * the user overrode (presence in `user`) and what a reset returns to.
    * Redacted reads reject unsupported schemas, recursive graphs, and a resolved
    * value or `base` incompatible with the schema, without quoting schema text
-   * or values. A stored `user` layer incompatible with the schema is omitted,
-   * so an absent `user` means either no stored section or one that redaction
-   * cannot project. Redacted reads never run schema callbacks.
+   * or values. A stored `user` layer incompatible with the schema is described
+   * without the independent entries its resolution set aside, and omitted when
+   * it is incompatible even then, so an absent `user` means either no stored
+   * section or one that redaction cannot project. Redacted reads never run
+   * schema callbacks.
    * @param options - redaction switch; wire surfaces must redact.
    * @returns one descriptor per registered namespace, in registration order.
    */
@@ -543,14 +649,22 @@ export abstract class SettingsProvider extends Service {
       }
       const base = detach(registration.base)
       let detachedUser: unknown
-      try {
-        detachedUser = detach(user)
-      } catch {
-        // The schema graph and the base layer redacted above, so only a stored
-        // section incompatible with the schema can throw here. It was already
-        // reported when it failed to resolve, and it cannot be redacted
-        // safely, so the redacted read describes it as "no user layer".
-        detachedUser = undefined
+      // The stored layer as it is, then without the independent entries its
+      // resolution set aside: those are the entries the namespace is not using
+      // as stored, and the usual reason the whole layer cannot be projected.
+      const layers = user === undefined || registration.setAside.length === 0
+        ? [user]
+        : [user, registration.setAside.reduce((layer, path) => applyPathOp(layer, { op: 'unset', path }), user)]
+      for (const layer of layers) {
+        try {
+          detachedUser = detach(layer)
+          break
+        } catch {
+          // The schema graph and the base layer redacted above, so only a
+          // stored section incompatible with the schema can throw here. It
+          // was already reported when it failed to resolve, and a layer no
+          // attempt can redact is described as "no user layer".
+        }
       }
       return {
         ns: registration.ns,
@@ -693,6 +807,8 @@ export abstract class SettingsProvider extends Service {
       // only when this registration is still the namespace owner — a fiber
       // disposed (or replaced) mid-persist must not receive the notification.
       this.document[ns] = section
+      // The section resolved whole as a write, so no entry of it is set aside.
+      registration.setAside = []
       // TODO(settings-replacement-resync): Re-resolve any replacement registration
       // from this persisted section so an old in-flight write cannot leave it stale.
       if (this.registrations.get(ns) === registration && !this.isStopped()) {
@@ -710,7 +826,9 @@ export abstract class SettingsProvider extends Service {
   /**
    * Provider hook: commit a complete raw document observed in storage. Each
    * registered namespace re-resolves; an invalid section keeps that
-   * namespace's last good value and warns, other namespaces still commit.
+   * namespace's last good value and warns, other namespaces still commit. A
+   * schema failure inside an independent entry stays with that entry instead
+   * ({@link SettingsRegisterOptions.independentEntries}).
    * @param doc - the detached raw document (unregistered sections preserved).
    * @param source - change origin; defaults to `provider`.
    */
@@ -732,10 +850,24 @@ export abstract class SettingsProvider extends Service {
     for (const registration of this.registrations.values()) {
       let next: unknown
       try {
-        next = deepFreeze(this.resolve(registration.schema, registration.base, this.section(registration.ns), 'stored', registration.validate))
-      } catch {
-        // Schema and owner validation errors may quote credentials.
-        this.ctx.logger.warn('settings: keeping last good "%s" after invalid stored section', registration.ns)
+        const resolution = this.resolveStored(registration.ns, registration.schema, {
+          base: registration.base,
+          validate: registration.validate,
+          independentEntries: registration.independentEntries,
+          previous: () => registration.resolved,
+          kept: 'keeps its last good value',
+        })
+        registration.setAside = resolution.setAside
+        next = deepFreeze(resolution.value)
+      } catch (error) {
+        // Only the path: schema and owner validation errors may quote credentials.
+        const path = schemaFailurePath(error)
+        this.ctx.logger.warn(
+          'settings: keeping last good "%s" after invalid stored section%s',
+          registration.ns,
+          path === undefined ? '' : ` at ${path}`,
+        )
+        registration.setAside = []
         continue
       }
       this.bumpRevision(registration, before.get(registration.ns), this.section(registration.ns))
@@ -771,13 +903,94 @@ export abstract class SettingsProvider extends Service {
   }
 
   /**
+   * Resolve a stored section, letting a schema failure inside an independent
+   * dict entry stay with that entry: the entry is replaced by the value it
+   * resolved to before, then removed if that fails too or it had none, and the
+   * section is resolved again. Each entry is replaced at most once and removed
+   * at most once, which bounds the retries.
+   * @param ns - the namespace being resolved, for diagnostics.
+   * @param schema - the namespace schema.
+   * @param options - the layers and checks of the registration, the thunk for
+   *   the value its entries resolved to before, and the diagnostic wording for
+   *   an entry that keeps that value.
+   * @returns the resolved value and the paths of the entries set aside.
+   * @throws the schema or `validate` failure of a section that fails outside every independent entry.
+   */
+  private resolveStored<T>(
+    ns: SettingsNamespace,
+    schema: z<T>,
+    options: {
+      base: unknown
+      validate: ((value: T, origin: SettingsValueOrigin) => void) | undefined
+      independentEntries: readonly (readonly string[])[]
+      previous: () => unknown
+      kept: string
+    },
+  ): StoredResolution<T> {
+    let candidate = mergeLayers(options.base, this.section(ns))
+    /** Entry path (JSON) to its first failing path and whether it holds a previous value. */
+    const setAside = new Map<string, { entry: string[]; failed: string; kept: boolean }>()
+    let value: T
+    for (;;) {
+      try {
+        value = schema(candidate as never)
+        break
+      } catch (error) {
+        const entry = failingEntry(error, options.independentEntries, candidate)
+        if (entry === undefined) throw error
+        const id = JSON.stringify(entry)
+        const earlier = setAside.get(id)
+        const before = earlier === undefined ? valueAtPath(options.previous(), entry) : undefined
+        setAside.set(id, {
+          entry,
+          // The stored value's own failure, not the failure of its replacement.
+          // `failingEntry` answers only for a schema failure, which has a path.
+          failed: earlier?.failed ?? schemaFailurePath(error) as string,
+          kept: before !== undefined,
+        })
+        // `failingEntry` found the entry inside the candidate, so it is an object.
+        candidate = applyPathOp(candidate as Record<string, unknown>, before === undefined
+          ? { op: 'unset', path: entry }
+          : { op: 'set', path: entry, value: before })
+      }
+    }
+    // Before any entry is reported: a refusal here is judged for the whole
+    // section, and the caller reports that instead.
+    options.validate?.(value, 'stored')
+    for (const { entry, failed, kept } of setAside.values()) {
+      // Only paths: a schema message quotes the rejected value.
+      this.ctx.logger.error(
+        'settings: the stored "%s" entry at %s is invalid at %s and %s until a write or a document change corrects it',
+        ns,
+        entry.reduce((prefix, segment) => `${prefix}.${segment}`, '$'),
+        failed,
+        kept ? options.kept : 'is left out',
+      )
+    }
+    return { value, setAside: [...setAside.values()].map(({ entry }) => entry) }
+  }
+
+  /**
    * Resolve a namespace's first value. A stored section that fails either
    * rejects the registration or, under `invalidStored: 'base'`, is left out
    * of the resolution and reported.
    */
-  private resolveAtRegistration<T>(ns: SettingsNamespace, schema: z<T>, options: SettingsRegisterOptions<T> | undefined): T {
+  private resolveAtRegistration<T>(
+    ns: SettingsNamespace,
+    schema: z<T>,
+    options: SettingsRegisterOptions<T> | undefined,
+  ): StoredResolution<T> {
     try {
-      return this.resolve(schema, options?.base, this.section(ns), 'stored', options?.validate)
+      return this.resolveStored(ns, schema, {
+        base: options?.base,
+        validate: options?.validate,
+        independentEntries: options?.independentEntries ?? [],
+        // No stored value resolved before this one, so an entry falls back to
+        // what the composition layer alone resolves to. A composition layer
+        // that fails by itself throws here and rejects the registration.
+        previous: () => schema(options?.base as never),
+        kept: 'resolves from its composition defaults',
+      })
     } catch (error) {
       if (options?.invalidStored !== 'base') throw error
       // The composition layer must resolve by itself: when it does not, the
@@ -791,7 +1004,7 @@ export abstract class SettingsProvider extends Service {
         ns,
         path === undefined ? '' : ` at ${path}`,
       )
-      return value
+      return { value, setAside: [] }
     }
   }
 
@@ -931,6 +1144,11 @@ export interface SettingsSectionHooks<T> {
    * @param origin - whether a write or a stored section produced the value.
    */
   validate?: (value: T, origin: SettingsValueOrigin) => void
+  /**
+   * Dicts whose stored entries fail the schema one at a time. See
+   * {@link SettingsRegisterOptions.independentEntries}.
+   */
+  independentEntries?: readonly (readonly string[])[]
 }
 
 /**
@@ -962,6 +1180,7 @@ export function installSettingsSection<T>(
       base: entry,
       invalidStored: 'base',
       ...hooks.validate === undefined ? {} : { validate: hooks.validate },
+      ...hooks.independentEntries === undefined ? {} : { independentEntries: hooks.independentEntries },
     })
     hooks.setSource(() => scope.get())
     sctx.effect(() => () => {
