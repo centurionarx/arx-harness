@@ -27,27 +27,39 @@ interface SettingsRegisterOptions<T> {
   /**
    * Reject a resolved section the owner could not act on, for constraints its
    * schema cannot express — a cross-field requirement, or one field's validity
-   * depending on another's. Throwing here refuses the *write* that produced the
-   * value, so a caller learns at `update`/`replace`/`mutate` instead of storing
-   * something that would silently disable the owner.
+   * depending on another's. Throwing for a `write` refuses the write that
+   * produced the value, so a caller learns at `update`/`replace`/`mutate`
+   * instead of storing something that would silently disable the owner.
    *
    * Kept separate from the schema because the schema is also what a
    * configuration surface renders and what an absent section resolves through;
    * folding a cross-field check into it would change both.
    *
-   * Once the owner is registered, a stored section that fails this keeps the
-   * namespace's last good value and warns, exactly as a schema failure does,
-   * so an externally edited document cannot strand a running owner. At
-   * registration there is no last good value yet, so a stored section that
-   * already fails rejects the registration itself — again exactly as a schema
-   * failure does.
+   * Throwing for a `stored` section keeps the namespace's last good value and
+   * warns once the owner is registered, exactly as a schema failure does, so an
+   * externally edited document cannot strand a running owner. At registration
+   * there is no last good value yet, so {@link invalidStored} decides. An owner
+   * that can serve the valid part of a stored section returns for `stored` and
+   * reports the rest itself; the section then commits like any valid one.
    * @param value - the resolved section, schema-valid by construction.
+   * @param origin - whether a write or a stored section produced the value.
    */
-  validate?: (value: T) => void
+  validate?: (value: T, origin: SettingsValueOrigin) => void
+  /**
+   * What a stored section that fails the schema or `validate` does at
+   * registration. `reject`, the default, fails the registration itself, which
+   * suits an owner that must not run over configuration it refuses. `base`
+   * registers the namespace over the composition `base` alone and logs an
+   * error naming the namespace and, for a schema failure, the failing path;
+   * later writes and document changes then resolve as for any registered
+   * namespace, which is how the stored section gets corrected without a
+   * restart. A `base` that fails by itself rejects the registration either way.
+   */
+  invalidStored?: 'reject' | 'base'
 }
 ```
 
-`validate` runs after the schema admits a value, so it sees defaults and the composition base exactly as the owner will. `arx-llm-pi-ai` uses it to refuse a provider profile it could not serve at the write that produced it, rather than storing one that would disable every route in its namespace.
+`validate` runs after the schema admits a value, so it sees defaults and the composition base exactly as the owner will. Its `origin` argument is `write` for `update`, `replace`, and `mutate` and `stored` for a section read at registration or publish. `arx-llm-pi-ai` uses it to refuse a provider profile it could not serve at the write that produced it, and admits a stored section so that it can serve the routes that resolve. `invalidStored: 'base'` is what `installSettingsSection` passes: a consumer whose stored section fails at attach runs on its composition entry with the namespace registered, so a write or a corrected document reaches it.
 
 `applies` is a UI hint, not a mechanism: a `restart` owner simply never watches, so its value is read once at construction and configuration surfaces can badge the pending change.
 
@@ -187,10 +199,12 @@ prepareDocument(): Promise<string | undefined>
  * Register a namespace schema and receive its owner scope. The registration
  * is an effect on the calling plugin's fiber: disposing that fiber removes
  * the namespace and its observers. An invalid stored section fails the
- * registration itself — the earliest point where the schema can judge it.
+ * registration itself — the earliest point where the schema can judge it —
+ * unless `options.invalidStored` is `base`.
  * @param ns - unique namespace; duplicate registration fails loud.
  * @param schema - schemastery schema resolving this namespace's value.
- * @param options - composition `base` layer and effect timing.
+ * @param options - composition `base` layer, effect timing, owner check,
+ *   and the disposition of an invalid stored section.
  * @returns the owner scope for reads, observation, and updates.
  */
 register<T>(ns: SettingsNamespace, schema: z<T>, options?: SettingsRegisterOptions<T>): SettingsScope<T>

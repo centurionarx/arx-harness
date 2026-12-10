@@ -49,6 +49,8 @@ const credentialsConfigPath = fileURLToPath(new URL('../credentials.cordis.snaps
 // never dialed either way, because a supplied-but-unusable key fails credential
 // resolution exactly where an absent one does.
 const invalidCredentialScenarioDir = join(snapshotsDir, 'invalid-credential')
+const storedRouteScenarioDir = join(snapshotsDir, 'stored-route-failure')
+const storedRouteConfigPath = fileURLToPath(new URL('../stored-route.cordis.snapshot.yml', import.meta.url))
 const ralphScenarioDir = join(snapshotsDir, 'ralph-loop')
 const ralphConfigPath = fileURLToPath(new URL('../ralph.cordis.snapshot.yml', import.meta.url))
 const settlementScenarioDir = join(snapshotsDir, 'subagent-settlement')
@@ -575,6 +577,64 @@ describe('headless stream-json snapshots', () => {
     // may reach the user: the code point of one character is still the key.
     expect(normalized).not.toContain('pasted-from-a-chat-window')
     expect(normalized).not.toContain('ByteString')
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('answers through a valid stored route while another stored route cannot be served', async () => {
+    const streamExpected = join(storedRouteScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'stored-route-failure headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-stored-route-failure-',
+      binScript,
+      libBinScript: binScript,
+      configPath: storedRouteConfigPath,
+      binArgs: [storedRouteConfigPath, 'say pong'],
+      tsconfigPath,
+      env: {
+        DEEPSEEK_API_KEY: '',
+        DEEPSEEK_BASE_URL: '',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: async (cwd) => {
+        runCwd = cwd
+        // The settings document as a pi-ai catalog update leaves it: the
+        // `openai` override names a model the installed catalog does not
+        // describe, beside the declared route the prompt is sent to.
+        await mkdir(join(cwd, '.arx'), { recursive: true })
+        await writeFile(join(cwd, '.arx', 'settings.yaml'), [
+          'llm-pi-ai:',
+          '  providers:',
+          '    deepseek-official:',
+          '      displayName: DeepSeek',
+          '      apiKeyEnv: DEEPSEEK_API_KEY',
+          '      api: openai-completions',
+          "      baseURL: 'http://127.0.0.1:9'",
+          '      defaultContextWindow: 1000000',
+          '      defaultMaxTokens: 256000',
+          '      reasoning: high',
+          '      models:',
+          '        - id: deepseek-v4-flash',
+          '          reasoningEfforts:',
+          '            off:',
+          '            high: high',
+          '    openai:',
+          '      modelOverrides:',
+          '        retired-model:',
+          '          contextWindow: 100000',
+          '',
+        ].join('\n'))
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+    // The declared route is registered, so the keyless run reaches credential
+    // resolution; a route set emptied by the other route would answer
+    // NO_ADAPTER before any credential is looked up.
+    expect(normalized).toContain('MISSING_CREDENTIAL')
+    expect(normalized).not.toContain('NO_ADAPTER')
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('logs the model default and a dynamic next-step reasoning effort', async () => {

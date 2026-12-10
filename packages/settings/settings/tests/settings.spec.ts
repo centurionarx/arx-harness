@@ -151,6 +151,84 @@ describe('registration', () => {
       .toThrow(/must be an object/)
   })
 
+  it('registers over the base layer when asked to keep a namespace whose stored section is invalid', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 'big' } } })
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const scope = ctx.settings.register(ns, ThemeSchema, { base: { theme: 'light' }, invalidStored: 'base' })
+
+    // The stored section is ignored whole; the composition layer still applies.
+    expect(scope.get()).toEqual({ theme: 'light', fontSize: 14 })
+    // The diagnostic names the namespace and the failing path, not the value.
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(error.mock.calls[0]!.join(' ')).toContain('ui-theme')
+    expect(error.mock.calls[0]!.join(' ')).toContain('$.fontSize')
+    expect(error.mock.calls[0]!.join(' ')).not.toContain('big')
+    // The namespace is registered, so a configuration surface can describe
+    // what is stored and a write can correct it.
+    expect(ctx.settings.describe().find(entry => entry.ns === ns)?.user).toEqual({ fontSize: 'big' })
+    await ctx.settings.mutate(ns, [{ op: 'set', path: ['fontSize'], value: 18 }])
+    expect(scope.get()).toEqual({ theme: 'light', fontSize: 18 })
+  })
+
+  it('commits a corrected document for a namespace registered over its base layer', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx } = await boot({ doc: { 'ui-theme': 'dark' } })
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const scope = ctx.settings.register(ns, ThemeSchema, { invalidStored: 'base' })
+    expect(scope.get()).toEqual({ theme: 'dark', fontSize: 14 })
+    // A failure that carries no schema path is reported by namespace alone.
+    expect(error.mock.calls[0]!.join(' ')).not.toContain('$')
+
+    ;(ctx.settings as unknown as { publish(doc: Record<string, unknown>): void })
+      .publish({ 'ui-theme': { theme: 'light' } })
+    expect(scope.get()).toEqual({ theme: 'light', fontSize: 14 })
+  })
+
+  it('reports an array index and the section root as failing paths', async () => {
+    const { ctx } = await boot({ doc: { workspace: { tags: ['ok', 5] }, count: {} } })
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    ctx.settings.register(settingsNamespace('workspace'), NestedSchema, { invalidStored: 'base' })
+    expect(error.mock.calls[0]!.at(-1)).toBe(' at $.tags[1]')
+    // A schema that refuses the section as a whole fails at the root.
+    const scope = ctx.settings.register(settingsNamespace('count'), z.number().default(3), { invalidStored: 'base' })
+    expect(error.mock.calls[1]!.at(-1)).toBe(' at $')
+    expect(scope.get()).toBe(3)
+  })
+
+  it('still fails the registration when the base layer alone is invalid', async () => {
+    const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 'big' } } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    expect(() => ctx.settings.register(settingsNamespace('ui-theme'), ThemeSchema, {
+      base: { fontSize: 4 },
+      invalidStored: 'base',
+      validate: (value) => {
+        if (value.fontSize < 10) throw new Error(`font size ${String(value.fontSize)} is unreadable`)
+      },
+    })).toThrow(/unreadable/)
+    expect(ctx.settings.describe()).toEqual([])
+  })
+
+  it('tells the owner check whether it judges a write or a stored section', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 4 } } })
+    const origins: string[] = []
+    // An owner that serves what it can of a stored section refuses only writes.
+    const scope = ctx.settings.register(ns, ThemeSchema, {
+      validate: (value, origin) => {
+        origins.push(origin)
+        if (origin === 'write' && value.fontSize < 10) throw new Error('unreadable')
+      },
+    })
+    expect(scope.get()).toMatchObject({ fontSize: 4 })
+
+    await expect(ctx.settings.update(ns, { fontSize: 5 })).rejects.toThrow(/unreadable/)
+    ;(ctx.settings as unknown as { publish(doc: Record<string, unknown>): void })
+      .publish({ 'ui-theme': { fontSize: 6 } })
+    expect(scope.get()).toMatchObject({ fontSize: 6 })
+    expect(origins).toEqual(['stored', 'write', 'stored'])
+  })
+
   it('describes registered namespaces with schema JSON, value, and applies', async () => {
     const { ctx } = await boot()
     ctx.settings.register(settingsNamespace('ui-theme'), ThemeSchema)
@@ -739,6 +817,35 @@ describe('installSettingsSection', () => {
       expect(changes).toBe(3)
     })
     expect(current()).toEqual({ theme: 'entry' })
+  })
+
+  it('keeps the consumer registered on its entry when the stored section is invalid at attach', async () => {
+    const ns = settingsNamespace('helper-ns')
+    const { ctx } = await boot({ doc: { 'helper-ns': { theme: 7 } } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const entry = { theme: 'entry' }
+    let current: () => { theme: string } = () => entry
+    let changes = 0
+    installSettingsSection(ctx, ns, HelperSchema, entry, {
+      setSource: (source) => {
+        current = source
+      },
+      onChange: () => {
+        changes += 1
+      },
+    })
+    await vi.waitFor(() => {
+      expect(changes).toBe(1)
+    })
+    expect(current()).toEqual({ theme: 'entry' })
+    expect(ctx.settings.describe().map(entry => entry.ns)).toEqual([ns])
+
+    // The registration is what lets a later write reach the consumer.
+    await ctx.settings.replace(ns, { theme: 'repaired' })
+    await vi.waitFor(() => {
+      expect(changes).toBe(2)
+    })
+    expect(current()).toEqual({ theme: 'repaired' })
   })
 
   it('stays silent when the consumer itself unloads', async () => {
