@@ -873,7 +873,11 @@ describe('provider profile lifecycle', () => {
     expect(() => resolveProfiles([{ provider: 'openai' }] as never)).toThrow(/dict keyed by provider/)
     expect(() => resolveProfiles({ openai: { provider: 'openai' } as never })).toThrow(/moved to the providers dict key/)
     expect(() => resolveProfiles({ openai: { baseURL: '' } })).toThrow(/empty baseURL/)
-    expect(() => resolveProfiles({ openai: { apiKeyEnv: 'not-a-var!' } })).toThrow(/must match/)
+    // The refusal names the field without quoting its value, which may be a
+    // credential pasted where the reference name belongs.
+    expect(() => resolveProfiles({ openai: { apiKeyEnv: 'not-a-var!' } }))
+      .toThrow('provider "openai" apiKeyEnv must be a credential reference name')
+    expect(() => resolveProfiles({ openai: { apiKeyEnv: 'not-a-var!' } })).not.toThrow(/not-a-var/)
     expect(() => resolveProfiles({ openai: { maxRequestImageBytes: 0 } })).toThrow(/maxRequestImageBytes/)
     expect(resolveProfiles({ openai: {} }).get('openai')?.maxRequestImageBytes)
       .toBe(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
