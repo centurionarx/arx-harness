@@ -1100,6 +1100,35 @@ describe('LocalPtySession readiness and output', () => {
     expect((await next.done).waitReason).toBe('stdin_read')
   })
 
+  it('keeps the owed prompt while a polled signal target is still unreported', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const inspector = new FakeInspector()
+    const session = makeSession(terminal, inspector, config({ idleSilenceMs: 200, timeoutMs: 1_000 }))
+    await initialize(session, terminal)
+
+    const foreground = session.startSend({ text: 'sleep 60', submit: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    inspector.pgid = 789
+    await vi.advanceTimersByTimeAsync(20)
+    const signalGate = Promise.withResolvers<number>()
+    terminal.signalForeground = async () => await signalGate.promise
+    const signalled = session.signal('SIGINT')
+    // Readiness polls observe the known target before the provider reports it.
+    await vi.advanceTimersByTimeAsync(30)
+    signalGate.resolve(789)
+    expect(await signalled).toEqual({ delivered: true, targetPgid: 789 })
+    inspector.pgid = 456
+    let settled = false
+    void foreground.done.then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(settled).toBe(false)
+    terminal.emitData('\x1b]133;D;130\x07arx> ')
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await foreground.done).waitReason).toBe('stdin_read')
+  })
+
   it('keeps silence readiness when a signal returns the foreground to an enclosing nested shell', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()

@@ -634,7 +634,8 @@ export class LocalPtySession implements TerminalBackendSession {
    * Attach the signalled group to its owed-prompt record. A signal to the
    * shell's own group owes no prompt of its own: interactive bash ignores
    * SIGTERM, SIGTSTP, and SIGQUIT and prints no prompt for them, and after
-   * SIGINT it redraws its prompt at once unless a builtin was running; the
+   * SIGINT it prints its prompt once `PROMPT_COMMAND` has run, unless a builtin
+   * was running; the
    * [Agent Note](../../../../.agents/notes/implemented/bug-fix/2026-12-10-post-signal-silence-waits-for-the-shell-prompt.md)
    * records that accepted gap.
    */
@@ -649,15 +650,17 @@ export class LocalPtySession implements TerminalBackendSession {
   }
 
   /**
-   * Record a group observed owning the foreground. A group known before the
-   * owed prompt's signal that is neither the shell's nor the signalled one is
-   * an enclosing nested shell that regained the terminal, so bash's prompt is
-   * not near and the owed prompt is dropped.
+   * Record a group observed owning the foreground. Once the provider reports
+   * the signalled group, a group known before the owed prompt's signal that is
+   * neither the shell's nor the signalled one is an enclosing nested shell that
+   * regained the terminal, so bash's prompt is not near and the owed prompt is
+   * dropped.
    */
   private observeForeground(group: number): void {
     this.foregroundGroups.add(group)
     const owed = this.signalPrompt
-    if (owed !== undefined && group !== this.shellPgid && group !== owed.targetPgid && owed.knownGroups.has(group)) {
+    if (owed?.targetPgid !== undefined && group !== this.shellPgid && group !== owed.targetPgid
+      && owed.knownGroups.has(group)) {
       this.signalPrompt = undefined
     }
   }
