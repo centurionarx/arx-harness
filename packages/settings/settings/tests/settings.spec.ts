@@ -918,6 +918,55 @@ describe('independent stored entries', () => {
     expect(errors).toHaveLength(2)
   })
 
+  it('keeps a failing entry whose last good value holds dicts', async () => {
+    // The kept value is resolved a second time. A dict resolver writes into
+    // its input, so the kept value is detached from the frozen published one.
+    interface DictRoute {
+      limit?: number
+      headers?: Record<string, string>
+      efforts?: false | Record<string, string>
+    }
+    const schema: z<{ routes: Record<string, DictRoute> }> = z.object({
+      routes: z.dict(z.object({
+        limit: z.number(),
+        headers: z.dict(z.string()),
+        efforts: z.union([z.const(false), z.dict(z.string())]),
+      })),
+    })
+    const stored = {
+      plain: { limit: 1, headers: { 'x-team': 'one' } },
+      union: { limit: 2, efforts: { high: 'high' } },
+    }
+    const { ctx, provider } = await boot({ doc: { router: { routes: stored } } })
+    const errors = errorsOf(ctx)
+    const scope = ctx.settings.register(NS, schema, { independentEntries: routes })
+    const published = scope.get()
+    // An absent dict resolves to an empty one.
+    const resolved = { plain: stored.plain, union: { ...stored.union, headers: {} } }
+    expect(published.routes).toEqual(resolved)
+
+    provider.pushExternal({
+      router: {
+        routes: {
+          plain: { ...stored.plain, limit: 'big' },
+          union: { ...stored.union, limit: 'big' },
+          added: { limit: 3 },
+        },
+      },
+    })
+    expect(scope.get().routes).toEqual({ ...resolved, added: { limit: 3, headers: {} } })
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('$.routes.plain $.routes.plain.limit keeps its last good value')
+    expect(errors[1]).toContain('$.routes.union $.routes.union.limit keeps its last good value')
+    // The value published before is not written to.
+    expect(published.routes).toEqual(resolved)
+    // A second publication of the same failing document keeps them again.
+    provider.pushExternal({
+      router: { routes: { plain: { ...stored.plain, limit: 'big' }, union: { ...stored.union, limit: 'big' } } },
+    })
+    expect(scope.get().routes).toEqual(resolved)
+  })
+
   it('removes an entry whose previous value no longer resolves either', async () => {
     // The resolved entry is a string and the stored one must be a number, so
     // the value kept from the previous resolution cannot be resolved again.
@@ -1036,6 +1085,23 @@ describe('independent stored entries', () => {
     // A write resolves the section whole, so nothing stays set aside after it.
     await scope.replace({ routes: { a: { limit: 8 } } })
     expect(redacted()).toEqual({ routes: { a: { limit: 8 } } })
+  })
+
+  it('still describes an entry set aside for a failure that redaction can project', async () => {
+    const schema: z<{ routes: Record<string, { limit?: number }> }> = z.object({
+      routes: z.dict(z.object({ limit: z.number().min(1) })),
+    })
+    const stored = { routes: { a: { limit: 5 }, b: { limit: 0 } } }
+    const { ctx } = await boot({ doc: { router: stored } })
+    const errors = errorsOf(ctx)
+    const scope = ctx.settings.register(NS, schema, { independentEntries: routes })
+
+    // A number out of range fails the schema, so the entry is set aside, but
+    // its stored fields have the declared types and the layer is described whole.
+    expect(scope.get()).toEqual({ routes: { a: { limit: 5 } } })
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('$.routes.b $.routes.b.limit is left out')
+    expect(ctx.settings.describe({ redactSecrets: true })[0]!.user).toEqual(stored)
   })
 
   it.each([

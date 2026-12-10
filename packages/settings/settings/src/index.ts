@@ -949,9 +949,11 @@ export abstract class SettingsProvider extends Service {
           kept: before !== undefined,
         })
         // `failingEntry` found the entry inside the candidate, so it is an object.
+        // The previous value is a detached copy: it is frozen once published,
+        // and a dict resolver writes into the object it resolves.
         candidate = applyPathOp(candidate as Record<string, unknown>, before === undefined
           ? { op: 'unset', path: entry }
-          : { op: 'set', path: entry, value: before })
+          : { op: 'set', path: entry, value: structuredClone(before) })
       }
     }
     // Before any entry is reported: a refusal here is judged for the whole
