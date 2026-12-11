@@ -45,7 +45,8 @@ import { withFileLock, writeFileAtomic } from '@arx-ai/arx-atomic-write'
 import { canonicalizeWatchPath, resolveArxHome } from '@arx-ai/arx-home-paths'
 import { launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
 import {
-  CredentialProvider, credentialRef, hasCredentialForm, isCredentialRefName, parseCredentialKey,
+  CredentialProvider, credentialRef, hasCredentialForm, isCredentialKeySegment, isCredentialRefName,
+  isUsableCredentialRefName, parseCredentialKey,
 } from '@arx-ai/arx-credentials'
 import type {
   ApiKeyRecord,
@@ -191,8 +192,9 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
   // `prettyErrors` is on only for `linePos`; `error.message` is never used,
   // because the parser quotes the offending source line and in this document
   // that line is a secret. Only the code and position leave this function, and
-  // the same rule governs every other diagnostic here — a key name is safe to
-  // print, a value is not.
+  // the same rule governs every other diagnostic here: a value is never
+  // printed, and a key or name is printed only when it is a usable reference
+  // name or a record key inside its grammar.
   const document = parseDocument(text, { prettyErrors: true, uniqueKeys: true })
   if (document.errors.length > 0) {
     throw new Error(`credentials-local: invalid document at ${filename}: ${
@@ -215,14 +217,22 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
     )
   }
   if (fields['version'] !== DOCUMENT_VERSION) {
-    throw new Error(
-      `credentials-local: ${filename} declares version ${JSON.stringify(fields['version'])};`
-      + ` this build reads version ${DOCUMENT_VERSION}`,
-    )
+    // Only a safe integer is printed: any other value may be a credential
+    // typed after the wrong key.
+    const declared = Number.isSafeInteger(fields['version'])
+      ? `version ${String(fields['version'])}`
+      : 'a version that is not an integer'
+    throw new Error(`credentials-local: ${filename} declares ${declared}; this build reads version ${DOCUMENT_VERSION}`)
   }
   for (const key of keys) {
     if (key !== 'version' && key !== 'refs' && key !== 'records') {
-      throw new Error(`credentials-local: unknown top-level key "${key}" in ${filename}`)
+      // A key outside the reference grammar, or inside it with the form of a
+      // credential, may be a credential typed at the wrong indentation.
+      const shown = isUsableCredentialRefName(key) ? `"${key}"` : 'omitted because it may be a credential'
+      throw new Error(
+        `credentials-local: ${filename} has an unknown top-level key, ${shown}; its top-level keys are version,`
+        + ' refs, records',
+      )
     }
   }
   return { refs: parseRefs(fields['refs'], filename), records: parseRecords(fields['records'], filename) }
@@ -283,10 +293,10 @@ function assertRefName(name: string, where: string): void {
 }
 
 /**
- * Name a stored reference or environment name in a failure message. A name
- * with the form of a credential is described instead of quoted, for the
- * reason {@link assertRefName} omits a name outside the grammar.
- * @param name - a stored name inside the reference grammar.
+ * Name a reference or environment name in a failure message. A name with the
+ * form of a credential is described instead of quoted, for the reason
+ * {@link assertRefName} omits a name outside the grammar.
+ * @param name - a name inside the reference grammar, read from the document or passed by a caller.
  * @returns the quoted name, or a description that does not contain it.
  */
 function quotedName(name: string): string {
@@ -315,11 +325,29 @@ function parseRefs(section: unknown, filename: string): Map<string, string> {
   return entries
 }
 
+/**
+ * Refuse a stored record key outside the `<scope>/<id>` grammar, saying where
+ * it sits. The key is omitted from the message for the reason
+ * {@link assertRefName} omits a name: a credential can be typed where a key
+ * belongs.
+ * @param key - the stored key of the `records` section.
+ * @param filename - absolute path, quoted in the error.
+ */
+function assertRecordKey(key: string, filename: string): void {
+  const segments = key.split('/')
+  if (segments.length === 2 && segments.every(isCredentialKeySegment)) return
+  throw new TypeError(
+    `credentials-local: a key of the "records" section in ${filename} is not "<scope>/<id>", where each segment`
+    + ' is a lowercase letter followed by lowercase letters, digits, and hyphens; the key is omitted because it may'
+    + ' be a credential',
+  )
+}
+
 /** Admit a `records` section: `<scope>/<id>` keys over tagged record mappings. */
 function parseRecords(section: unknown, filename: string): Map<string, CredentialRecord> {
   const entries = new Map<string, CredentialRecord>()
   for (const [key, value] of Object.entries(asSection(section, 'records', filename))) {
-    parseCredentialKey(key)
+    assertRecordKey(key, filename)
     entries.set(key, parseRecord(key, value, filename))
   }
   return entries
@@ -383,14 +411,22 @@ function parseRecord(key: string, value: unknown, filename: string): CredentialR
     return { kind: 'grant', payload: fields['payload'] }
   }
   if (kind === undefined) throw new Error(`credentials-local: record "${key}" in ${filename} has no kind`)
-  throw new Error(`credentials-local: record "${key}" in ${filename} has unknown kind ${JSON.stringify(kind)}`)
+  // The value is not printed: a credential meant for the `key` field can be
+  // typed after `kind`.
+  throw new Error(`credentials-local: record "${key}" in ${filename} has an unknown kind; the kinds are api-key and grant`)
 }
 
 /** Reject a field the tag does not define, so a typo is not silently dropped. */
 function assertFields(key: string, fields: Record<string, unknown>, allowed: string[], filename: string): void {
   for (const field of Object.keys(fields)) {
     if (!allowed.includes(field)) {
-      throw new Error(`credentials-local: record "${key}" in ${filename} has unknown field "${field}"`)
+      // A field outside the reference grammar, or inside it with the form of
+      // a credential, may be a credential typed at the wrong indentation.
+      const shown = isUsableCredentialRefName(field) ? `"${field}"` : 'omitted because it may be a credential'
+      throw new Error(
+        `credentials-local: record "${key}" in ${filename} has an unknown field, ${shown}; its fields are`
+        + ` ${allowed.join(', ')}`,
+      )
     }
   }
 }
@@ -707,7 +743,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     if (this.isClosed()) throw new Error(`credentials-local is disposed: cannot modify "${key}"`)
     return this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${key}" modify ran`)
+        throw new Error(`credentials-local was disposed before it ran the queued modify of "${key}"`)
       }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       return withFileLock(this.spec.filename, async () => {
@@ -739,7 +775,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     if (this.isClosed()) throw new Error(`credentials-local is disposed: cannot delete "${key}"`)
     await this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${key}" delete ran`)
+        throw new Error(`credentials-local was disposed before it ran the queued delete of "${key}"`)
       }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       await withFileLock(this.spec.filename, async () => {
@@ -787,7 +823,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     this.assertUnshadowed(ref, verb)
     return this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued ${quotedName(ref)} ${verb} ran`)
+        throw new Error(`credentials-local was disposed before it ran the queued ${verb} of ${quotedName(ref)}`)
       }
       // Re-judged at run time: the environment may have changed while queued.
       this.assertUnshadowed(ref, verb)

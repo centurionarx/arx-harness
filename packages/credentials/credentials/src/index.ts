@@ -95,6 +95,19 @@ export function hasCredentialForm(value: string): boolean {
 }
 
 /**
+ * Whether a string is a reference name that a consumer can display, log, and
+ * resolve: inside the reference grammar ({@link isCredentialRefName}) and
+ * without the form of a credential ({@link hasCredentialForm}). A consumer
+ * holding a reference field it did not write asks this once instead of
+ * pairing the two checks.
+ * @param value - candidate reference.
+ * @returns true when the string is in the grammar and does not have the form of a credential.
+ */
+export function isUsableCredentialRefName(value: string): boolean {
+  return isCredentialRefName(value) && !hasCredentialForm(value)
+}
+
+/**
  * Whether a raw string could be a {@link credentialKey} segment at all.
  * Consumers whose addressing units come from somewhere else — a settings dict
  * key, a library's own provider id — ask this before building a key, because a
@@ -364,9 +377,25 @@ export abstract class CredentialProvider extends Service {
   }
   /* jscpd:ignore-end */
 
-  /** Contained-listener diagnostic shared by the sync and async failure paths. */
-  private warnListenerFailure(event: string, subject: string, error: unknown): void {
-    this.ctx.logger.warn('credentials: a %s listener for "%s" failed', event, subject)
+  /**
+   * Contained-listener diagnostic shared by the sync and async failure paths.
+   * A reference with the form of a credential is described instead of quoted,
+   * because a credential can be stored where its reference name belongs. A
+   * record key is always quoted: its `<scope>/<id>` grammar is checked where
+   * the key is branded.
+   */
+  private warnListenerFailure(
+    event: 'credentials/reference-updated' | 'credentials/record-updated',
+    subject: string,
+    error: unknown,
+  ): void {
+    this.ctx.logger.warn(
+      'credentials: a %s listener failed for %s',
+      event,
+      event === 'credentials/reference-updated' && hasCredentialForm(subject)
+        ? 'a reference omitted because it has the form of a credential'
+        : `"${subject}"`,
+    )
     this.ctx.logger.warn(error)
   }
 }

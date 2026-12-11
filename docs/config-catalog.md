@@ -600,7 +600,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/credentials/credentials-local/src/index.ts:66`](../packages/credentials/credentials-local/src/index.ts)
+Source: [`packages/credentials/credentials-local/src/index.ts:67`](../packages/credentials/credentials-local/src/index.ts)
 
 <a id="arx-aiarx-e2b"></a>
 
@@ -3787,6 +3787,9 @@ export interface Config {
    * Credential reference the key resolves through when `apiKey` is not
    * inlined: the managed credential store first, then the launch environment.
    * Defaults to `EXA_API_KEY`; an empty result makes the provider unavailable.
+   * A reference with the form of a credential (`hasCredentialForm`) is stored
+   * but resolves no key: `providerKeySource` reads neither the store nor the
+   * launch environment under it and logs a warning that omits it.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/search` is appended. Defaults to the public API. */
@@ -3817,6 +3820,9 @@ export interface Config {
    * Credential reference the key resolves through when `apiKey` is not
    * inlined: the managed credential store first, then the launch environment.
    * Defaults to `PERPLEXITY_API_KEY`; an empty result makes the provider unavailable.
+   * A reference with the form of a credential (`hasCredentialForm`) is stored
+   * but resolves no key: `providerKeySource` reads neither the store nor the
+   * launch environment under it and logs a warning that omits it.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/chat/completions` is appended. Defaults to the public API. */
