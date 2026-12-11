@@ -7,9 +7,11 @@
  * the first-run posture — no provider on the page can serve requests yet — and
  * only until the user closes that card; the add flow is a card carrying the
  * dormant-provider select. Each card kind owns its own open state, so closing
- * one never discards a draft in another. Every mutation writes through the
- * wire, while a provider removal first requires confirmation; the page
- * re-renders from pushed invalidations or the post-apply reload.
+ * one never discards a draft in another. Stored entries the Host set aside
+ * have no row to act on, so a notice above the rows names and removes them.
+ * Every mutation writes through the wire, while a removal first requires
+ * confirmation; the page re-renders from pushed invalidations or the
+ * post-apply reload.
  */
 
 import { useState } from 'react'
@@ -18,7 +20,8 @@ import type { IApiClient } from '@arx-ai/arx-api-remotes/client'
 import { Button, IconPlusOutline16, Modal } from '@arx-ai/arx-client-ui-primitives'
 import type { InjectFace, PropsRenderSlots } from '@arx-ai/arx-client-ui-slots'
 import { CustomProviderCard, type CustomProviderPreset } from './CustomProviderCard.tsx'
-import { BY_NAME, deriveKeyRef, messageOf, protocolChoices, providerUsable } from './store.ts'
+import { SetAsideNotice } from './SetAsideNotice.tsx'
+import { BY_NAME, deriveKeyRef, messageOf, protocolChoices, providerUsable, setAsideEntries } from './store.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { ProviderEditor, type ProviderEditorProps } from './ProviderEditor.tsx'
@@ -299,6 +302,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
   // one whose schema names the protocols one may speak; without it mounted
   // there is nothing to declare and the entry point stays disabled.
   const protocols = protocolChoices(state.namespaces.get('llm-pi-ai'), schema)
+  const setAside = setAsideEntries(state)
 
   return (
     <div className={styles['section']}>
@@ -313,6 +317,16 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
           <p className={styles['savedNotice']} role="status" aria-live="polite">
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
+        )}
+      {setAside.length === 0
+        ? null
+        : (
+          <SetAsideNotice
+            entries={setAside}
+            writable={state.writable}
+            t={t}
+            onRemove={() => controller.removeSetAside(setAside)}
+          />
         )}
       <ul className={styles['rows']}>
         {configured.map((row) => {

@@ -354,6 +354,39 @@ describe('settings wire secrecy', () => {
     expect((ctx.get('settings') as MemorySettings).doc).toEqual({ [String(NS)]: { token: fake } })
   })
 
+  it('names a stored entry set aside by its path and clears it once the entry is removed', async () => {
+    const stored = { routes: { kept: { limit: 5 }, first: { limit: fake }, second: { limit: fake } } }
+    const ctx = await harness({ settings: { doc: { [String(NS)]: stored } } })
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    ctx.settings.register(NS, z.object({ routes: z.dict(z.object({ limit: z.number() })) }), {
+      independentEntries: [['routes']],
+    })
+    const api = createApiProxy(ctx, DEFAULTS)
+
+    // Neither layer of the view holds the two entries; the path list is the
+    // only place a configuration surface learns that the document has them.
+    const described = await api.settings.describe(request({}))
+    const view = expectOk(described).namespaces[0]!
+    expect(view.value).toEqual({ routes: { kept: { limit: 5 } } })
+    expect(view.user).toEqual({ routes: { kept: { limit: 5 } } })
+    expect(view.setAside).toEqual([['routes', 'first'], ['routes', 'second']])
+    expect(JSON.stringify(described)).not.toContain(fake)
+
+    // Every write is refused while one of them stays, including the removal
+    // of the other, and the refusal does not quote the stored value.
+    const partial = await api.settings.mutate(request({ ns: String(NS), ops: [{ op: 'unset', path: ['routes', 'first'] }] }))
+    expect(expectErr(partial).code).toBe('settings-rejected')
+    expect(JSON.stringify(partial)).not.toContain(fake)
+
+    const removed = await api.settings.mutate(request({
+      ns: String(NS),
+      ops: view.setAside!.map(path => ({ op: 'unset' as const, path })),
+    }))
+    expect(expectOk(removed)).not.toHaveProperty('setAside')
+    expect(expectOk(await api.settings.describe(request({}))).namespaces[0]).not.toHaveProperty('setAside')
+    expect((ctx.get('settings') as MemorySettings).doc).toEqual({ [String(NS)]: { routes: { kept: { limit: 5 } } } })
+  })
+
   it('never echoes settings-document preparation failures', async () => {
     const ctx = await harness()
     vi.spyOn(ctx.settings, 'prepareDocument').mockRejectedValue(new Error(fake))

@@ -735,6 +735,7 @@ describe('config unary surface', () => {
       applies: 'live' as const,
       secrets: [{ path: ['apiKey'], set: true }],
       revision: 0,
+      setAside: [['profiles', 'old']],
     }
     const providerRow = {
       provider: 'openai',
