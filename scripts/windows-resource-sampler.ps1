@@ -34,7 +34,14 @@ while (-not (Test-Path $StopFile)) {
       [pscustomobject]@{ Name = $p.ProcessName; Id = $p.Id; Cpu = $p.CPU - $before; WsMB = [math]::Round($p.WorkingSet64 / 1MB) }
     }
     $previous = $current
-    $top = ($deltas | Sort-Object Cpu -Descending | Select-Object -First 6 | ForEach-Object { "$($_.Name)#$($_.Id):$([math]::Round($_.Cpu,1))s/$($_.WsMB)MB" }) -join ' '
+    $top = ($deltas | Sort-Object Cpu -Descending | Select-Object -First 6 | ForEach-Object {
+      $label = $_.Name
+      if ($label -eq 'svchost') {
+        $services = @(Get-CimInstance Win32_Service -Filter "ProcessId=$($_.Id)" | ForEach-Object Name) -join '+'
+        if ($services) { $label = "svchost[$services]" }
+      }
+      "$label#$($_.Id):$([math]::Round($_.Cpu,1))s/$($_.WsMB)MB"
+    }) -join ' '
     $nodeCount = @($procs | Where-Object { $_.ProcessName -eq 'node' }).Count
     $line = '{0},{1:F0},{2:F0},{3:F0},{4:F0},{5:F0},{6:F0},{7:F0},{8:F0},{9:F1},{10},"{11}"' -f `
       $now.ToString('HH:mm:ss'), $v['% processor time'], $v['processor queue length'], $v['available mbytes'],

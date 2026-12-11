@@ -454,6 +454,25 @@ jobs:
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
           /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
 
+      # The hosted image ships Defender definitions as old as the image. About
+      # six to eleven minutes after boot, Windows Update installs the current
+      # definitions: MpSigStub unpacks them and MsMpEng reloads them, which
+      # saturates the system disk for one to three minutes. Every test process
+      # blocks on that disk at once, so whichever case has the shortest budget
+      # times out. Installing the definitions here moves that burst ahead of
+      # the gates and leaves Windows Update nothing to install during them.
+      # A failed update only restores the earlier timing, so it warns.
+      - name: Install current Defender definitions before the gates
+        shell: pwsh
+        run: |
+          $before = (Get-MpComputerStatus).AntivirusSignatureVersion
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate
+          $exit = $LASTEXITCODE
+          $after = (Get-MpComputerStatus).AntivirusSignatureVersion
+          Write-Output "Defender definitions $before -> $after in $([math]::Round($watch.Elapsed.TotalSeconds))s (MpCmdRun exit $exit)"
+          if ($exit -ne 0) { Write-Output "::warning::Defender definition update exited $exit; Windows Update may install them during the gates." }
+
       - uses: pnpm/action-setup@v6
         with:
           dest: ${{ runner.temp }}/setup-pnpm-js
