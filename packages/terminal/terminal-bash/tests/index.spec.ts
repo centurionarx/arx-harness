@@ -497,7 +497,7 @@ describe('BashTerminalBackend startup rollback', () => {
 
   it.each([
     { label: 'keeps waiting at the minimum retained line count', scrollbackLines: MIN_SCROLLBACK_LINES, sendCount: 2 },
-    { label: 'accepts the echo when a row of the echoed lead drops out of scrollback', scrollbackLines: MIN_SCROLLBACK_LINES - 1, sendCount: 1 },
+    { label: 'accepts the echo when one line fewer than the startup read drops a row of the echoed lead', scrollbackLines: MIN_SCROLLBACK_LINES - 1, sendCount: 1 },
   ])('$label for a lead broken into every startup-read row before a marker-less prompt line', async ({ scrollbackLines, sendCount }) => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
@@ -505,14 +505,17 @@ describe('BashTerminalBackend startup rollback', () => {
     const rowCount = STARTUP_READ_LINES - 1
     const edge = (row: number): number => Math.floor(row * PROMPT_LITERAL_LEAD.length / rowCount)
     const rows = Array.from({ length: rowCount }, (_, row) => PROMPT_LITERAL_LEAD.slice(edge(row), edge(row + 1)))
+    const echo = `${rows.join('\n')}\narx> `
+    // Each row break takes a byte of the read cap, so the cap holds the whole row-broken echo.
+    const maxReadBytes = Buffer.byteLength(echo)
     const sends: TerminalSendRequest[] = []
     const backend = new BashTerminalBackend(
       ctx,
-      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh', scrollbackLines },
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh', scrollbackLines, maxReadBytes, scrollbackMaxBytes: maxReadBytes },
       async () => terminalHandle(),
       (_terminal, resolved) => scriptedStartupSession(sends, index => ({
-        viewport: index > 0 ? " ' }\narx> " : `${rows.join('\n')}\narx> `, waitReason: 'inferred_idle',
-      }), 0, 0, { lines: resolved.scrollbackLines }),
+        viewport: index > 0 ? " ' }\narx> " : echo, waitReason: 'inferred_idle',
+      }), 0, 0, { lines: resolved.scrollbackLines, chars: resolved.maxReadBytes }),
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(sendCount)
