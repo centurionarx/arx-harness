@@ -1,0 +1,12 @@
+- dialog "Delete invalid entries?":
+  - heading "Delete invalid entries?" [level=2]
+  - button "Close":
+    - img
+  - paragraph: This deletes these entries from the settings document. A provider that still works with the profile it had before the document changed becomes unavailable. Stored API keys are kept.
+  - list:
+    - listitem:
+      - code: llm-pi-ai.providers.fixture-gateway
+    - listitem:
+      - code: llm-pi-ai.providers.minimax-cn
+  - button "Cancel"
+  - button "Delete invalid entries"

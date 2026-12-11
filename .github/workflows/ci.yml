@@ -443,6 +443,7 @@ jobs:
       # Instrumented process and polling fixtures can exceed Vitest's defaults
       # under the complete lane's concurrent gate load.
       ARX_COVERAGE_TEST_TIMEOUT_MS: '30000'
+      ARX_WINDOWS_POOL: ${{ vars.ARX_CI_FAILOVER_WINDOWS == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && 'self-hosted' || 'hosted' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -453,6 +454,38 @@ jobs:
         run: >-
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
           /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
+
+      # On the hosted image, installing the current Defender definitions and
+      # stopping the Storage Service keeps their disk maintenance out of the
+      # gates (rationale: .agents/notes/implemented/process/2026-12-11-windows-lane-quiets-boot-maintenance.md).
+      # The self-hosted pool is a shared persistent machine and keeps its
+      # services. A failure here only warns.
+      - name: Quiet background disk maintenance before the gates
+        if: env.ARX_WINDOWS_POOL == 'hosted'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try {
+            $before = (Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate
+            $updateExit = $LASTEXITCODE
+            $after = (Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion
+            Write-Output "Defender definitions $before -> $after in $([math]::Round($watch.Elapsed.TotalSeconds))s (MpCmdRun exit $updateExit)"
+            if ($updateExit -ne 0) { Write-Output "::warning::Defender definition update exited $updateExit; Windows Update may install them during the gates." }
+          } catch {
+            Write-Output "::warning::Defender definition update failed: $($_.Exception.Message)"
+          }
+          try {
+            Set-Service -Name StorSvc -StartupType Disabled -ErrorAction Stop
+            Stop-Service -Name StorSvc -Force -ErrorAction Stop
+            Write-Output "StorSvc: $((Get-Service StorSvc).Status), start type $((Get-Service StorSvc).StartType)"
+          } catch {
+            Write-Output "::warning::Could not stop StorSvc: $($_.Exception.Message)"
+          }
+          exit 0
 
       - uses: pnpm/action-setup@v6
         with:
@@ -481,8 +514,6 @@ jobs:
       # counts.
       - name: Size the gate inventory to this runner
         shell: pwsh
-        env:
-          ARX_WINDOWS_POOL: ${{ vars.ARX_CI_FAILOVER_WINDOWS == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && 'self-hosted' || 'hosted' }}
         run: |
           $cores = [Environment]::ProcessorCount
           $memoryGiB = [math]::Round((Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
@@ -500,9 +531,31 @@ jobs:
           "ARX_PUBLINT_CONCURRENCY=$publint" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Output "$($env:ARX_WINDOWS_POOL) runner: $cores logical processors, $memoryGiB GiB; coverage partitions $partitions, coverage workers $workers, concurrent gates $gates, publint workers $publint"
 
+      # The sampler records machine-wide CPU, memory, paging, and disk load
+      # during the gates; the report step stops it and prints its samples.
+      - name: Start the resource sampler
+        if: env.ARX_WINDOWS_POOL == 'hosted'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $sampler = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-File', 'scripts/windows-resource-sampler.ps1', '-OutFile', (Join-Path $env:RUNNER_TEMP 'resource-samples.csv'), '-StopFile', (Join-Path $env:RUNNER_TEMP 'resource-sampler.stop'))
+          "$($sampler.Id)" | Out-File -FilePath (Join-Path $env:RUNNER_TEMP 'resource-sampler.pid') -Encoding ascii
+
       - name: Run complete native Windows gate inventory
         shell: pwsh
         run: pnpm run check:ci:windows-complete
+
+      - name: Report resource samples
+        if: always() && env.ARX_WINDOWS_POOL == 'hosted'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'resource-sampler.stop') -Force | Out-Null
+          $pidFile = Join-Path $env:RUNNER_TEMP 'resource-sampler.pid'
+          if (Test-Path $pidFile) { Wait-Process -Id ([int](Get-Content $pidFile)) -Timeout 60 -ErrorAction SilentlyContinue }
+          $samples = Join-Path $env:RUNNER_TEMP 'resource-samples.csv'
+          if (Test-Path $samples) { Get-Content $samples } else { Write-Output 'No resource samples were recorded.' }
+          exit 0
 
   # Single stable required check for branch protection: require "all checks
   # passed" instead of enumerating matrix legs whose names change as lanes and

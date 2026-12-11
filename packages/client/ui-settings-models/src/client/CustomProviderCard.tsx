@@ -40,14 +40,27 @@ import styles from './ModelsSection.module.css'
 const NS = 'llm-pi-ai'
 
 /**
+ * Longest part of a route id between dashes. `deriveKeyRef` turns each part
+ * into one upper-case run of the reference, and a run of 32 characters or more
+ * that holds a digit has the form of a credential (`hasCredentialForm` of
+ * `@arx-ai/arx-credentials`). The adapter refuses a profile whose reference has
+ * that form, and over the wire that refusal names neither the field nor the
+ * reason.
+ */
+const ROUTE_PART_MAX = 31
+
+/**
  * A route id usable as a settings key AND as the stem of a credential name.
  * The leading letter is the second half of that: `deriveKeyRef` uppercases the
  * id and replaces every non-alphanumeric run with `_`, and a credential
  * reference is a POSIX shell identifier, which cannot start with a digit. A
  * digit-leading id passes every check this card makes and then fails at the
- * credential seam with a raw regular expression the user cannot act on.
+ * credential seam with a raw regular expression the user cannot act on. Each
+ * part between dashes holds at most {@link ROUTE_PART_MAX} characters.
  */
-const ROUTE_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+const ROUTE_PATTERN = new RegExp(
+  `^[a-z][a-z0-9]{0,${String(ROUTE_PART_MAX - 1)}}(?:-[a-z0-9]{1,${String(ROUTE_PART_MAX)}})*$`,
+)
 
 /**
  * A prefilled identity for a card opened from a one-click entry point that

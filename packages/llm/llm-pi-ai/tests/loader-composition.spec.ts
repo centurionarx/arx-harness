@@ -8,7 +8,7 @@
  * same guard.
  */
 
-import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,6 +19,8 @@ import Include from '@arx-ai/cordis-plugin-include'
 import LlmRuntime, { createMessage, createUserMessage } from '@arx-ai/arx-llm'
 import LocalCredentialProvider from '@arx-ai/arx-credentials-local'
 import FileSettingsProvider from '@arx-ai/arx-settings-file'
+import { settingsNamespace } from '@arx-ai/arx-settings'
+import type { SettingsDescriptor } from '@arx-ai/arx-settings'
 import * as LlmPiAi from '@arx-ai/arx-llm-pi-ai'
 import { assemble } from './assemble.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
@@ -282,6 +284,50 @@ describe('llm-pi-ai real dormant composition', () => {
       expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'groq'])
     }, { timeout: 5000 })
     expect(reported()).toHaveLength(3)
+  })
+
+  it('names the stored routes that never resolved by path, and accepts writes once they are removed', async () => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    const { ctx, settingsPath } = await loadComposition([
+      'llm-pi-ai:',
+      '  providers:',
+      '    openai: {}',
+      '    fixture-declared:',
+      '      api: openai-completions',
+      '      baseURL: http://127.0.0.1:9/v1',
+      '      models: none',
+      '    groq:',
+      '      defaultMaxTokens: many',
+      '',
+    ].join('\n'))
+    const ns = settingsNamespace('llm-pi-ai')
+    const described = (): SettingsDescriptor =>
+      ctx.settings.describe({ redactSecrets: true }).find(descriptor => descriptor.ns === ns) as SettingsDescriptor
+
+    // What a configuration surface receives: the hand-declared route has no
+    // directory entry, and neither route is in a layer of the redacted read.
+    // The path list is the only field that says the document holds them.
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expect(ctx.llm.listConfigurableProviders().map(entry => entry.provider)).not.toContain('fixture-declared')
+    expect(described().value).toEqual({ providers: { openai: expect.any(Object) as unknown } })
+    expect(described().user).toEqual({ providers: { openai: {} } })
+    expect(described().setAside).toEqual([['providers', 'fixture-declared'], ['providers', 'groq']])
+
+    // The section is validated whole, so a write that leaves one of the two is
+    // refused, including the removal of the other.
+    await expect(ctx.settings.mutate(ns, [{ op: 'unset', path: ['providers', 'groq'] }])).rejects.toThrow(/fixture-declared/)
+    await expect(ctx.settings.mutate(ns, [{ op: 'set', path: ['providers', 'openai', 'displayName'], value: 'OpenAI' }]))
+      .rejects.toThrow(/fixture-declared/)
+
+    // One write that removes every listed path is accepted, and the next
+    // write registers a route.
+    await ctx.settings.mutate(ns, (described().setAside as string[][]).map(path => ({ op: 'unset', path })))
+    expect(described()).not.toHaveProperty('setAside')
+    expect(await readFile(settingsPath, 'utf8')).not.toMatch(/fixture-declared|groq/)
+    await ctx.settings.mutate(ns, [{ op: 'set', path: ['providers', 'groq'], value: {} }])
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'groq'])
+    }, { timeout: 5000 })
   })
 
   // Assembled at run time so that no literal here has the form of a real

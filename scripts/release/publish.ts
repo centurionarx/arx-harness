@@ -10,6 +10,12 @@
  *
  * Skipping on identical integrity is what makes re-running the publish step over
  * the same artifact safe.
+ *
+ * The registry limits how many packages one account creates in a window and
+ * answers `E429` past it. The run then waits `--rate-limit-wait-minutes` before
+ * each retry while the wait ends within `--rate-limit-deadline-minutes` of the
+ * run's start, and fails with the count published so far once it would not
+ * ([rationale](../../.agents/notes/implemented/bug-fix/2026-12-11-release-publish-waits-out-the-registry-rate-limit.md)).
  */
 
 import { createHash } from 'node:crypto'
@@ -28,7 +34,21 @@ import { packedIdentity, readPublishOrder } from './tarball.ts'
  * registry's own processing. A rejected payload (`E403` over an existing
  * version, a malformed manifest) never clears on a retry and must surface.
  */
-const TRANSIENT_PUBLISH_CODES = ['E409', 'E429', 'E500', 'E502', 'E503', 'E504', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'] as const
+const TRANSIENT_PUBLISH_CODES = ['E409', 'E500', 'E502', 'E503', 'E504', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'] as const
+
+/** The registry's answer to an account that exceeded its write rate. */
+const RATE_LIMIT_CODE = 'E429'
+
+/** How a failed `npm publish` is handled. */
+export type PublishFailure = 'rate-limited' | 'transient' | 'rejected'
+
+/** How long the run waits out registry rate limiting. */
+export interface RateLimitPolicy {
+  /** Wait before each retry of a rate-limited write. */
+  readonly waitMs: number
+  /** Time after the run's start by which every rate-limit wait must end. */
+  readonly deadlineMs: number
+}
 
 /** How many times one tarball's publish is attempted before the run fails. */
 const PUBLISH_ATTEMPTS = 4
@@ -47,12 +67,67 @@ type RegistryState =
   | { readonly kind: 'present'; readonly integrity: string }
 
 /**
- * Whether a failed publish is worth another attempt.
+ * Classify a failed publish by the npm error code in its output.
  * @param output - combined npm output.
- * @returns True when the registry reported a write it did not commit.
+ * @returns `rate-limited` for `E429`, `transient` for a write the registry did
+ * not commit, and `rejected` for anything a retry cannot clear.
  */
-function isTransientFailure(output: string): boolean {
-  return TRANSIENT_PUBLISH_CODES.some(code => output.includes(`code ${code}`))
+export function classifyPublishFailure(output: string): PublishFailure {
+  if (output.includes(`code ${RATE_LIMIT_CODE}`)) return 'rate-limited'
+  if (TRANSIENT_PUBLISH_CODES.some(code => output.includes(`code ${code}`))) return 'transient'
+  return 'rejected'
+}
+
+/**
+ * Parse one whole-minute command-line option.
+ * @param flag - option name, for the error message.
+ * @param value - option value.
+ * @returns The duration in milliseconds.
+ */
+function minutesOption(flag: string, value: string | undefined): number {
+  if (value === undefined || !/^[1-9]\d*$/.test(value)) {
+    throw new Error(`${flag} must be a positive whole number of minutes, got ${value ?? 'nothing'}`)
+  }
+  return Number(value) * 60_000
+}
+
+/**
+ * Resolve the rate-limit options into a policy.
+ * @param waitMinutes - `--rate-limit-wait-minutes` value.
+ * @param deadlineMinutes - `--rate-limit-deadline-minutes` value.
+ * @returns The policy; the wait never exceeds the deadline.
+ */
+export function rateLimitPolicy(waitMinutes: string | undefined, deadlineMinutes: string | undefined): RateLimitPolicy {
+  const waitMs = minutesOption('--rate-limit-wait-minutes', waitMinutes)
+  const deadlineMs = minutesOption('--rate-limit-deadline-minutes', deadlineMinutes)
+  if (waitMs > deadlineMs) throw new Error('--rate-limit-wait-minutes must not exceed --rate-limit-deadline-minutes')
+  return { waitMs, deadlineMs }
+}
+
+/**
+ * The rate-limit deadline of one run, shared by every tarball it publishes.
+ * It counts wall-clock time from the run's start, so registry calls and
+ * rejected attempts use it up as well as the waits.
+ */
+export class RateLimitDeadline {
+  private readonly endMs: number
+
+  /**
+   * @param policy - wait per retry and deadline.
+   * @param startMs - the run's start, in epoch milliseconds.
+   */
+  constructor(private readonly policy: RateLimitPolicy, startMs: number) {
+    this.endMs = startMs + policy.deadlineMs
+  }
+
+  /**
+   * Decide whether one more wait fits.
+   * @param nowMs - the current time, in epoch milliseconds.
+   * @returns The wait in milliseconds, or undefined when it would end after the deadline.
+   */
+  nextWait(nowMs: number): number | undefined {
+    return nowMs + this.policy.waitMs > this.endMs ? undefined : this.policy.waitMs
+  }
 }
 
 /**
@@ -90,14 +165,25 @@ function registryState(name: string, version: string): RegistryState {
  * Every retry re-reads the registry first, because `E409` can answer a write
  * that landed anyway: republishing a version that now exists fails permanently,
  * so the same integrity appearing under the failed attempt counts as success.
+ * A rate-limited write is retried while the wait ends before the run's
+ * deadline and does not count against `PUBLISH_ATTEMPTS`.
  * @param tarball - absolute tarball path.
  * @param name - package name the tarball declares.
  * @param version - package version the tarball declares.
+ * @param deadline - the run's rate-limit deadline.
+ * @param progress - how many packages the run has published, for the failure message.
  */
-async function publishTarball(tarball: string, name: string, version: string): Promise<void> {
+async function publishTarball(
+  tarball: string,
+  name: string,
+  version: string,
+  deadline: RateLimitDeadline,
+  progress: string,
+): Promise<void> {
   // A prerelease version never takes the latest dist-tag.
   const tagArgs = version.includes('-') ? ['--tag', 'next'] : []
-  for (let tries = 1; tries <= PUBLISH_ATTEMPTS; tries += 1) {
+  let tries = 1
+  while (tries <= PUBLISH_ATTEMPTS) {
     // No --access: the sequences do not share one access level, so a
     // command-line flag could not serve both and would override the manifest
     // that does. Each packed manifest decides, and
@@ -111,7 +197,21 @@ async function publishTarball(tarball: string, name: string, version: string): P
       console.log(`release publish: ${name}@${version} landed despite a reported failure, continuing`)
       return
     }
-    if (tries === PUBLISH_ATTEMPTS || !isTransientFailure(output)) {
+    const failure = classifyPublishFailure(output)
+    if (failure === 'rate-limited') {
+      const wait = deadline.nextWait(Date.now())
+      if (wait === undefined) {
+        throw new Error(
+          `npm publish ${name}@${version} is still rate limited at the run's deadline; ${progress}.`
+          + ' Dispatch the workflow again later: published versions are skipped.'
+          + `\n${output}`,
+        )
+      }
+      console.log(`release publish: ${name}@${version} is rate limited by the registry, retrying in ${String(wait / 60_000)} min`)
+      await sleep(wait)
+      continue
+    }
+    if (tries === PUBLISH_ATTEMPTS || failure === 'rejected') {
       throw new Error(`npm publish ${name}@${version} failed:\n${output}`)
     }
     const backoff = PUBLISH_SPACING_MS * 2 ** (tries - 1)
@@ -120,18 +220,29 @@ async function publishTarball(tarball: string, name: string, version: string): P
       + ` (attempt ${String(tries)} of ${String(PUBLISH_ATTEMPTS)}), retrying in ${String(backoff)}ms`,
     )
     await sleep(backoff)
+    tries += 1
   }
 }
 
 /** Publish the family named by `--family` from the directory named by `--from`. */
 async function main(): Promise<void> {
   const { values } = parseArgs({
-    options: { family: { type: 'string' }, from: { type: 'string' } },
+    options: {
+      family: { type: 'string' },
+      from: { type: 'string' },
+      'rate-limit-wait-minutes': { type: 'string' },
+      'rate-limit-deadline-minutes': { type: 'string' },
+    },
     allowPositionals: false,
   })
   if (values.family === undefined || values.from === undefined) {
-    throw new Error('usage: publish.ts --family <arx|vendor> --from <packed directory>')
+    throw new Error(
+      'usage: publish.ts --family <arx|vendor> --from <packed directory>'
+      + ' --rate-limit-wait-minutes <n> --rate-limit-deadline-minutes <n>',
+    )
   }
+  const policy = rateLimitPolicy(values['rate-limit-wait-minutes'], values['rate-limit-deadline-minutes'])
+  const deadline = new RateLimitDeadline(policy, Date.now())
 
   const family = releaseFamily(values.family)
   const directory = resolve(process.cwd(), values.from)
@@ -164,7 +275,7 @@ async function main(): Promise<void> {
     // Space out the writes: the gap belongs between publishes, so a run that
     // only skips does not wait at all.
     if (published > 0) await sleep(PUBLISH_SPACING_MS)
-    await publishTarball(tarball, name, version)
+    await publishTarball(tarball, name, version, deadline, `${String(published)} published and ${String(skipped)} already present before it`)
     console.log(`release publish: ${progress} ${name}@${version} published`)
     published += 1
   }
