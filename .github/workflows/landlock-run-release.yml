@@ -62,7 +62,7 @@ jobs:
 
       - name: Install musl toolchain
         run: |
-          sudo apt-get update -q
+          bash "$GITHUB_WORKSPACE/scripts/apt-update-ubuntu-archive.sh"
           sudo apt-get install -yq musl-tools
 
       - name: Build native binaries

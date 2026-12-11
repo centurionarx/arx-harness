@@ -279,14 +279,24 @@ describe('request-level dynamic profiles', () => {
     expect(errors[0]).toContain('modelOverrides names "claude-retired-model"')
     expect(errors[1]).toContain('acme-gateway')
     // The failed routes keep a settings address, which is where they get
-    // corrected: the catalog route through the catalog, the declared one here.
-    expect(ctx.llm.listConfigurableProviders()).toContainEqual({
+    // corrected: the catalog route through the catalog, the declared one here;
+    // each entry carries the reason, which a request for the route then carries.
+    const { unserviceableReason, ...gateway } = ctx.llm.listConfigurableProviders()
+      .find(entry => entry.provider === 'acme-gateway')!
+    expect(gateway).toEqual({
       provider: 'acme-gateway',
       displayName: 'acme-gateway',
       settingsNs: 'llm-pi-ai',
       settingsPath: ['providers', 'acme-gateway'],
       declared: true,
     })
+    expect(unserviceableReason).toContain('provider "acme-gateway"')
+    const request = ctx.llm.listModels('anthropic')
+    await expect(request).rejects.toMatchObject({ code: 'NO_ADAPTER' })
+    await expect(request).rejects.toThrow(new RegExp(
+      '^no adapter registered for provider "anthropic": the adapter refused its "llm-pi-ai" settings:'
+      + ' llm-pi-ai: provider "anthropic" modelOverrides names "claude-retired-model"',
+    ))
 
     // A write is judged whole, so one that leaves a failed route in place is
     // refused naming it; the write that corrects both routes is accepted.
@@ -297,6 +307,7 @@ describe('request-level dynamic profiles', () => {
       { op: 'unset', path: ['providers', 'acme-gateway'] },
     ])
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'anthropic', 'openai'])
+    expect(ctx.llm.listConfigurableProviders().filter(entry => entry.unserviceableReason !== undefined)).toEqual([])
     expect(errors).toHaveLength(2)
   })
 

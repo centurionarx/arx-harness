@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@arx-ai/cordis'
-import { credentialRef, hasCredentialForm, isCredentialKeySegment } from '../src/index.ts'
+import { credentialRef, hasCredentialForm, isCredentialKeySegment, isUsableCredentialRefName } from '../src/index.ts'
 import type { CredentialRef } from '../src/index.ts'
 import { MemoryCredentials } from './memory.ts'
 
@@ -99,6 +99,18 @@ describe('hasCredentialForm', () => {
     ['a mixed run with a digit shorter than 20 characters in a short string', `sk_${mixed(19)}`],
   ])('reads a credential as a name when it is %s', (_label, value) => {
     expect(hasCredentialForm(value)).toBe(false)
+  })
+})
+
+describe('isUsableCredentialRefName', () => {
+  it('accepts a name inside the grammar without the form of a credential, and nothing else', () => {
+    expect(isUsableCredentialRefName('DEEPSEEK_API_KEY')).toBe(true)
+    // Outside the reference grammar.
+    expect(isUsableCredentialRefName('sk-fixture-private-value')).toBe(false)
+    expect(isUsableCredentialRefName('')).toBe(false)
+    // Inside the grammar with the form of a credential. Assembled at run time
+    // so that no literal here has the form of a real token.
+    expect(isUsableCredentialRefName(`gsk_${'fixtureValue0'.repeat(4)}`)).toBe(false)
   })
 })
 

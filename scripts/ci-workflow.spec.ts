@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest'
 const root = resolve(import.meta.dirname, '..')
 const runnerPrivatePnpmDestination = '${{ runner.temp }}/setup-pnpm'
 const nativeWindowsPnpmDestination = '${{ runner.temp }}/setup-pnpm-js'
+const aptUpdateScript = 'scripts/apt-update-ubuntu-archive.sh'
+const aptUpdateCommand = `bash "$GITHUB_WORKSPACE/${aptUpdateScript}"`
 
 describe('CI workflow', () => {
   it('isolates every pnpm action setup destination per runner', () => {
@@ -586,6 +588,78 @@ describe('Git hooks', () => {
     }
   })
 })
+
+describe('Workflow apt index refresh', () => {
+  it('refreshes apt indexes only through the Ubuntu archive script', () => {
+    const refreshes: string[] = []
+    const violations: string[] = []
+    for (const file of readdirSync(resolve(root, '.github/workflows')).filter(name => name.endsWith('.yml')).sort()) {
+      const workflow = loadWorkflow(`.github/workflows/${file}`)
+      if (!isRecord(workflow.jobs)) continue
+      const pullRequest = isRecord(workflow.on) ? workflow.on.pull_request : undefined
+      const paths = isRecord(pullRequest) && Array.isArray(pullRequest.paths) ? pullRequest.paths.map(String) : undefined
+      for (const [jobName, job] of Object.entries(workflow.jobs)) {
+        if (!isRecord(job)) continue
+        const jobViolations = aptRefreshViolations(job, paths)
+        violations.push(...jobViolations.map(violation => `${file} ${jobName}: ${violation}`))
+        if (JSON.stringify(job).includes(aptUpdateScript)) refreshes.push(`${file} ${jobName}`)
+      }
+    }
+
+    expect(violations).toEqual([])
+    expect(refreshes).toEqual([
+      'ci-master.yml wine-apt-cache',
+      'ci.yml windows',
+      'landlock-run-release.yml build-prebuilds',
+      'landlock-run.yml native',
+      'sandbox.yml sandbox-e2e',
+    ])
+  })
+
+  it('rejects a direct refresh, a missing checkout, and a path filter without the script', () => {
+    expect(aptRefreshViolations({ steps: [{ run: 'sudo apt-get update -q\nsudo apt-get install -yq musl-tools' }] }, undefined))
+      .toEqual(['runs apt-get update outside scripts/apt-update-ubuntu-archive.sh'])
+    expect(aptRefreshViolations({ steps: [{ run: aptUpdateCommand }] }, undefined))
+      .toEqual(['runs scripts/apt-update-ubuntu-archive.sh before a checkout that contains it'])
+    expect(aptRefreshViolations({
+      steps: [{ uses: 'actions/checkout@v6', with: { 'sparse-checkout': 'scripts/other.sh' } }, { run: aptUpdateCommand }],
+    }, undefined)).toEqual(['runs scripts/apt-update-ubuntu-archive.sh before a checkout that contains it'])
+    expect(aptRefreshViolations({ steps: [{ uses: 'actions/checkout@v6' }, { run: aptUpdateCommand }] }, ['native/**']))
+      .toEqual(['pull_request paths omit scripts/apt-update-ubuntu-archive.sh'])
+    expect(aptRefreshViolations({ steps: [{ uses: 'actions/checkout@v6' }, { run: aptUpdateCommand }] }, [aptUpdateScript]))
+      .toEqual([])
+  })
+})
+
+/**
+ * Lists the ways one workflow job breaks the apt index refresh rule: every refresh runs
+ * scripts/apt-update-ubuntu-archive.sh after a checkout that contains it, and a pull_request
+ * path filter names the script so a change to it runs the job.
+ * @param job The parsed job.
+ * @param pullRequestPaths The workflow's pull_request path filter, when it has one.
+ * @returns One message per broken requirement; empty when the job complies.
+ */
+function aptRefreshViolations(job: Record<string, unknown>, pullRequestPaths: string[] | undefined): string[] {
+  const violations: string[] = []
+  let checkedOut = false
+  let runsScript = false
+  for (const step of Array.isArray(job.steps) ? job.steps.filter(isRecord) : []) {
+    if (typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')) {
+      const sparse = isRecord(step.with) ? step.with['sparse-checkout'] : undefined
+      checkedOut ||= sparse === undefined || (typeof sparse === 'string' && sparse.split('\n').includes(aptUpdateScript))
+    }
+    if (typeof step.run !== 'string') continue
+    if (/\bapt(-get)?\s+update\b/.test(step.run)) violations.push(`runs apt-get update outside ${aptUpdateScript}`)
+    if (step.run.includes(aptUpdateCommand)) {
+      runsScript = true
+      if (!checkedOut) violations.push(`runs ${aptUpdateScript} before a checkout that contains it`)
+    }
+  }
+  if (runsScript && pullRequestPaths !== undefined && !pullRequestPaths.includes(aptUpdateScript)) {
+    violations.push(`pull_request paths omit ${aptUpdateScript}`)
+  }
+  return violations
+}
 
 function loadWorkflow(path: string): Record<string, unknown> {
   const workflow: unknown = yaml.load(readFileSync(resolve(root, path), 'utf8'))

@@ -17,6 +17,14 @@ import type { SubagentStartRequest, SubagentResult } from '@arx-ai/arx-subagent'
 import Projects, { ProjectConflictError, ProjectId, ProjectWorkflowRunId } from '@arx-ai/arx-project'
 import type { PlanItemId, ProjectWorkflowStepId } from '@arx-ai/arx-project/types'
 import Runner from '../src/index.ts'
+import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
+
+/**
+ * The case budget: the lane's `ARX_COVERAGE_TEST_TIMEOUT_MS` when it sets one,
+ * else Vitest's 5-second default. The lane raises the case budget but not a
+ * `vi.waitFor` deadline, which stays at Vitest's one-second default.
+ */
+const CASE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout ?? 5_000
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -25,6 +33,18 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
   vi.useRealTimers()
 })
+
+/**
+ * Poll an assertion for half the case budget. The runner launches a child only
+ * after the step claim commits, and it records the child session in a second
+ * commit; the JSON backend publishes each commit atomically and fsyncs the file
+ * (and, on POSIX, its directory), so the wait scales with the host's fsync
+ * latency. Ending before the case keeps the assertion diff in the failure report.
+ * @param assertion - throws until the awaited durable step state holds.
+ */
+async function settled(assertion: () => void | Promise<void>): Promise<void> {
+  await vi.waitFor(assertion, { timeout: CASE_TIMEOUT_MS / 2 })
+}
 
 async function harness(existing?: string) {
   const root = existing ?? (await mkdtemp(join(tmpdir(), 'arx-project-runner-')))
@@ -209,7 +229,7 @@ it('prevents duplicate drivers, persists uncertainty on cancellation and never r
   const controller = new AbortController()
   const running = h.ctx.projectRunner.execute(h.parent, ids.projectId, ids.runId, controller.signal)
   const rejected = expect(running).rejects.toThrow('cancel requested')
-  await vi.waitFor(() => {
+  await settled(() => {
     expect(h.start).toHaveBeenCalledTimes(1)
   })
   await expect(
@@ -271,7 +291,7 @@ it('unloading aborts and awaits owned child cleanup', async () => {
   )
   const running = h.ctx.projectRunner.execute(h.parent, ids.projectId, ids.runId, new AbortController().signal)
   const rejected = expect(running).rejects.toThrow('unloaded')
-  await vi.waitFor(() => {
+  await settled(() => {
     expect(h.start).toHaveBeenCalledTimes(1)
   })
   await h.holder.dispose()
@@ -494,7 +514,7 @@ it('leaves another live driver running when its durable claim wins', async () =>
   h.hook(async () => ++childCount === 1 ? await firstResult.promise : { stopReason: 'completed', output: [] })
   const running = h.ctx.projectRunner.execute(h.parent, ids.projectId, ids.runId, signal())
   const completion = expect(running).resolves.toMatchObject({ run: { state: 'completed' } })
-  await vi.waitFor(async () => {
+  await settled(async () => {
     expect((await h.ctx.projects.get(ids.projectId))?.runs[0]?.steps[0]?.sessionId).toBe('child-1')
   })
   const contender = new Context()

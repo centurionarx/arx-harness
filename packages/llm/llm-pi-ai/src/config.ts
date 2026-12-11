@@ -16,7 +16,7 @@
 
 import type { CacheRetention, ChatTemplateKwargValue, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
 import z from '@arx-ai/schemastery'
-import { credentialRef, hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
+import { credentialRef, isUsableCredentialRefName } from '@arx-ai/arx-credentials'
 import type { CredentialRef } from '@arx-ai/arx-credentials'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import { resolveRetryPolicy, RetryPolicySchema } from '@arx-ai/arx-llm'
@@ -437,7 +437,7 @@ function resolveProfile(provider: string, source: PiAiProviderProfile): Resolved
   // inside the grammar with the form of a credential is refused as well: as a
   // reference it would be quoted by the missing-credential error of every
   // request to the route.
-  if (apiKeyEnv !== undefined && (!isCredentialRefName(apiKeyEnv) || hasCredentialForm(apiKeyEnv))) {
+  if (apiKeyEnv !== undefined && !isUsableCredentialRefName(apiKeyEnv)) {
     throw new Error(
       `llm-pi-ai: provider "${provider}" apiKeyEnv must be a credential reference name, not the credential`
       + ' itself: letters, digits, and underscores, not starting with a digit, and without the form of a'
