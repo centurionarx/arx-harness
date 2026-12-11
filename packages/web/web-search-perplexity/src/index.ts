@@ -85,7 +85,7 @@ const DEFAULT_API_KEY_ENV = 'PERPLEXITY_API_KEY'
  * @throws Error when `config.apiKeyEnv` is not a usable credential reference name.
  */
 export function apply(ctx: Context, config: Config): void {
-  const assertKeyRef = providerKeyRefCheck(name)
+  const assertKeyRef = providerKeyRefCheck('web-search-perplexity')
   assertKeyRef(config)
   let source: () => Config = () => config
   const key = providerKeySource(ctx, {
