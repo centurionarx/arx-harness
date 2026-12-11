@@ -80,6 +80,7 @@ jobs:
     needs: pack
     runs-on: ubuntu-24.04
     environment: npm-publish
+    timeout-minutes: 360
     concurrency:
       group: Release-publish
       cancel-in-progress: false
@@ -111,4 +112,6 @@ jobs:
       - name: Publish tarballs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm run release:publish --family vendor --from dist/npm-vendor
+        # The registry rate-limits new packages per account; the wait budget
+        # stays inside the job's 360-minute limit with time left for setup.
+        run: pnpm run release:publish --family vendor --from dist/npm-vendor --rate-limit-wait-minutes 15 --rate-limit-budget-minutes 300

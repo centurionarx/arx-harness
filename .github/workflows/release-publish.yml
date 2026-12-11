@@ -96,6 +96,7 @@ jobs:
     # Required reviewers and the allowed tags live on the environment; this is
     # the only job in the sequence that can write to the registry.
     environment: npm-publish
+    timeout-minutes: 360
     concurrency:
       group: Release-publish
       cancel-in-progress: false
@@ -128,4 +129,6 @@ jobs:
       - name: Publish tarballs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm run release:publish --family arx --from dist/npm
+        # The registry rate-limits new packages per account; the wait budget
+        # stays inside the job's 360-minute limit with time left for setup.
+        run: pnpm run release:publish --family arx --from dist/npm --rate-limit-wait-minutes 15 --rate-limit-budget-minutes 300
