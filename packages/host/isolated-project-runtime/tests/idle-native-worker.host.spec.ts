@@ -89,6 +89,41 @@ function scheduleQuietClock(authority: RequestAuthority) {
   restoreClock = () => { date.mockRestore() }
   return { initial, reach: () => { now = initial.idle } }
 }
+/**
+ * Result of one supervisor cancellation exchange: its HTTP status and parsed receipt (`{ unreadable }` when the body
+ * is not JSON), or the error it raised; each with the exchange's duration.
+ */
+type CancellationOutcome = { status: number; receipt: unknown; elapsedMs: number } | { error: unknown; elapsedMs: number }
+/**
+ * Spy on `fetch` and settle with the outcome of the first supervisor cancellation whose request headers `matches`
+ * selects. A sent request that is refused, fails or times out settles the wait too, so a case fails at its receipt assertion
+ * with that outcome and its duration instead of waiting until the case budget ends.
+ * @param matches - Selects the cancellations of the expiring SID by their request headers.
+ * @param options - `hold` runs after each selected receipt with a 2xx status and delays its delivery to the runtime;
+ * `observe` runs before every request, including unselected ones.
+ * @returns The first selected outcome.
+ */
+function firstCancellation(matches: (headers: Headers) => boolean,
+  options: { hold?: () => Promise<void>; observe?: (input: unknown) => void } = {}): Promise<CancellationOutcome> {
+  let settle!: (outcome: CancellationOutcome) => void
+  const outcome = new Promise<CancellationOutcome>((resolve) => { settle = resolve })
+  const originalFetch = globalThis.fetch
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
+    const input = args[0]
+    options.observe?.(input)
+    if (!(input instanceof URL && input.pathname.startsWith('/_arx/operations/') && input.pathname.endsWith('/cancel')
+      && matches(new Headers(args[1]?.headers)))) return originalFetch(...args)
+    const started = performance.now()
+    let response: Response
+    try { response = await originalFetch(...args) }
+    catch (error) { settle({ error, elapsedMs: Math.round(performance.now() - started) }); throw error }
+    const receipt: unknown = await response.clone().json().catch((error: unknown) => ({ unreadable: String(error) }))
+    settle({ status: response.status, receipt, elapsedMs: Math.round(performance.now() - started) })
+    if (response.ok) await options.hold?.()
+    return response
+  })
+  return outcome
+}
 
 let a: Awaited<ReturnType<typeof owned>> | undefined
 let b: Awaited<ReturnType<typeof owned>> | undefined
@@ -251,22 +286,7 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
       { sessionId: own.meta.id, mode: 'queue', content: [{ type: 'text', text: 'Wait for the genuine quiet question' }] })))
       .toMatchObject({ ok: true, value: { accepted: true } })
     await toolEntered
-    let resolveCancel!: () => void
-    const cancelled = new Promise<void>((resolve) => { resolveCancel = resolve })
-    let cancellationReceipts = 0
-    const originalFetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
-      const response = await originalFetch(...args)
-      const input = args[0]
-      if (input instanceof URL && input.pathname.startsWith('/_arx/operations/') && input.pathname.endsWith('/cancel')
-        && new Headers(args[1]?.headers).get('x-arx-workspace-id') === own.workspace.workspaceId) {
-        const receipt: unknown = await response.clone().json()
-        expect(response.status).toBe(200)
-        expect(receipt).toMatchObject({ quiescent: true })
-        cancellationReceipts++; resolveCancel()
-      }
-      return response
-    })
+    const cancelled = firstCancellation(headers => headers.get('x-arx-workspace-id') === own.workspace.workspaceId)
     const initial = deadlines(own.authority), initialRevision = own.authority.revision
     await h.ctx.webIdentity.revalidate(second.authority, { activity: true })
     await h.ctx.webIdentity.revalidate(other.authority, { activity: true })
@@ -286,10 +306,9 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     expect(deadlines(own.authority)).toEqual(initial)
     now = initial.idle
     // No A HTTP call, frame, question response or explicit cancel occurs here.
-    await cancelled
+    expect(await cancelled).toMatchObject({ status: 200, receipt: { quiescent: true } })
     if (outcome === undefined) throw new Error('genuine idle question was not entered')
     expect(await outcome).toMatchObject({ error: { code: 'ASK_ABORTED' } })
-    expect(cancellationReceipts).toBeGreaterThan(0)
     expect(supervisor.ctxOf(own.workspace.workspaceId) === undefined).toBe(true)
     expect(supervisor.ctxOf(second.workspace.workspaceId) !== undefined).toBe(true)
     await expect(h.ctx.webIdentity.authenticate(own.account.token, 'user')).rejects.toMatchObject({ code: 'AUTH_INVALID' })
@@ -369,23 +388,9 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
       }
       return owner
     })
-    let resolveCancel!: () => void
-    const cancelled = new Promise<void>((resolve) => { resolveCancel = resolve })
-    let replyDispatches = 0, cancellationReceipts = 0
-    const originalFetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
-      const input = args[0]
-      if (input instanceof URL && input.pathname === '/api/respond') replyDispatches++
-      const response = await originalFetch(...args)
-      if (input instanceof URL && input.pathname.startsWith('/_arx/operations/') && input.pathname.endsWith('/cancel')
-        && new Headers(args[1]?.headers).get('x-arx-user-id') === own.authority.principal.userId) {
-        const receipt: unknown = await response.clone().json()
-        expect(response.status).toBe(200)
-        expect(receipt).toMatchObject({ quiescent: true })
-        cancellationReceipts++; resolveCancel()
-      }
-      return response
-    })
+    let replyDispatches = 0
+    const cancelled = firstCancellation(headers => headers.get('x-arx-user-id') === own.authority.principal.userId, {
+      observe: (input) => { if (input instanceof URL && input.pathname === '/api/respond') replyDispatches++ } })
     const reply = h.ctx.isolatedProjectRuntime.fetch(responder, new Request('http://fixture/api/respond', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         type: 'client-response', rpcId: frame.value.rpcId, result: { ok: true,
@@ -409,7 +414,7 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     now = initial.idle
     // Authorization has completed against the real owner, but the original SID
     // expires without another frame or request before that result is delivered.
-    await cancelled
+    expect(await cancelled).toMatchObject({ status: 200, receipt: { quiescent: true } })
     if (questionOutcome === undefined) throw new Error('real pending tool question unavailable')
     expect(await questionOutcome).toMatchObject({ error: { code: 'ASK_ABORTED' } })
     expect(supervisor.ctxOf(own.workspace.workspaceId) === undefined).toBe(true)
@@ -418,7 +423,6 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     expect(replyDispatches).toBe(0)
     expect(outcome).toMatchObject({ error: { code: 'RUNTIME_FORBIDDEN', status: 403 } })
     expect(supervisor.ctxOf(own.workspace.workspaceId) === undefined).toBe(true)
-    expect(cancellationReceipts).toBeGreaterThan(0)
     expect((await h.ctx.webIdentity.authenticate(login.token, 'user')).revision).toBe(initialRevision)
     expect(await h.ctx.isolatedProjectRuntime.invoke(other.authority, undefined,
       request('session.create', { sessionId: other.meta.id }))).toMatchObject({ ok: true, value: { sessionId: other.meta.id } })
@@ -434,30 +438,20 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     const other = b
     const login = await h.ctx.webIdentity.login(own.account.username, own.account.password, 'user')
     const responder = await h.ctx.webIdentity.authenticate(login.token, 'user')
-    let entered!: () => void, release!: () => void, expired!: () => void
-    const receiptHeld = new Promise<void>((resolve) => { entered = resolve })
+    let release!: () => void, expired!: () => void
     const receiptRelease = new Promise<void>((resolve) => { release = resolve })
     const realExpiry = new Promise<void>((resolve) => { expired = resolve })
     releaseRetained = release
     h.ctx.on('web-identity/session-expired', (_userId, sid) => { if (sid === own.authority.authSessionId) expired() })
-    const originalFetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
-      const response = await originalFetch(...args), input = args[0]
-      if (input instanceof URL && input.pathname.startsWith('/_arx/operations/') && input.pathname.endsWith('/cancel')
-        && new Headers(args[1]?.headers).get('x-arx-user-id') === own.authority.principal.userId) {
-        expect(response.status).toBe(200)
-        expect(await response.clone().json()).toMatchObject({ quiescent: true })
-        entered(); await receiptRelease
-      }
-      return response
-    })
+    const receiptHeld = firstCancellation(headers => headers.get('x-arx-user-id') === own.authority.principal.userId,
+      { hold: () => receiptRelease })
     await h.ctx.webIdentity.revalidate(responder, { activity: true })
     await h.ctx.webIdentity.revalidate(other.authority, { activity: true })
     await h.ctx.webIdentity.authenticate(own.account.token, 'user')
     let acknowledgements = 0
     const deletion = h.ctx.webIdentity.deleteWorkspace(own.authority, own.workspace.workspaceId)
       .then(() => { acknowledgements++; return { deleted: true } }, (error: unknown) => ({ error }))
-    await receiptHeld
+    expect(await receiptHeld).toMatchObject({ status: 200, receipt: { quiescent: true } })
     // The quiet SID reaches its deadline only after the deletion barrier holds the receipt; a passive
     // authentication reschedules the identity expiry timer against the advanced clock.
     const { initial, reach } = scheduleQuietClock(own.authority)
