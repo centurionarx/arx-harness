@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-subagent-report",
   "description": "Child-scoped report tool over ctx.subagents continuations",
-  "version": "1.0.122",
+  "version": "1.0.123",
   "publishConfig": {
     "access": "public"
   },

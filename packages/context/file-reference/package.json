@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-file-reference",
   "description": "File-reference discovery contract and shared @file grammar",
-  "version": "1.0.122",
+  "version": "1.0.123",
   "publishConfig": {
     "access": "public"
   },
