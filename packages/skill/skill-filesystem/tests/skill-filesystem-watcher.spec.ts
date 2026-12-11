@@ -27,6 +27,10 @@ const watcherHarness = vi.hoisted(() => ({
   pollGates: [] as { path: string; gate: FakeStatGate }[],
   pollFaults: [] as Error[],
   statGates: [] as FakeStatGate[],
+  /** Paths the provider stats through `node:fs/promises`, in call order. */
+  statPaths: [] as string[],
+  /** Ancestor polls whose result reached the provider, in settlement order. */
+  settledPolls: [] as string[],
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -38,9 +42,13 @@ vi.mock('node:fs', async (importOriginal) => {
       const held = watcherHarness.pollGates.findIndex(entry => entry.path === path)
       const gate = held === -1 ? undefined : watcherHarness.pollGates.splice(held, 1)[0]?.gate
       const fault = watcherHarness.pollFaults.shift()
+      const report = (error: Error | null, info?: unknown): void => {
+        callback(error, info)
+        watcherHarness.settledPolls.push(path)
+      }
       const run = (): void => {
-        if (fault === undefined) actual.stat(path, callback)
-        else callback(fault)
+        if (fault === undefined) actual.stat(path, report)
+        else report(fault)
       }
       if (gate === undefined) {
         run()
@@ -57,6 +65,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     async stat(...args: Parameters<typeof actual.stat>) {
+      watcherHarness.statPaths.push(String(args[0]))
       const gate = watcherHarness.statGates.shift()
       if (gate !== undefined) {
         gate.started.resolve(undefined)
@@ -119,6 +128,8 @@ beforeEach(() => {
   watcherHarness.pollGates.length = 0
   watcherHarness.pollFaults.length = 0
   watcherHarness.statGates.length = 0
+  watcherHarness.statPaths.length = 0
+  watcherHarness.settledPolls.length = 0
 })
 
 describe('skill-filesystem watcher failures', () => {
@@ -190,7 +201,10 @@ describe('skill-filesystem watcher failures', () => {
       for (const path of nextPaths) expect(pollsOf(path)).toBeGreaterThanOrEqual(3)
     })
     // A regular file is not a directory to descend into, so the observed mode stays the same.
+    // The poll still sees the class change and re-resolves the mode, which stats the root.
+    const statsBefore = watcherHarness.statPaths.length
     await writeFile(join(home, '.agents'), 'not a directory')
+    await vi.waitFor(() => { expect(watcherHarness.statPaths.length).toBeGreaterThan(statsBefore) })
     const pollsBefore = pollsOf(join(canonicalHome, '.agents'))
     await vi.waitFor(() => { expect(pollsOf(join(canonicalHome, '.agents'))).toBeGreaterThanOrEqual(pollsBefore + 3) })
 
@@ -437,8 +451,12 @@ describe('skill-filesystem watcher failures', () => {
       expect(watcherHarness.ancestorPolls).toContain(join(canonicalHome, '.agents/skills'))
     })
     const beforeRelease = invalidations
+    const heldPath = join(canonicalHome, '.agents')
+    const settledOf = (): number => watcherHarness.settledPolls.filter(path => path === heldPath).length
+    const settledBefore = settledOf()
     gate.release.resolve(undefined)
-    await new Promise(resolve => setTimeout(resolve, 50))
+    await vi.waitFor(() => { expect(settledOf()).toBeGreaterThan(settledBefore) })
+    await settle()
 
     expect(invalidations).toBe(beforeRelease)
     await fiber.dispose()
@@ -447,7 +465,10 @@ describe('skill-filesystem watcher failures', () => {
   it('treats an unreadable segment as a change and retries observation', async () => {
     const home = await tempDir('skill-watch-unreadable')
     const fault = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    const gate = { started: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
+    const faultedPath = join(await realpath(home), '.agents')
     watcherHarness.pollFaults.push(fault)
+    watcherHarness.pollGates.push({ path: faultedPath, gate })
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const fiber = await ctx.plugin(SkillFileSystem, {
@@ -457,11 +478,12 @@ describe('skill-filesystem watcher failures', () => {
       watchPollIntervalMs: 10,
     })
     expect(await ctx.skills.list()).toEqual([])
-    const faultedPath = await vi.waitFor(() => {
-      const polled = watcherHarness.ancestorPolls[0]
-      expect(polled).toBeDefined()
-      return polled!
-    })
+    await gate.started.promise
+    // The faulted poll is the only caller of the mode probe from here on. Absent and unreadable
+    // are distinct classes, so the fault is a change and the provider re-resolves the root.
+    const statsBefore = watcherHarness.statPaths.length
+    gate.release.resolve(undefined)
+    await vi.waitFor(() => { expect(watcherHarness.statPaths.length).toBeGreaterThan(statsBefore) })
 
     await vi.waitFor(() => {
       expect(watcherHarness.ancestorPolls.filter(polled => polled === faultedPath).length).toBeGreaterThanOrEqual(3)

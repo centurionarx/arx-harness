@@ -238,6 +238,43 @@ describe('a human pause control used while a turn is running', () => {
     expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'pause'])
   })
 
+  it('keeps a human follow-up queued behind the turn that a human pause cancels', async () => {
+    const inFlight = gated(textResponse('Never delivered.'))
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      inFlight.entry,
+      textResponse('Answered the queued follow-up.'),
+      textResponse('Continuing.'),
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    humanPrompt(agent, 'Also list the parser entry points.')
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+
+    await pauseThroughRemote(test)
+    // The cancel kept the inbox, so the follow-up is still queued once the pause returns.
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    inFlight.release()
+    await turnsClosed(agent, 1)
+
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason))
+      .toEqual([{ kind: 'aborted', reason: { kind: 'user' } }])
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(2)
+
+    // The queued follow-up becomes the next human turn instead of being discarded by the cancel.
+    humanPrompt(agent, 'Continue.')
+    await turnsClosed(agent, 3)
+    const texts = adapter.requests[2]!.messages
+      .flatMap(message => message.content)
+      .flatMap(block => (block.type === 'text' ? [block.text] : []))
+    expect(texts).toContain('Also list the parser entry points.')
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'paused', activation: 'disarmed' })
+  })
+
   it('keeps the turn running when the model pauses the goal at the human request of that turn', async () => {
     const { ctx, adapter, agent } = await harness([
       toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),

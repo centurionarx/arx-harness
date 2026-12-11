@@ -548,11 +548,10 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
  * unparsable record, or the pid-only record of an earlier release never
  * counts as gone. A takeover that cannot read or remove a record backs off
  * like contention, and the timed-out error carries its last failure as
- * `cause`. Other
- * contention backs off exponentially until the deadline; a contender whose
- * last create failed with `EPERM` then rethrows it, so a permission failure
- * surfaces with its code, and any other contender fails with a timed-out
- * error. The parent directory must exist.
+ * `cause`. Other contention backs off exponentially until the deadline; a
+ * contender whose last create failed with `EPERM` then rethrows it, so a
+ * permission failure surfaces with its code, and any other contender fails
+ * with a timed-out error. The parent directory must exist.
  * @param filename - the file whose writers this lock serializes.
  * @param operation - the read-render-commit cycle to run while holding the lock.
  * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
@@ -612,15 +611,15 @@ async function removeOwnRecord(lockPath: string, record: string): Promise<void> 
  * lock whose owner is provably gone, so the next contender takes over the
  * lease of a crashed holder. A lock whose owner is not provably gone throws
  * {@link FileLockHeldError} at once instead of waiting, because a lease stays
- * held for as long as its owner works. A record that vanished or is pending
- * deletion, including one released while its owner was judged, is retried
- * for at most {@link DEFAULT_LOCK_WAIT_MS}; a dead owner's record whose
+ * held for as long as its owner works. A record that vanished or, on Windows,
+ * is pending deletion, including one released while its owner was judged, is
+ * retried for at most {@link DEFAULT_LOCK_WAIT_MS}; a dead owner's record whose
  * takeover failed or lost to another contender's guard, and a record that
  * cannot be read, are retried within the same wait and then throw
  * {@link FileLockHeldError}, with the last failure as `cause` when the last
- * attempt failed. A record that keeps vanishing or stays pending deletion
- * until then ends like {@link withFileLock}: with its `EPERM` when the last
- * create failed with one, otherwise with a timed-out `Error`. The parent
+ * attempt failed. A record that keeps vanishing or, on Windows, stays pending
+ * deletion until then ends like {@link withFileLock}: with its `EPERM` when the
+ * last create failed with one, otherwise with a timed-out `Error`. The parent
  * directory must exist.
  * @param filename - the file whose writers this lease excludes.
  * @returns the held lease.

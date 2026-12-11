@@ -113,7 +113,7 @@ describe('TokenMeter configuration and registration', () => {
   it('rejects a fractional value through the plugin schema before construction', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
-    await expect(ctx.plugin(TokenMeter, { imagePatchPixels: 1.5 })).rejects.toThrow()
+    await expect(ctx.plugin(TokenMeter, { imagePatchPixels: 1.5 })).rejects.toThrow('$.imagePatchPixels expected number multiple of 1 but got 1.5')
   })
 
   it.each([
