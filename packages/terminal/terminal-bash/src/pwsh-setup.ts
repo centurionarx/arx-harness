@@ -33,8 +33,9 @@ export const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.
  * whole {@link PWSH_PROMPT_SETUP}, and the proof without a prompt marker needs
  * {@link PROMPT_LITERAL_LEAD}, a line break, and the controlled prompt. A
  * shorter tail cannot hold the echoed lead, so that proof would accept the
- * echoed prompt literal as the shell's prompt. The value assumes the echo has
- * no line break inside it.
+ * echoed prompt literal as the shell's prompt. The value assumes no line break
+ * inside the echo and no whitespace after the prompt; each such byte also
+ * takes room in the tail.
  */
 export const MIN_MAX_READ_BYTES = Math.max(
   Buffer.byteLength(PWSH_PROMPT_SETUP),

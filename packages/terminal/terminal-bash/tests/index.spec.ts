@@ -14,6 +14,7 @@ import { BashTerminalBackend, PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from '@ar
 import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 import * as ptyLocal from '@arx-ai/arx-terminal-bash'
 import type { ResolvedConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
+import { MIN_MAX_READ_BYTES, PROMPT_LITERAL_LEAD } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
 import type { LocalPtySession } from '@arx-ai/arx-terminal-bash/src/session.ts'
 import { SubprocessRuntime } from '@arx-ai/arx-subprocess'
 import type {
@@ -42,13 +43,15 @@ class RecordingSandbox extends SandboxProvider {
  * A pwsh startup session stub that answers its sends from `step`; like a real
  * session, its retained scrollback holds every viewport in send order, and
  * its prompt marker count starts at `markersBeforeSetup` and grows for each
- * step that reports a marker.
+ * step that reports a marker. A finite `readChars` keeps only that many
+ * trailing characters in a read, as the read cap does for ASCII output.
  */
 function scriptedStartupSession(
   sends: TerminalSendRequest[],
   step: (index: number) => { viewport: string; waitReason: TerminalWaitReason; marker?: boolean },
   settleMs = 0,
   markersBeforeSetup = 0,
+  readChars = Infinity,
 ): LocalPtySession {
   let scrollback = ''
   let promptMarkers = markersBeforeSetup
@@ -69,7 +72,10 @@ function scriptedStartupSession(
         cancel: () => false,
       }
     },
-    read: () => ({ text: scrollback, totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false }),
+    read: () => ({
+      text: Number.isFinite(readChars) ? scrollback.slice(-readChars) : scrollback,
+      totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false,
+    }),
     close: () => Promise.resolve(),
   } as unknown as LocalPtySession
 }
@@ -77,7 +83,7 @@ function scriptedStartupSession(
 function config(): ResolvedConfig {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
-    scrollbackLines: 10, scrollbackMaxBytes: 100, maxReadBytes: 100,
+    scrollbackLines: 10, scrollbackMaxBytes: 100, maxReadBytes: MIN_MAX_READ_BYTES,
     pollIntervalMs: 10, exactProbeAfterMs: 20, idleSilenceMs: 50, handoffGraceMs: 10, timeoutMs: 100,
     disposeGraceMs: 10,
   }
@@ -460,6 +466,27 @@ describe('BashTerminalBackend startup rollback', () => {
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(2)
     expect(session.motd).toBe(" ' }\narx> ")
+  })
+
+  it.each([
+    { label: 'keeps waiting at the minimum read cap', readChars: MIN_MAX_READ_BYTES, sendCount: 2 },
+    { label: 'accepts the echo when the read cap cuts the echoed lead', readChars: `${PROMPT_LITERAL_LEAD}\narx> `.length - 1, sendCount: 1 },
+  ])('$label for a marker-less whole-line prompt after the echoed literal', async ({ readChars, sendCount }) => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => ({
+      viewport: index > 0 ? " ' }\narx> " : `PS> ${PROMPT_LITERAL_LEAD}\narx> `, waitReason: 'inferred_idle',
+    }), 0, 0, readChars)
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(sendCount)
   })
 
   it('keeps waiting when the echoed setup line splits across sends before the prompt text', async () => {
