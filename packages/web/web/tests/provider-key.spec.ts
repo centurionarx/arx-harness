@@ -137,12 +137,14 @@ describe('providerKeySource', () => {
     expect(key.current()).toBe('alt')
   })
 
-  it('never asks the store about a reference outside its grammar', async () => {
+  it('never asks the store about a reference outside its grammar, and warns about nothing', async () => {
     const { ctx, credentials } = await bench({ [ENV]: 'x' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => 'not a reference' })
     await settle()
     expect(credentials!.resolves).toBe(0)
     expect(key.current()).toBe('')
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('does not use a reference with the form of a credential, and warns without it', async () => {
@@ -261,6 +263,83 @@ describe('providerKeySource', () => {
     await settle()
     expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
     expect(warn.mock.calls.flat().join(' ')).not.toContain(pasted)
+  })
+
+  it('does not answer with the cached key once the configured reference differs, before any refresh', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx } = await bench({ [ENV]: 'previous' })
+    let ref = ENV
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ref })
+    await settle()
+    expect(key.current()).toBe('previous')
+    // A settings commit replaces the reference; its refresh has not run yet.
+    ref = 'ALT_KEY'
+    expect(key.current()).toBe('')
+    ref = ENV
+    expect(key.current()).toBe('previous')
+  })
+
+  it('keeps answering with the cached key while a re-read under the same reference is pending', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx, credentials } = await bench({ [ENV]: 'first' })
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ENV })
+    await settle()
+    let release!: () => void
+    credentials!.hold.set(ENV, new Promise<void>((resolve) => { release = resolve }))
+    await credentials!.set(credentialRef(ENV), 'second')
+    await settle()
+    expect(key.current()).toBe('first')
+    release()
+    await settle()
+    expect(key.current()).toBe('second')
+  })
+
+  it('drops the cached key and lets the environment answer when a re-read under the same reference fails', async () => {
+    process.env[ENV] = 'from-env'
+    const { ctx, credentials } = await bench({ [ENV]: 'cached' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ENV })
+    await settle()
+    expect(key.current()).toBe('cached')
+    credentials!.failWith = new Error('store offline')
+    key.refresh()
+    await settle()
+    expect(key.current()).toBe('from-env')
+    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
+  })
+
+  it('lets the failure of the latest read stand when an earlier read settles later with a value', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx, credentials } = await bench({ [ENV]: 'first' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let release!: () => void
+    credentials!.hold.set(ENV, new Promise<void>((resolve) => { release = resolve }))
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ENV })
+    // The second read fails while the first is pending.
+    credentials!.failWith = new Error('store offline')
+    key.refresh()
+    await settle()
+    release()
+    await settle()
+    expect(key.current()).toBe('')
+    expect(warn.mock.calls.filter(call => String(call[0]).includes('failed'))).toHaveLength(1)
+  })
+
+  it('ignores the failure of an earlier read that settles after a later read succeeded', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx, credentials } = await bench({ [ENV]: 'value' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let fail!: (error: Error) => void
+    credentials!.hold.set(ENV, new Promise<void>((_resolve, reject) => { fail = reject }))
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ENV })
+    credentials!.hold.delete(ENV)
+    key.refresh()
+    await settle()
+    expect(key.current()).toBe('value')
+    fail(new Error('store offline'))
+    await settle()
+    expect(key.current()).toBe('value')
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('stops listening when the plugin context is disposed', async () => {

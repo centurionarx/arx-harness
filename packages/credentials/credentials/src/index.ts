@@ -379,14 +379,22 @@ export abstract class CredentialProvider extends Service {
 
   /**
    * Contained-listener diagnostic shared by the sync and async failure paths.
-   * A subject with the form of a credential is described instead of quoted,
-   * because a credential can be stored where its reference name belongs.
+   * A reference with the form of a credential is described instead of quoted,
+   * because a credential can be stored where its reference name belongs. A
+   * record key is always quoted: its `<scope>/<id>` grammar is checked where
+   * the key is branded.
    */
-  private warnListenerFailure(event: string, subject: string, error: unknown): void {
+  private warnListenerFailure(
+    event: 'credentials/reference-updated' | 'credentials/record-updated',
+    subject: string,
+    error: unknown,
+  ): void {
     this.ctx.logger.warn(
-      'credentials: a %s listener for %s failed',
+      'credentials: a %s listener failed for %s',
       event,
-      hasCredentialForm(subject) ? 'a subject omitted because it has the form of a credential' : `"${subject}"`,
+      event === 'credentials/reference-updated' && hasCredentialForm(subject)
+        ? 'a reference omitted because it has the form of a credential'
+        : `"${subject}"`,
     )
     this.ctx.logger.warn(error)
   }

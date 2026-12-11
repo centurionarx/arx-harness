@@ -59,7 +59,7 @@ describe('write-drain teardown', () => {
     // Attach the rejection handler up front: the queued write fails while the
     // drain is still awaited, before any later `await expect` could run.
     const secondRejects = expect(service.set(OTHER, 'two')).rejects.toThrow(
-      'credentials-local was disposed before the queued set of "ARX_CRED_DRAIN_B" ran',
+      'credentials-local was disposed before it ran the queued set of "ARX_CRED_DRAIN_B"',
     )
     // A queued write under a name with the form of a credential fails without
     // the name. Assembled at run time so that no literal here has the form of
@@ -77,8 +77,8 @@ describe('write-drain teardown', () => {
     const pastedError = await pastedFailure
     expect(pastedError).toBeInstanceOf(Error)
     expect((pastedError as Error).message).toBe(
-      'credentials-local was disposed before the queued unset of a name omitted because it has the form of a'
-      + ' credential ran',
+      'credentials-local was disposed before it ran the queued unset of a name omitted because it has the form'
+      + ' of a credential',
     )
     expect(await service.resolve(KEY)).toEqual({ value: 'one', source: 'file' })
     expect(await service.resolve(OTHER)).toBeUndefined()
@@ -99,9 +99,9 @@ describe('write-drain teardown', () => {
     const first = service.modifyRecord(RECORD, () => Promise.resolve({ kind: 'grant', payload: { v: 1 } }))
     await new Promise(resolvePause => setTimeout(resolvePause, 5))
     const queuedModify = expect(service.modifyRecord(OTHER_RECORD, () => Promise.resolve({ kind: 'api-key' })))
-      .rejects.toThrow('credentials-local was disposed before the queued modify of "llm-drain/beta" ran')
+      .rejects.toThrow('credentials-local was disposed before it ran the queued modify of "llm-drain/beta"')
     const queuedDelete = expect(service.deleteRecord(OTHER_RECORD))
-      .rejects.toThrow('credentials-local was disposed before the queued delete of "llm-drain/beta" ran')
+      .rejects.toThrow('credentials-local was disposed before it ran the queued delete of "llm-drain/beta"')
     const disposal = fiber.dispose()
     await new Promise(resolvePause => setTimeout(resolvePause, 10))
     release()

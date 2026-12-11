@@ -127,7 +127,7 @@ describe('contained update fan-out', () => {
     expect(await ctx.credentials.resolve(ALPHA)).toEqual({ value: 'one', source: 'file' })
   })
 
-  it('quotes the reference in the listener-failure warning unless it has the form of a credential', async () => {
+  it('quotes the subject in the listener-failure warning unless it is a reference with the form of a credential', async () => {
     // Assembled at run time so that no literal here has the form of a real token.
     const pasted = credentialRef(`gsk_${'fixtureValue0'.repeat(4)}`)
     const dir = await tempDir()
@@ -136,16 +136,20 @@ describe('contained update fan-out', () => {
     ctx.on('credentials/reference-updated', () => {
       throw new Error('observer boom')
     })
+    ctx.on('credentials/record-updated', () => {
+      throw new Error('observer boom')
+    })
+    // A record key that is one run of 32 characters or more with a digit; a
+    // record key is always quoted.
+    const record = credentialKey('llm-pi-ai', 'azure-openai-responses-eastus2')
     await ctx.credentials.set(ALPHA, 'one')
     await ctx.credentials.set(pasted, 'two')
-    const failures = warn.mock.calls.filter(call => call[0] === 'credentials: a %s listener for %s failed')
-    expect(failures).toEqual([
-      ['credentials: a %s listener for %s failed', 'credentials/reference-updated', `"${ALPHA}"`],
-      [
-        'credentials: a %s listener for %s failed',
-        'credentials/reference-updated',
-        'a subject omitted because it has the form of a credential',
-      ],
+    await ctx.credentials.modifyRecord(record, () => Promise.resolve({ kind: 'api-key', key: 'three' }))
+    const message = 'credentials: a %s listener failed for %s'
+    expect(warn.mock.calls.filter(call => call[0] === message)).toEqual([
+      [message, 'credentials/reference-updated', `"${ALPHA}"`],
+      [message, 'credentials/reference-updated', 'a reference omitted because it has the form of a credential'],
+      [message, 'credentials/record-updated', `"${record}"`],
     ])
     expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain(pasted)
   })
