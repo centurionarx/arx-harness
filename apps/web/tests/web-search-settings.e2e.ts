@@ -204,7 +204,7 @@ describe('web e2e: shipped Web search credential onboarding', () => {
     }
   }, 120_000)
 
-  it('sets aside a stored section whose key reference is a credential and keeps the shipped reference', async () => {
+  it('ignores a stored section whose key reference is a credential and keeps the shipped reference', async () => {
     // Assembled at run time so that no literal here has the form of a real token.
     const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
     const home = await mkdtemp(join(tmpdir(), 'arx-web-e2e-search-home-'))

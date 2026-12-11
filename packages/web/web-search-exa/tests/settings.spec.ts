@@ -271,7 +271,7 @@ describe('web-search-exa settings section', () => {
     expect(described?.user).toEqual({ apiKeyEnv: 'ALT_KEY' })
   })
 
-  it.each(unusable)('sets aside a stored section whose reference %s, keeps the default reference, and never quotes it', async (_form, pasted) => {
+  it.each(unusable)('ignores a stored section whose reference %s, keeps the default reference, and never quotes it', async (_form, pasted) => {
     Reflect.deleteProperty(process.env, ENV)
     vi.stubEnv(pasted, 'from-env')
     const ctx = new Context()

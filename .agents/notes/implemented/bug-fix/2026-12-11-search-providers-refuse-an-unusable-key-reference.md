@@ -22,7 +22,7 @@ After [a reference field refuses a value with the form of a credential](2026-12-
 
 **Refuse only a value with the form of a credential.** A value outside the grammar, such as a key with hyphens, would still be stored and still looked up in the launch environment, and the pi-ai adapter would refuse a value that a search provider accepts.
 
-**Admit a stored section and drop only `apiKeyEnv`.** The pi-ai adapter sets aside one route and serves the others, because each route is served by itself. A search provider has one section and one key, and dropping only the field would resolve the key under the default reference without an error that says why. Ignoring the whole section uses the seam's existing report, which omits the value.
+**Admit a stored section and drop only `apiKeyEnv`.** The pi-ai adapter leaves out one route and serves the others, because each route is served by itself. A search provider has one section and one key, and dropping only the field would resolve the key under the default reference without an error that says why. Ignoring the whole section uses the seam's existing report, which omits the value.
 
 **Check inside `providerKeySource` and throw from there.** The key source runs after the provider registered and has no caller to refuse at a settings write. The settings section's `validate` is where a write can be refused.
 
