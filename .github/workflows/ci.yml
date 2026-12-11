@@ -406,7 +406,7 @@ jobs:
               sudo apt-get install -y --no-install-recommends "$HOME"/wine-debs/*.deb
             fi
           else
-            sudo apt-get update
+            bash "$GITHUB_WORKSPACE/scripts/apt-update-ubuntu-archive.sh"
             sudo apt-get install -y --no-install-recommends --download-only wine
             mkdir -p "$HOME/wine-debs"
             cp /var/cache/apt/archives/*.deb "$HOME/wine-debs/" 2>/dev/null || true

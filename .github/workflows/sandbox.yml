@@ -16,6 +16,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/sandbox.yml
+      - scripts/apt-update-ubuntu-archive.sh
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -83,7 +84,7 @@ jobs:
       - name: Install bubblewrap (unrestrict userns)
         if: matrix.runner == 'bwrap'
         run: |
-          sudo apt-get update -q
+          bash "$GITHUB_WORKSPACE/scripts/apt-update-ubuntu-archive.sh"
           sudo apt-get install -yq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 \
             || echo "apparmor userns knob absent — the functional probe decides"
@@ -91,7 +92,7 @@ jobs:
       - name: Build Landlock launcher for this architecture
         if: matrix.runner == 'landlock'
         run: |
-          sudo apt-get update -q
+          bash "$GITHUB_WORKSPACE/scripts/apt-update-ubuntu-archive.sh"
           sudo apt-get install -yq musl-tools
           pnpm --dir native/landlock-run run build:ts
           pnpm --dir native/landlock-run run build:native
