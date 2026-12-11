@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-bash-local",
   "description": "Local-subprocess implementation of the arx Harness bash executor seam",
-  "version": "1.0.125",
+  "version": "1.0.127",
   "publishConfig": {
     "access": "public"
   },
