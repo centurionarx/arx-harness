@@ -294,7 +294,7 @@ describe('request-level dynamic profiles', () => {
     const request = ctx.llm.listModels('anthropic')
     await expect(request).rejects.toMatchObject({ code: 'NO_ADAPTER' })
     await expect(request).rejects.toThrow(new RegExp(
-      '^no adapter registered for provider "anthropic": its "llm-pi-ai" settings cannot be served:'
+      '^no adapter registered for provider "anthropic": the adapter refused its "llm-pi-ai" settings:'
       + ' llm-pi-ai: provider "anthropic" modelOverrides names "claude-retired-model"',
     ))
 

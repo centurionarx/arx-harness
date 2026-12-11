@@ -162,7 +162,7 @@ describe('configurable-provider directory', () => {
     ])
     await expect(ctx.llm.listModels('openai')).rejects.toMatchObject({
       code: 'NO_ADAPTER',
-      message: 'no adapter registered for provider "openai": its "llm-pi-ai" settings cannot be served:'
+      message: 'no adapter registered for provider "openai": the adapter refused its "llm-pi-ai" settings:'
         + ' provider "openai" has an empty baseURL',
     })
     // A route the directory declares without a reason, and one it does not

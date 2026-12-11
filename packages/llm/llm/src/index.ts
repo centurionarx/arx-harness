@@ -885,7 +885,7 @@ export class LlmRuntime extends Service {
     const entry = this.directory.get(provider)
     const reason = entry?.unserviceableReason === undefined
       ? ''
-      : `: its "${entry.settingsNs}" settings cannot be served: ${entry.unserviceableReason}`
+      : `: the adapter refused its "${entry.settingsNs}" settings: ${entry.unserviceableReason}`
     throw new LlmError(`no adapter registered for provider "${provider}"${reason}`, 'NO_ADAPTER')
   }
 
