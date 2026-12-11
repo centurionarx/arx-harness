@@ -37,7 +37,9 @@ interface SettingsRegisterOptions<T> {
    *
    * Throwing for a `stored` section keeps the namespace's last good value and
    * warns once the owner is registered, exactly as a schema failure does, so an
-   * externally edited document cannot strand a running owner. At registration
+   * externally edited document cannot strand a running owner. The warning says
+   * that the owner's validation refused the section and omits the thrown
+   * message, which may quote a stored credential. At registration
    * there is no last good value yet, so {@link invalidStored} decides. An owner
    * that can serve the valid part of a stored section returns for `stored` and
    * reports the rest itself; the section then commits like any valid one.
@@ -50,7 +52,8 @@ interface SettingsRegisterOptions<T> {
    * registration. `reject`, the default, fails the registration itself, which
    * suits an owner that must not run over configuration it refuses. `base`
    * registers the namespace over the composition `base` alone and logs an
-   * error naming the namespace and, for a schema failure, the failing path;
+   * error naming the namespace and the failing path of a schema failure, or
+   * saying that the owner's validation refused the section;
    * later writes and document changes then resolve as for any registered
    * namespace, which is how the stored section gets corrected without a
    * restart. A `base` that fails by itself, judged as a `stored` value,
@@ -70,6 +73,14 @@ interface SettingsRegisterOptions<T> {
    * failure outside every such entry, a `validate` failure, and every failure
    * of a write are judged for the whole section, as without this option. A
    * path that does not lead to a dict in the schema rejects the registration.
+   *
+   * A kept value is copied with `structuredClone` and resolved again with the
+   * rest of the section, which places two requirements on the entry schema.
+   * Its resolved value must resolve to itself: under a `transform` whose
+   * output it would change again, the kept value changes on every failing
+   * document. Its resolved value must also be data `structuredClone` can
+   * copy; a value it cannot copy, such as a function, fails the resolution of
+   * the whole section.
    */
   independentEntries?: readonly (readonly string[])[]
 }
@@ -176,7 +187,8 @@ interface SettingsDescribeOptions {
    * value-free errors; an incompatible stored `user` layer is described without
    * the independent entries the last stored resolution set aside, and omitted
    * from the descriptor when it is incompatible even then. A `credential-ref`
-   * string outside the reference-name grammar is omitted from every layer.
+   * string outside the reference-name grammar, or inside it with the form of a
+   * credential, is omitted from every layer.
    * Every wire consumer MUST enable this; verbatim descriptors are for trusted
    * same-process callers only.
    */

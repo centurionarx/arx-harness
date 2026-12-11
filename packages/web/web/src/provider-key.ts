@@ -9,7 +9,7 @@
  */
 
 import type { Context } from '@arx-ai/cordis'
-import { credentialRef, isCredentialRefName } from '@arx-ai/arx-credentials'
+import { credentialRef, hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
 import { launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
 
 /** What a provider plugin hands {@link providerKeySource}. */
@@ -42,33 +42,51 @@ export interface ProviderKeySource {
  * Bind a provider's key to the credential seam and the launch environment.
  * The store is re-read at once, on every `refresh()`, and whenever a
  * credential is written under the watched reference; a reference outside the
- * seam's grammar can never have been stored, so it skips the store. Subscribed
- * through the plugin's own context, so it is disposed with the plugin.
+ * seam's grammar can never have been stored, so it skips the store. A
+ * reference with the form of a credential (`hasCredentialForm`) is not used
+ * at all: it skips the store and the launch environment, and each refresh
+ * logs a warning that omits it. The store-failure warning quotes the
+ * reference the store was asked about, so it never quotes a reference that
+ * skipped the store. Subscribed through the plugin's own context, so it is
+ * disposed with the plugin.
  * @param ctx - the provider plugin's context.
  * @param options - where the inlined key and the reference come from.
  * @returns the source the provider reads its key from at each call.
  */
 export function providerKeySource(ctx: Context, options: ProviderKeyOptions): ProviderKeySource {
   let stored: string | undefined
-  const readStore = async (): Promise<void> => {
-    const ref = options.ref()
+  const readStore = async (ref: string): Promise<void> => {
     const credentials = ctx.get('credentials')
-    stored = credentials !== undefined && isCredentialRefName(ref)
+    stored = credentials !== undefined && isCredentialRefName(ref) && !hasCredentialForm(ref)
       ? (await credentials.resolve(credentialRef(ref)))?.value
       : undefined
   }
   const refresh = (): void => {
-    readStore().catch((error: unknown) => {
-      ctx.logger.warn(`${options.plugin}: resolving credential "${options.ref()}" failed; the launch environment answers until it succeeds`)
+    // The warnings name the reference the store was asked about, which passed
+    // both checks, or nothing; the configured reference may have changed since.
+    const ref = options.ref()
+    if (hasCredentialForm(ref)) {
+      ctx.logger.warn(
+        `${options.plugin}: the configured credential reference has the form of a credential and is not used;`
+        + ' it is omitted here. A name in one letter case with underscores between words shorter than 32'
+        + ' characters never has that form',
+      )
+    }
+    readStore(ref).catch((error: unknown) => {
+      ctx.logger.warn(`${options.plugin}: resolving credential "${ref}" failed; the launch environment answers until it succeeds`)
       ctx.logger.warn(error)
     })
+  }
+  const environment = (): string | undefined => {
+    const ref = options.ref()
+    return hasCredentialForm(ref) ? undefined : launchEnvironmentOf(ctx).get(ref)?.value
   }
   ctx.on('credentials/reference-updated', (ref) => {
     if (ref === options.ref()) refresh()
   })
   refresh()
   return {
-    current: () => options.inline() ?? stored ?? launchEnvironmentOf(ctx).get(options.ref())?.value ?? '',
+    current: () => options.inline() ?? stored ?? environment() ?? '',
     refresh,
   }
 }

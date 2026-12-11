@@ -12,7 +12,7 @@ A stored route with a field of the wrong type, such as `defaultContextWindow: bi
 
 ## Decision
 
-- The redactor returns a `credential-ref` string only when it fits the reference-name grammar (`isCredentialRefName` from `@arx-ai/arx-credentials`). Any other value is omitted from every data layer and from schema defaults. The serialized schema node keeps its type and role. A `credential-ref` role on a node that is not a string, inside a union, or on a dict key schema rejects the redacted read, as a secret in those positions does.
+- The redactor returns a `credential-ref` string only when it fits the reference-name grammar (`isCredentialRefName` from `@arx-ai/arx-credentials`); [a later change](2026-12-11-credential-form-in-a-reference-field.md) also omits a string inside the grammar with the form of a credential. Any other value is omitted from every data layer and from schema defaults. The serialized schema node keeps its type and role. A `credential-ref` role on a node that is not a string, inside a union, or on a dict key schema rejects the redacted read, as a secret in those positions does.
 - `web-search-exa` and `web-search-perplexity` mark `apiKeyEnv` with `role('credential-ref')`.
 - `web-search-exa` and `web-search-perplexity` mark `apiKey` with `role('secret')`. A redacted read omits its value from every layer and lists the slot under `secrets`. The provider reads the section in-process, where nothing is redacted, so key resolution is unchanged.
 - `credentialRef` states the grammar in its `TypeError` and omits the rejected string.
@@ -27,7 +27,7 @@ A stored route with a field of the wrong type, such as `defaultContextWindow: bi
 
 **Report the omitted value as a secret slot or a new descriptor field.** A secret slot tells a configuration surface that the field is write-only, which is false for a reference name. A new descriptor field has no consumer and would change the fields the API proxy sends.
 
-**Recognize a credential inside the grammar by its appearance.** A reference name and a credential made of letters, digits, and underscores are both valid names. Any rule based on length, case, or a known prefix refuses names that deployments use.
+**Recognize a credential inside the grammar by its appearance.** A reference name and a credential made of letters, digits, and underscores are both valid names, and a rule based on length, case, or a known prefix can refuse a name a deployment uses. [A later change](2026-12-11-credential-form-in-a-reference-field.md) measured such a rule and adopted it.
 
 **Refuse the value in the schema with a string pattern.** A schemastery pattern failure quotes the rejected value in its message, and a schema failure is judged before the owner can name the route.
 
@@ -45,7 +45,7 @@ A stored route with a field of the wrong type, such as `defaultContextWindow: bi
 - At startup a set-aside route that the composition entry also declares runs on the composition profile alone, so no stored field of that route applies. The error line is the only report.
 - The adapter does not receive a set-aside route. It writes no error of its own for it, and a hand-declared route that never resolved has no directory entry until its stored profile is corrected.
 - A write to the namespace is still judged as one set and is refused while a stored route fails the schema.
-- A credential that fits the reference-name grammar is indistinguishable from a name. It is stored as a reference, returned by a redacted read, and quoted by `MISSING_CREDENTIAL`.
+- A credential that fits the reference-name grammar was indistinguishable from a name: stored as a reference, returned by a redacted read, and quoted by `MISSING_CREDENTIAL`. [A reference field now refuses a value with the form of a credential](2026-12-11-credential-form-in-a-reference-field.md).
 - A configuration surface can no longer read an inlined or stored web-search `apiKey`; it sees only whether the slot is set. The Web settings page never read that field: it stores a typed key through the credentials seam under `apiKeyEnv`.
 - `credentialRef` no longer names the string it refuses. A credentials file whose `refs` key is not a POSIX identifier is reported with the grammar and without the key.
 - `@arx-ai/arx-settings` depends on `@arx-ai/arx-credentials` for the reference-name grammar.

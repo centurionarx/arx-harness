@@ -378,9 +378,12 @@ describe('request-level dynamic profiles', () => {
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['groq', 'deepseek', 'openai'])
   })
 
-  it('keeps a credential stored in apiKeyEnv out of the redacted settings read and of the log', async () => {
+  it.each([
+    ['outside the reference-name grammar', 'sk-fixture-private-value'],
+    // Assembled at run time so that no literal here has the form of a real token.
+    ['inside the grammar with the form of a credential', `gsk_${'fixtureValue0'.repeat(4)}`],
+  ])('keeps a credential stored in apiKeyEnv, %s, out of the redacted settings read and of the log', async (_label, pasted) => {
     const dir = await home()
-    const pasted = 'sk-fixture-private-value'
     await writeFile(join(dir, 'settings.yaml'), [
       'llm-pi-ai:',
       '  providers:',

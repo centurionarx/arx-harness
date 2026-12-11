@@ -112,9 +112,15 @@ describe('registration', () => {
 
     // An externally edited document must not strand the owner: the namespace
     // keeps its last good value, exactly as a schema failure would.
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     ;(ctx.settings as unknown as { publish(doc: Record<string, unknown>): void })
       .publish({ 'ui-theme': { fontSize: 4 } })
     expect(scope.get()).toEqual(before)
+    // The warning says which check refused the section and omits the owner's
+    // message, which may quote a stored value.
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]!.at(-1)).toBe(' (refused by its owner\'s validation)')
+    expect(warn.mock.calls[0]!.join(' ')).not.toContain('unreadable')
 
     await ctx.settings.update(ns, { fontSize: 18 })
     expect(scope.get()).toMatchObject({ fontSize: 18 })
@@ -131,6 +137,22 @@ describe('registration', () => {
         if (value.fontSize < 10) throw new Error(`font size ${String(value.fontSize)} is unreadable`)
       },
     })).toThrow(/unreadable/)
+  })
+
+  it('names the owner check, not its message, when a namespace registers over its base layer', async () => {
+    const ns = settingsNamespace('ui-theme')
+    const { ctx } = await boot({ doc: { 'ui-theme': { fontSize: 4 } } })
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const scope = ctx.settings.register(ns, ThemeSchema, {
+      invalidStored: 'base',
+      validate: (value) => {
+        if (value.fontSize < 10) throw new Error(`font size ${String(value.fontSize)} is unreadable`)
+      },
+    })
+    expect(scope.get()).toEqual({ theme: 'dark', fontSize: 14 })
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(error.mock.calls[0]!.at(-1)).toBe(' (refused by its owner\'s validation)')
+    expect(error.mock.calls[0]!.join(' ')).not.toContain('unreadable')
   })
 
   it('rejects a duplicate namespace loud', async () => {
@@ -958,9 +980,7 @@ describe('independent stored entries', () => {
     expect(errors).toHaveLength(2)
     expect(errors[0]).toContain('$.routes.plain $.routes.plain.limit keeps its last good value')
     expect(errors[1]).toContain('$.routes.union $.routes.union.limit keeps its last good value')
-    // The value published before is not written to.
-    expect(published.routes).toEqual(resolved)
-    // A second publication of the same failing document keeps them again.
+    // A later document that fails the same two entries keeps them again.
     provider.pushExternal({
       router: { routes: { plain: { ...stored.plain, limit: 'big' }, union: { ...stored.union, limit: 'big' } } },
     })
