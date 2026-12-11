@@ -46,7 +46,8 @@ export interface Config {
    * A value outside the credential reference grammar or with the form of a
    * credential (`hasCredentialForm`) is refused (`providerKeyRefCheck`): a
    * settings write fails, a composition entry fails to load, and a stored
-   * section is set aside for its last good value.
+   * section is set aside: at startup for the composition entry, after an
+   * external edit for the last good section.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/search` is appended. Defaults to the public API. */

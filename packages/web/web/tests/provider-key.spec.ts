@@ -371,8 +371,9 @@ describe('providerKeyRefCheck', () => {
     // Assembled at run time so that no literal here has the form of a real token.
     for (const pasted of ['', 'sk-fixture-private-value', `gsk_${'fixtureValue0'.repeat(4)}`, `hf_${'fixtureValue'.repeat(3).slice(0, 34)}`]) {
       expect(() => { check({ apiKeyEnv: pasted }) }).toThrow(new Error(
-        'search-x: apiKeyEnv must be a credential reference name (letters, digits, and underscores, not starting with a digit),'
-        + ' not the credential; the value is omitted',
+        'search-x: apiKeyEnv must be a credential reference name, not the credential itself: letters, digits, and'
+        + ' underscores, not starting with a digit, and without the form of a credential, which a name in one letter'
+        + ' case with underscores between words shorter than 32 characters never has; the value is omitted',
       ))
     }
   })

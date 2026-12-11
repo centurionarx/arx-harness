@@ -33,6 +33,12 @@ class MemorySettings extends SettingsProvider {
     this.doc = { ...this.doc, [ns]: structuredClone(section) }
     return Promise.resolve()
   }
+
+  /** Replace the whole document as an edit of the settings file outside the process does. */
+  edit(doc: Record<string, unknown>): void {
+    this.doc = structuredClone(doc)
+    this.publish(structuredClone(doc))
+  }
 }
 
 /** One in-memory reference store; `resolves` counts reads so a test can prove the seam was or was not asked. */
@@ -298,6 +304,28 @@ describe('web-search-perplexity settings section', () => {
     expect(logged.join('\n')).toContain('web-search-perplexity')
     const described = ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
     expect(JSON.stringify(described)).not.toContain(pasted)
+    expect(logged.join('\n')).not.toContain(pasted)
+  })
+
+  it.each(unusable)('keeps the last good section when an external edit stores a reference that %s, and never quotes it', async (_form, pasted) => {
+    Reflect.deleteProperty(process.env, ENV)
+    const bench = await boot({}, { credentials: { ALT_KEY: 'alt', [pasted]: 'pasted-store' }, settings: true })
+    const logged: string[] = []
+    for (const level of ['error', 'warn', 'info', 'debug'] as const) {
+      vi.spyOn(bench.ctx.logger, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map(String).join(' '))
+      })
+    }
+    await bench.ctx.settings.update(NS, { apiKeyEnv: 'ALT_KEY' })
+    await settle()
+    ;(bench.ctx.get('settings') as MemorySettings).edit({ [NS]: { apiKeyEnv: pasted } })
+    await settle()
+
+    expect(bench.ctx.settings.get(NS)).toEqual({ apiKeyEnv: 'ALT_KEY' })
+    const calls = captureSearches()
+    await bench.web.search({ query: 'q' })
+    expect(calls[0]!.authorization).toBe('Bearer alt')
+    expect(logged.join('\n')).toContain('web-search-perplexity')
     expect(logged.join('\n')).not.toContain(pasted)
   })
 

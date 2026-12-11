@@ -63,8 +63,9 @@ export function providerKeyRefCheck(plugin: string): (section: ProviderKeyRefSec
   return (section) => {
     if (section.apiKeyEnv === undefined || isUsableCredentialRefName(section.apiKeyEnv)) return
     throw new Error(
-      `${plugin}: apiKeyEnv must be a credential reference name (letters, digits, and underscores, not starting with a digit),`
-      + ' not the credential; the value is omitted',
+      `${plugin}: apiKeyEnv must be a credential reference name, not the credential itself: letters, digits, and`
+      + ' underscores, not starting with a digit, and without the form of a credential, which a name in one letter'
+      + ' case with underscores between words shorter than 32 characters never has; the value is omitted',
     )
   }
 }
