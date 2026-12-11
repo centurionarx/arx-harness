@@ -244,12 +244,15 @@ export class ModelsSettingsStore {
    * document since then is kept and the write is refused as a conflict. Each
    * answer is folded into the shared settings view, and the page snapshot is
    * rebuilt from that view on either outcome. No credential is removed: the
-   * reference such an entry names is not readable.
+   * reference such an entry names is not readable. The Host also refuses the
+   * write while another stored entry of the section fails a check of the
+   * namespace owner; such an entry is not set aside, so it is not in
+   * `entries`, and the refusal does not name it.
    * @param entries - the entries to remove, by namespace.
-   * @returns the first failure message, or undefined once every write landed.
+   * @returns the first failure, or undefined once every write landed.
    */
-  async removeSetAside(entries: readonly SetAsideEntries[]): Promise<string | undefined> {
-    let failure: string | undefined
+  async removeSetAside(entries: readonly SetAsideEntries[]): Promise<SetAsideRemovalFailure | undefined> {
+    let failure: SetAsideRemovalFailure | undefined
     try {
       for (const { ns, revision, paths } of entries) {
         const response = await this.api.settings.mutate({
@@ -258,17 +261,34 @@ export class ModelsSettingsStore {
           expectedRevision: revision,
         })
         if (!response.result.ok) {
-          failure = response.result.error.message
+          failure = removalFailure(response.result.error)
           break
         }
         this.describeFace.acceptView(response.result.value)
       }
     } catch (error) {
-      failure = messageOf(error)
+      failure = { kind: 'failed', message: messageOf(error) }
     }
     await this.load()
     return failure
   }
+}
+
+/**
+ * Why a removal of set-aside entries stopped. `conflict` is a stored section
+ * that changed after its paths were read. `rejected` is the Host refusal of
+ * the write, which names no cause over the wire. `failed` carries the message
+ * of any other refusal or of a transport failure.
+ */
+export type SetAsideRemovalFailure =
+  | { kind: 'conflict' }
+  | { kind: 'rejected' }
+  | { kind: 'failed'; message: string }
+
+function removalFailure(error: { code: string; message: string }): SetAsideRemovalFailure {
+  if (error.code === 'settings-conflict') return { kind: 'conflict' }
+  if (error.code === 'settings-rejected') return { kind: 'rejected' }
+  return { kind: 'failed', message: error.message }
 }
 
 /** The stored entries of one namespace that fail its schema. */

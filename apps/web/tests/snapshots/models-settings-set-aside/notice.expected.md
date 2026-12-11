@@ -1,9 +1,9 @@
-- alert "Invalid provider entries":
+- group "Invalid provider entries":
   - paragraph: "The settings document holds provider entries that fail validation:"
   - list:
     - listitem:
       - code: llm-pi-ai.providers.fixture-gateway
     - listitem:
       - code: llm-pi-ai.providers.minimax-cn
-  - paragraph: These entries are not used as stored. Until each one is corrected in the document or removed, changes to other providers in the same section of the document are refused.
-  - button "Remove invalid entries"
+  - paragraph: These entries are not used as stored. Until each one is corrected in the document or deleted, changes to other providers in the same section of the document are refused.
+  - button "Delete invalid entries"

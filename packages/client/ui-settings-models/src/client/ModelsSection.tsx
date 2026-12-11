@@ -318,12 +318,16 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
         )}
-      <SetAsideNotice
-        entries={setAside}
-        writable={state.writable}
-        t={t}
-        onRemove={() => controller.removeSetAside(setAside)}
-      />
+      {setAside.length === 0
+        ? null
+        : (
+          <SetAsideNotice
+            entries={setAside}
+            writable={state.writable}
+            t={t}
+            onRemove={() => controller.removeSetAside(setAside)}
+          />
+        )}
       <ul className={styles['rows']}>
         {configured.map((row) => {
           const target = targetOf(row)

@@ -69,13 +69,13 @@ describe('web e2e: Models settings page names and removes stored entries set asi
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     await dialog.waitFor({ timeout: 10_000 })
     await dialog.getByRole('button', { name: 'Models' }).click()
-    const notice = dialog.getByRole('alert', { name: 'Invalid provider entries' })
+    const notice = dialog.getByRole('group', { name: 'Invalid provider entries' })
     await notice.waitFor({ timeout: 10_000 })
     expect(await notice.getByRole('listitem').allTextContents())
       .toEqual(['llm-pi-ai.providers.fixture-gateway', 'llm-pi-ai.providers.minimax-cn'])
     // Neither entry is a configured provider: no row offers to edit or delete one.
     expect(await dialog.getByRole('button', { name: /^(Edit|Delete) (fixture-gateway|minimax-cn)/ }).count()).toBe(0)
-    const snapshot = await captureStableAria(page, '[role="alert"][aria-label="Invalid provider entries"]', scaffold.workspaceCwd)
+    const snapshot = await captureStableAria(page, '[role="group"][aria-label="Invalid provider entries"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(NOTICE_EXPECTED, snapshot, MODE)
   }, 60_000)
 
@@ -97,18 +97,18 @@ describe('web e2e: Models settings page names and removes stored entries set asi
   it('removes both entries from the document in one confirmed write', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-models-set-aside-remove'))
     const settingsDialog = page.getByRole('dialog', { name: 'Settings' })
-    await settingsDialog.getByRole('button', { name: 'Remove invalid entries', exact: true }).click()
-    const confirmDialog = page.getByRole('dialog', { name: 'Remove invalid entries?' })
+    await settingsDialog.getByRole('button', { name: 'Delete invalid entries', exact: true }).click()
+    const confirmDialog = page.getByRole('dialog', { name: 'Delete invalid entries?' })
     await confirmDialog.waitFor({ timeout: 10_000 })
     const snapshot = await captureStableAria(
       page,
-      '[role="dialog"][aria-label="Remove invalid entries?"]',
+      '[role="dialog"][aria-label="Delete invalid entries?"]',
       scaffold.workspaceCwd,
     )
     await compareOrRefreshGolden(CONFIRM_EXPECTED, snapshot, MODE)
-    await confirmDialog.getByRole('button', { name: 'Remove invalid entries', exact: true }).click()
+    await confirmDialog.getByRole('button', { name: 'Delete invalid entries', exact: true }).click()
     await confirmDialog.waitFor({ state: 'detached', timeout: 10_000 })
-    await expect.poll(async () => settingsDialog.getByRole('alert', { name: 'Invalid provider entries' }).count(), { timeout: 10_000 }).toBe(0)
+    await expect.poll(async () => settingsDialog.getByRole('group', { name: 'Invalid provider entries' }).count(), { timeout: 10_000 }).toBe(0)
     const document = await readFile(join(harnessHome, 'settings.yaml'), 'utf8')
     expect(document).not.toContain('fixture-gateway')
     expect(document).not.toContain('minimax-cn')
