@@ -1,0 +1,36 @@
+# Agent Note: Search providers refuse an unusable key reference
+
+Status: implemented
+
+## Problem
+
+After [a reference field refuses a value with the form of a credential](2026-12-11-credential-form-in-a-reference-field.md), the pi-ai adapter refused an `apiKeyEnv` outside the reference grammar or with the form of a credential, but `web-search-exa` and `web-search-perplexity` accepted any string there. A settings write of such a value was stored in `settings.yaml`, the provider resolved no key through it, and the key source logged a warning. The writer got no error, and the provider stayed without a key until someone found the warning and corrected the document. A composition entry with such a value loaded, and a value outside the grammar was still looked up in the launch environment.
+
+## Decision
+
+- [`providerKeyRefCheck(plugin)`](../../../../packages/web/web/src/provider-key.ts), exported by `@arx-ai/arx-web`, returns a check that throws when a section's `apiKeyEnv` is set and `isUsableCredentialRefName` refuses it. The message names the plugin and the field, states the grammar, and omits the value. Both shipped providers and the pi-ai adapter name the field `apiKeyEnv`, and one check used in both places of a provider keeps the two providers' wiring free of a repeated block.
+- [`web-search-exa`](../../../../packages/web/web-search-exa/src/index.ts) and [`web-search-perplexity`](../../../../packages/web/web-search-perplexity/src/index.ts) use the check in three places, as the pi-ai adapter refuses a route:
+  - on the composition entry at the start of `apply`, so a composition entry that holds such a value fails to load before the provider registers or reads a credential;
+  - as the settings section's `validate` for a `write`, so `update`, `replace`, and `mutate` reject the value and nothing is stored;
+  - from the same `validate` for a `stored` section, so the settings seam sets the section aside. At registration the provider runs over its composition entry, and after an external edit it keeps its last good section. The seam's error names the namespace and omits the provider's message.
+- The refusal covers a value outside the grammar as well as one with the form of a credential, because the pi-ai adapter refuses both through the same predicate and a name outside the grammar can name no stored credential.
+- [`providerKeySource`](../../../../packages/web/web/src/provider-key.ts) keeps its own check: it does not use a reference with the form of a credential and does not ask the store about one outside the grammar. The shipped providers never reach that branch; it applies to a provider that binds the key source without that check, because the key source is the operation that resolves the key.
+
+## Alternatives considered
+
+**Keep storing the value and warning.** This is the previous behavior. The writer receives no error, and a provider that was working before the write loses its key until the document is corrected.
+
+**Refuse only a value with the form of a credential.** A value outside the grammar, such as a key with hyphens, would still be stored and still looked up in the launch environment, and the pi-ai adapter would refuse a value that a search provider accepts.
+
+**Admit a stored section and drop only `apiKeyEnv`.** The pi-ai adapter sets aside one route and serves the others, because each route is served by itself. A search provider has one section and one key, and dropping only the field would resolve the key under the default reference without an error that says why. Setting the whole section aside uses the seam's existing report, which omits the value.
+
+**Check inside `providerKeySource` and throw from there.** The key source runs after the provider registered and has no caller to refuse at a settings write. The settings section's `validate` is where a write can be refused.
+
+**Remove the key source's own check.** The shipped providers no longer reach it, but `providerKeySource` is exported for any search provider, and the check costs one predicate call.
+
+## Consequences
+
+- A settings write of an unusable `apiKeyEnv` fails with the provider's message. A composition entry with one fails to load, which stops the composition, as an invalid pi-ai route does. A stored section with one is set aside with the seam's error, and the provider resolves its key under the composition entry's reference, `EXA_API_KEY` or `PERPLEXITY_API_KEY` by default.
+- A value that loaded before can now stop a composition, and a stored section that was admitted before is now set aside with its other fields. An empty `apiKeyEnv` is refused as well, as in the pi-ai adapter.
+- The Web settings page has no input for `apiKeyEnv`; a write from another client receives the refusal. After a stored section is set aside, the page shows the key input for the reference of the composition entry.
+- The [settings tests](../../../../packages/web/web-search-exa/tests/settings.spec.ts) of both providers pin, for a value outside the grammar and for one with the form of a credential, that a composition entry fails to load without reading a credential, that a write is refused and changes nothing, and that a stored section is set aside so that the key resolves under the default reference; no message, log line, or redacted read holds the value. The [key-source tests](../../../../packages/web/web/tests/provider-key.spec.ts) pin the message and the accepted names.

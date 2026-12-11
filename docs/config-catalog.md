@@ -3787,9 +3787,10 @@ export interface Config {
    * Credential reference the key resolves through when `apiKey` is not
    * inlined: the managed credential store first, then the launch environment.
    * Defaults to `EXA_API_KEY`; an empty result makes the provider unavailable.
-   * A reference with the form of a credential (`hasCredentialForm`) is stored
-   * but resolves no key: `providerKeySource` reads neither the store nor the
-   * launch environment under it and logs a warning that omits it.
+   * A value outside the credential reference grammar or with the form of a
+   * credential (`hasCredentialForm`) is refused (`providerKeyRefCheck`): a
+   * settings write fails, a composition entry fails to load, and a stored
+   * section is set aside for its last good value.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/search` is appended. Defaults to the public API. */
@@ -3820,9 +3821,10 @@ export interface Config {
    * Credential reference the key resolves through when `apiKey` is not
    * inlined: the managed credential store first, then the launch environment.
    * Defaults to `PERPLEXITY_API_KEY`; an empty result makes the provider unavailable.
-   * A reference with the form of a credential (`hasCredentialForm`) is stored
-   * but resolves no key: `providerKeySource` reads neither the store nor the
-   * launch environment under it and logs a warning that omits it.
+   * A value outside the credential reference grammar or with the form of a
+   * credential (`hasCredentialForm`) is refused (`providerKeyRefCheck`): a
+   * settings write fails, a composition entry fails to load, and a stored
+   * section is set aside for its last good value.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/chat/completions` is appended. Defaults to the public API. */
