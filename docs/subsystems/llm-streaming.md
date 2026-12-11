@@ -423,8 +423,9 @@ interface LlmConfigurableProvider {
   declared?: boolean
   /**
    * Why the configuration at this entry's settings address cannot be served,
-   * as the owning adapter states it, without any credential value. Present
-   * only while that configuration fails: the route then serves the last
+   * as the owning adapter states it. The adapter never quotes a field meant to
+   * hold a credential or a credential reference; other fields may be quoted as
+   * typed. Present only while that configuration fails: the route then serves the last
    * configuration the adapter could serve, or has no registered adapter, and a
    * request that finds no adapter for the route carries this reason in its
    * `NO_ADAPTER` error.

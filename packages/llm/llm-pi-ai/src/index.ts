@@ -135,8 +135,8 @@ function directoryEntries(resolution: StoredProfileResolution): LlmConfigurableP
       // narrowing a shipped provider's models stores a profile too, and that
       // route is still one pi-ai knows.
       declared: !catalog.has(provider),
-      // The resolver's refusal names the route and field without the value,
-      // so a request that finds no adapter for the route can carry it.
+      // The resolver's refusal never quotes `apiKeyEnv` or `headers`, so a
+      // request that finds no adapter for the route can carry it.
       ...reason === undefined ? {} : { unserviceableReason: reason },
     })
   }
