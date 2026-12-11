@@ -114,8 +114,8 @@ export interface Config {
   /** Directory entries that identify the project root while walking upward from the session cwd. */
   projectRootMarkers?: string[]
   /**
-   * Removed key. A configuration that still sets it fails at load with a message
-   * that names `userGlobalMaxBytes` and `projectMaxBytes`.
+   * Removed key. A configuration that still sets it, including to `null`, fails
+   * at load with a message that names `userGlobalMaxBytes` and `projectMaxBytes`.
    */
   maxBytes?: never
   /**
@@ -2922,7 +2922,10 @@ export interface Config {
   scrollbackLines?: number
   /** Maximum retained UTF-8 bytes. */
   scrollbackMaxBytes?: number
-  /** Maximum bytes returned by one read or settled viewport. */
+  /**
+   * Maximum bytes returned by one read or settled viewport; at least
+   * {@link MIN_MAX_READ_BYTES}, the tail the pwsh startup checks read.
+   */
   maxReadBytes?: number
   /** Readiness polling interval. */
   pollIntervalMs?: number
@@ -2945,7 +2948,7 @@ export interface Config {
 export type ShellDialect = 'bash' | 'pwsh'
 ```
 
-Source: [`packages/terminal/terminal-bash/src/config.ts:10`](../packages/terminal/terminal-bash/src/config.ts)
+Source: [`packages/terminal/terminal-bash/src/config.ts:11`](../packages/terminal/terminal-bash/src/config.ts)
 
 <a id="arx-aiarx-time-context"></a>
 

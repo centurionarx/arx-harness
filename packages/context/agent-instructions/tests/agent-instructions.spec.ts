@@ -1,8 +1,10 @@
 import { chmod, mkdtemp, mkdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
+import Include from '@arx-ai/cordis-plugin-include'
 import Loader from '@arx-ai/cordis-plugin-loader'
 import * as workspaceContext from '@arx-ai/arx-agent-instructions'
 import LlmRuntime, { createUserMessage, CallId, type Message, type StreamChunk } from '@arx-ai/arx-llm'
@@ -1159,6 +1161,44 @@ describe('workspace context request injection', () => {
       .toThrow(/^\$\.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead$/)
     await expect(ctx.plugin(workspaceContext, config as unknown as workspaceContext.Config))
       .rejects.toThrow('invalid config:\n  - $.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead (at maxBytes)')
+  })
+
+  it.each([
+    { label: 'alone', config: { maxBytes: null }, message: /^\$\.userGlobalMaxBytes missing required value$/ },
+    { label: 'beside both replacement keys', config: { maxBytes: null, ...bothLimits(65536) }, message: /^\$\.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead$/ },
+  ])('rejects a null removed maxBytes key $label', ({ config, message }) => {
+    expect(() => workspaceContext.Config(config as unknown as workspaceContext.Config)).toThrow(message)
+  })
+
+  it('rejects an empty removed maxBytes entry that the real Loader parses from cordis.yml', async () => {
+    const root = await tempRepo()
+    const configPath = join(root, 'cordis.yml')
+    await writeFile(configPath, [
+      "- name: '@arx-ai/arx-agent-instructions'",
+      '  config:',
+      '    maxBytes:',
+      '    userGlobalMaxBytes: 65536',
+      '    projectMaxBytes: 65536',
+      '',
+    ].join('\n'))
+    const ctx = new Context()
+    ctx.baseUrl = pathToFileURL(root).href + '/'
+    try {
+      await ctx.plugin(Loader)
+      ctx.loader.builtins.include = Include
+      ctx.loader.internal = {
+        version: 'v2',
+        import(specifier: string) {
+          if (specifier !== '@arx-ai/arx-agent-instructions') throw new Error(`unexpected Loader import: ${specifier}`)
+          return Promise.resolve(workspaceContext)
+        },
+      } as unknown as NonNullable<typeof ctx.loader.internal>
+      // YAML reads the empty `maxBytes:` entry as null.
+      await expect(ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } }))
+        .rejects.toThrow('(@arx-ai/arx-agent-instructions): invalid config:\n  - $.maxBytes was removed; set userGlobalMaxBytes and projectMaxBytes instead (at maxBytes)')
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('lists the removed maxBytes key as never in the schema description a nesting union reports', () => {

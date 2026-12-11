@@ -4099,6 +4099,9 @@ importers:
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@arx-ai/cordis-plugin-include':
+        specifier: workspace:^
+        version: link:../../../vendor/include
       '@arx-ai/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/loader

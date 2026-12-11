@@ -41,4 +41,4 @@ The [workspace instruction loader](../feature/2026-06-24-workspace-context.md) r
 - The limits are part of `baselineIdentity`, so a session recorded under `maxBytes` receives one superseding baseline when it resumes.
 - With both limits below about 350 bytes only the project notice is rendered, and the user-global file is listed as omitted without its own notice.
 - Disabling a chain in the configuration of a resumed session stops reconciliation of that chain's scopes. A nested project instruction that is already visible stays visible without a removal notice, as the whole plugin did under a non-positive `maxBytes`.
-- An empty `maxBytes:` entry is a null value, which the schema treats as an unset key, so it is not rejected.
+- An empty `maxBytes:` entry, which YAML reads as `null`, fails at load as well; [the follow-up note](2026-12-11-config-rejects-empty-max-bytes-and-short-read-cap.md) records how the schema reaches it.

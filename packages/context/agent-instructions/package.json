@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-agent-instructions",
   "description": "Workspace context loader for AGENTS.md/CLAUDE.md instruction files",
-  "version": "1.0.132",
+  "version": "1.0.133",
   "publishConfig": {
     "access": "public"
   },
@@ -58,6 +58,7 @@
     "@arx-ai/arx-tool-fs": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
+    "@arx-ai/cordis-plugin-include": "workspace:^",
     "@arx-ai/cordis-plugin-loader": "workspace:^"
   }
 }
