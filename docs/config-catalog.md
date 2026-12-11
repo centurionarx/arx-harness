@@ -2919,8 +2919,8 @@ export interface Config {
   /** Terminal columns. */
   cols?: number
   /**
-   * Maximum retained logical lines; at least the two lines the pwsh startup
-   * proof reads, the echoed setup line and the prompt line.
+   * Maximum retained logical lines; at least the 20 newest lines the pwsh
+   * startup checks read.
    */
   scrollbackLines?: number
   /** Maximum retained UTF-8 bytes. */

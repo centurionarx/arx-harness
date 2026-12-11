@@ -16,7 +16,7 @@ import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 import { type Config, type ResolvedConfig, resolveConfig, type ShellDialect, validateConfig } from './config.ts'
 import { LocalPtySession } from './session.ts'
 import { CONTROLLED_PROMPT } from './sanitize.ts'
-import { PROMPT_LITERAL_LEAD, PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from './pwsh-setup.ts'
+import { PROMPT_LITERAL_LEAD, PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP, STARTUP_READ_LINES } from './pwsh-setup.ts'
 
 export { Config } from './config.ts'
 export { PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from './pwsh-setup.ts'
@@ -198,7 +198,7 @@ async function startupSession(
       setupSent = true
       const result = await operation.done
       if (result.waitReason === 'session_exit') throw new Error('PTY shell exited during startup')
-      retained = session.read({ offset: 0, count: 20 }).text
+      retained = session.read({ offset: 0, count: STARTUP_READ_LINES }).text
       const markersSinceSetup = session.promptMarkers - markersBeforeSetup
       if (result.waitReason === 'timeout') throw startupTimeoutError(retained, markersSinceSetup)
       viewport = result.viewport

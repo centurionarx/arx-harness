@@ -87,7 +87,7 @@ function scriptedStartupSession(
 function config(): ResolvedConfig {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
-    scrollbackLines: 10, scrollbackMaxBytes: 100, maxReadBytes: MIN_MAX_READ_BYTES,
+    scrollbackLines: MIN_SCROLLBACK_LINES, scrollbackMaxBytes: 100, maxReadBytes: MIN_MAX_READ_BYTES,
     pollIntervalMs: 10, exactProbeAfterMs: 20, idleSilenceMs: 50, handoffGraceMs: 10, timeoutMs: 100,
     disposeGraceMs: 10,
   }
@@ -475,8 +475,7 @@ describe('BashTerminalBackend startup rollback', () => {
   it.each([
     { label: 'keeps waiting at the minimum read cap', retain: { chars: MIN_MAX_READ_BYTES }, sendCount: 2 },
     { label: 'accepts the echo when the read cap cuts the echoed lead', retain: { chars: `${PROMPT_LITERAL_LEAD}\narx> `.length - 1 }, sendCount: 1 },
-    { label: 'keeps waiting at the minimum retained line count', retain: { lines: MIN_SCROLLBACK_LINES }, sendCount: 2 },
-    { label: 'accepts the echo when only the prompt line is retained', retain: { lines: MIN_SCROLLBACK_LINES - 1 }, sendCount: 1 },
+    { label: 'accepts the echo when only the prompt line is retained', retain: { lines: 1 }, sendCount: 1 },
   ])('$label for a marker-less whole-line prompt after the echoed literal', async ({ retain, sendCount }) => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
@@ -485,6 +484,31 @@ describe('BashTerminalBackend startup rollback', () => {
     const session = scriptedStartupSession(sends, index => ({
       viewport: index > 0 ? " ' }\narx> " : `PS> ${PROMPT_LITERAL_LEAD}\narx> `, waitReason: 'inferred_idle',
     }), 0, 0, retain)
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends).toHaveLength(sendCount)
+  })
+
+  it.each([
+    { label: 'keeps waiting at the minimum retained line count', lines: MIN_SCROLLBACK_LINES, sendCount: 2 },
+    { label: 'accepts the echo when a row of the echoed lead drops out', lines: MIN_SCROLLBACK_LINES - 1, sendCount: 1 },
+  ])('$label for a lead broken into rows before a marker-less prompt line', async ({ lines, sendCount }) => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const rowCount = MIN_SCROLLBACK_LINES - 1
+    const edge = (row: number): number => Math.floor(row * PROMPT_LITERAL_LEAD.length / rowCount)
+    const rows = Array.from({ length: rowCount }, (_, row) => PROMPT_LITERAL_LEAD.slice(edge(row), edge(row + 1)))
+    expect(rows.every(row => row.length > 0)).toBe(true)
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => ({
+      viewport: index > 0 ? " ' }\narx> " : `${rows.join('\n')}\narx> `, waitReason: 'inferred_idle',
+    }), 0, 0, { lines })
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },

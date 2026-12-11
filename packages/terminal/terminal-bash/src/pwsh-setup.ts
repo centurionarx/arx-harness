@@ -43,11 +43,18 @@ export const MIN_MAX_READ_BYTES = Math.max(
 )
 
 /**
- * Smallest `scrollbackLines` the pwsh proof without a prompt marker can work
- * with: the retained scrollback must hold the line that ends with
- * {@link PROMPT_LITERAL_LEAD} and the controlled prompt line after it. With
- * fewer lines only the prompt line is retained, the text before it is empty,
- * and the proof would accept the echoed prompt literal as the shell's prompt.
- * The value assumes no line break inside the echo.
+ * Newest retained lines that each pwsh startup check reads. The echoed setup
+ * source can span several of them when the terminal breaks it into rows.
  */
-export const MIN_SCROLLBACK_LINES = `${PROMPT_LITERAL_LEAD}\n${CONTROLLED_PROMPT}`.split('\n').length
+export const STARTUP_READ_LINES = 20
+
+/**
+ * Smallest `scrollbackLines` the pwsh startup checks can work with: the lines
+ * they read. The proof without a prompt marker needs the retained scrollback to
+ * hold every row of {@link PROMPT_LITERAL_LEAD} before the controlled prompt
+ * line. With fewer lines a row of that source can drop out, or with one line
+ * only the prompt line remains, and the proof would accept the echoed prompt
+ * literal as the shell's prompt. The value assumes the echoed source before the
+ * prompt literal and the prompt line fit in {@link STARTUP_READ_LINES} rows.
+ */
+export const MIN_SCROLLBACK_LINES = STARTUP_READ_LINES
