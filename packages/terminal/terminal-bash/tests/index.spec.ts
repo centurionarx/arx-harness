@@ -14,7 +14,7 @@ import { BashTerminalBackend, PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from '@ar
 import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 import * as ptyLocal from '@arx-ai/arx-terminal-bash'
 import type { ResolvedConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
-import { MIN_MAX_READ_BYTES, PROMPT_LITERAL_LEAD } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
+import { MIN_MAX_READ_BYTES, MIN_SCROLLBACK_LINES, PROMPT_LITERAL_LEAD } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
 import type { LocalPtySession } from '@arx-ai/arx-terminal-bash/src/session.ts'
 import { SubprocessRuntime } from '@arx-ai/arx-subprocess'
 import type {
@@ -43,15 +43,16 @@ class RecordingSandbox extends SandboxProvider {
  * A pwsh startup session stub that answers its sends from `step`; like a real
  * session, its retained scrollback holds every viewport in send order, and
  * its prompt marker count starts at `markersBeforeSetup` and grows for each
- * step that reports a marker. A finite `readChars` keeps only that many
- * trailing characters in a read, as the read cap does for ASCII output.
+ * step that reports a marker. `retain.lines` keeps only that many trailing
+ * lines, as `scrollbackLines` does, and `retain.chars` then keeps only that
+ * many trailing characters in a read, as the read cap does for ASCII output.
  */
 function scriptedStartupSession(
   sends: TerminalSendRequest[],
   step: (index: number) => { viewport: string; waitReason: TerminalWaitReason; marker?: boolean },
   settleMs = 0,
   markersBeforeSetup = 0,
-  readChars = Infinity,
+  retain: { lines?: number; chars?: number } = {},
 ): LocalPtySession {
   let scrollback = ''
   let promptMarkers = markersBeforeSetup
@@ -72,10 +73,13 @@ function scriptedStartupSession(
         cancel: () => false,
       }
     },
-    read: () => ({
-      text: Number.isFinite(readChars) ? scrollback.slice(-readChars) : scrollback,
-      totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false,
-    }),
+    read: () => {
+      const retained = scrollback.split('\n').slice(-(retain.lines ?? Infinity)).join('\n')
+      return {
+        text: retained.slice(-(retain.chars ?? Infinity)),
+        totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false,
+      }
+    },
     close: () => Promise.resolve(),
   } as unknown as LocalPtySession
 }
@@ -469,16 +473,18 @@ describe('BashTerminalBackend startup rollback', () => {
   })
 
   it.each([
-    { label: 'keeps waiting at the minimum read cap', readChars: MIN_MAX_READ_BYTES, sendCount: 2 },
-    { label: 'accepts the echo when the read cap cuts the echoed lead', readChars: `${PROMPT_LITERAL_LEAD}\narx> `.length - 1, sendCount: 1 },
-  ])('$label for a marker-less whole-line prompt after the echoed literal', async ({ readChars, sendCount }) => {
+    { label: 'keeps waiting at the minimum read cap', retain: { chars: MIN_MAX_READ_BYTES }, sendCount: 2 },
+    { label: 'accepts the echo when the read cap cuts the echoed lead', retain: { chars: `${PROMPT_LITERAL_LEAD}\narx> `.length - 1 }, sendCount: 1 },
+    { label: 'keeps waiting at the minimum retained line count', retain: { lines: MIN_SCROLLBACK_LINES }, sendCount: 2 },
+    { label: 'accepts the echo when only the prompt line is retained', retain: { lines: MIN_SCROLLBACK_LINES - 1 }, sendCount: 1 },
+  ])('$label for a marker-less whole-line prompt after the echoed literal', async ({ retain, sendCount }) => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
     const session = scriptedStartupSession(sends, index => ({
       viewport: index > 0 ? " ' }\narx> " : `PS> ${PROMPT_LITERAL_LEAD}\narx> `, waitReason: 'inferred_idle',
-    }), 0, 0, readChars)
+    }), 0, 0, retain)
     const backend = new BashTerminalBackend(
       ctx,
       { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
@@ -565,6 +571,30 @@ describe('BashTerminalBackend startup rollback', () => {
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends.map(send => send.submit)).toEqual([true, true, false])
+  })
+
+  it.each([
+    { label: 'presses Enter on the stalled echo at the minimum read cap', chars: MIN_MAX_READ_BYTES, submit: true },
+    { label: 'misses the stalled echo when the read cap cuts the setup source', chars: PWSH_PROMPT_SETUP.length - 1, submit: false },
+  ])('$label', async ({ chars, submit }) => {
+    const ctx = new Context()
+    await ctx.plugin(EmptySandbox)
+    await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
+    const echo = `PS> ${ENCODING_PREAMBLE + PWSH_READLINE_SETUP + PWSH_PROMPT_SETUP}`
+    const steps: { viewport: string; waitReason: TerminalWaitReason; marker?: boolean }[] = [
+      { viewport: echo, waitReason: 'inferred_idle' },
+      { viewport: '\narx> ', waitReason: 'stdin_read', marker: true },
+    ]
+    const sends: TerminalSendRequest[] = []
+    const session = scriptedStartupSession(sends, index => steps[index] ?? steps[1]!, 0, 0, { chars })
+    const backend = new BashTerminalBackend(
+      ctx,
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      async () => terminalHandle(),
+      () => session,
+    )
+    await backend.spawn(spec(agent(ctx)))
+    expect(sends.map(send => send.submit)).toEqual([true, submit])
   })
 
   it('presses no Enter on a stalled echo once a marker has arrived after the setup write', async () => {

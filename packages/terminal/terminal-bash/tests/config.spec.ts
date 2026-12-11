@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Config } from '@arx-ai/arx-terminal-bash/src/config.ts'
 import { Config as ConfigSchema, resolveConfig, validateConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
-import { MIN_MAX_READ_BYTES } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
+import { MIN_MAX_READ_BYTES, MIN_SCROLLBACK_LINES } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
 
 function config(overrides: Partial<Config> = {}): Config {
   return {
@@ -38,6 +38,15 @@ describe('terminal-bash maxReadBytes minimum', () => {
     expect(() => ConfigSchema({ maxReadBytes: MIN_MAX_READ_BYTES - 1 })).toThrow(`>= ${MIN_MAX_READ_BYTES}`)
     expect(ConfigSchema({ maxReadBytes: MIN_MAX_READ_BYTES }).maxReadBytes).toBe(MIN_MAX_READ_BYTES)
     expect(ConfigSchema({}).maxReadBytes).toBe(256 * 1024)
+  })
+})
+
+describe('terminal-bash scrollbackLines minimum', () => {
+  it('rejects a retained line count below the minimum at load and keeps the exact minimum and the default', () => {
+    expect(() => ConfigSchema({ scrollbackLines: MIN_SCROLLBACK_LINES - 1 }))
+      .toThrow(`$.scrollbackLines expected number >= ${MIN_SCROLLBACK_LINES} but got ${MIN_SCROLLBACK_LINES - 1}`)
+    expect(ConfigSchema({ scrollbackLines: MIN_SCROLLBACK_LINES }).scrollbackLines).toBe(MIN_SCROLLBACK_LINES)
+    expect(ConfigSchema({}).scrollbackLines).toBe(10_000)
   })
 })
 
