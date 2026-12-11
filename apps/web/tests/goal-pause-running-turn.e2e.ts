@@ -121,6 +121,12 @@ describe.skipIf(MODE === 'record')('web e2e: pausing a goal stops the running tu
 
     const bar = page.locator('[data-goal-bar]')
     await bar.getByRole('button', { name: 'Pause goal' }).click({ timeout: 10_000 })
+    // Resume goal renders where Pause goal was, under the resting pointer. Its
+    // tooltip opens 500 ms after a mouseenter, and React drops that mouseenter
+    // while the action keeps the button disabled, so whether the tooltip opens
+    // depends on timing. The golden is the bar without a tooltip: the pointer
+    // leaves the bar, which also closes a tooltip that has already opened.
+    await page.mouse.move(0, 0)
 
     expect(await settled).toBe(sessionId)
     await agent.whenIdle()
