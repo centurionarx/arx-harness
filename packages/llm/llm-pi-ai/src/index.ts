@@ -117,7 +117,7 @@ function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderPro
  * catalog entry, so without this union it would have no settings address and
  * configuration surfaces could neither show nor edit it. A stored route that
  * cannot be served is listed for the same reason: its settings address is
- * where it gets corrected.
+ * where it gets corrected, and carries the reason it cannot be served.
  * @param resolution - the currently resolved provider profiles and the stored routes that failed.
  * @returns the directory entries in catalog order, declared routes last.
  */
@@ -125,6 +125,7 @@ function directoryEntries(resolution: StoredProfileResolution): LlmConfigurableP
   const catalog = new Set(catalogProviderIds())
   const entries = new Map<string, LlmConfigurableProvider>()
   const declare = (provider: string, displayName: string): void => {
+    const reason = resolution.unserviceable.get(provider)
     entries.set(provider, {
       provider,
       displayName,
@@ -134,6 +135,9 @@ function directoryEntries(resolution: StoredProfileResolution): LlmConfigurableP
       // narrowing a shipped provider's models stores a profile too, and that
       // route is still one pi-ai knows.
       declared: !catalog.has(provider),
+      // The resolver's refusal names the route and field without the value,
+      // so a request that finds no adapter for the route can carry it.
+      ...reason === undefined ? {} : { unserviceableReason: reason },
     })
   }
   for (const provider of catalog) declare(provider, provider)

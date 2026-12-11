@@ -154,6 +154,26 @@ describe('configurable-provider directory', () => {
     expect(ctx.llm.listConfigurableProviders()).toEqual([])
   })
 
+  it('names the reason a configured route has no adapter in its NO_ADAPTER error', async () => {
+    const ctx = await setup()
+    const handle = ctx.llm.registerConfigurableProviders([
+      entry({ unserviceableReason: 'provider "openai" has an empty baseURL' }),
+      entry({ provider: 'dormant' }),
+    ])
+    await expect(ctx.llm.listModels('openai')).rejects.toMatchObject({
+      code: 'NO_ADAPTER',
+      message: 'no adapter registered for provider "openai": its "llm-pi-ai" settings cannot be served:'
+        + ' provider "openai" has an empty baseURL',
+    })
+    // A route the directory declares without a reason, and one it does not
+    // declare at all, have nothing to add.
+    await expect(ctx.llm.listModels('dormant')).rejects.toThrow(/^no adapter registered for provider "dormant"$/)
+    await expect(ctx.llm.listModels('missing')).rejects.toThrow(/^no adapter registered for provider "missing"$/)
+    // The reason follows the directory: a corrected configuration withdraws it.
+    handle.replace([entry()])
+    await expect(ctx.llm.listModels('openai')).rejects.toThrow(/^no adapter registered for provider "openai"$/)
+  })
+
   it('rejects an empty registration', async () => {
     const ctx = await setup()
     expect(() => ctx.llm.registerConfigurableProviders([])).toThrow(LlmError)
@@ -165,6 +185,7 @@ describe('configurable-provider directory', () => {
     [entry({ displayName: '' }), /non-empty provider/],
     [entry({ settingsNs: '' }), /non-empty provider/],
     [entry({ settingsPath: ['providers', ''] }), /empty settingsPath segment/],
+    [entry({ unserviceableReason: '' }), /empty unserviceableReason/],
   ])('rejects invalid entries all-or-nothing', async (invalid, message) => {
     const ctx = await setup()
     expect(() => ctx.llm.registerConfigurableProviders([entry({ provider: 'valid-first' }), invalid])).toThrow(message)

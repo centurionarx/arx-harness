@@ -184,6 +184,15 @@ export interface LlmConfigurableProvider {
    * from outside.
    */
   declared?: boolean
+  /**
+   * Why the configuration at this entry's settings address cannot be served,
+   * as the owning adapter states it, without any credential value. Present
+   * only while that configuration fails: the route then serves the last
+   * configuration the adapter could serve, or has no registered adapter, and a
+   * request that finds no adapter for the route carries this reason in its
+   * `NO_ADAPTER` error.
+   */
+  unserviceableReason?: string
 }
 
 /**
