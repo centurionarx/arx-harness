@@ -47,6 +47,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts/apt-update-ubuntu-archive.sh
+          sparse-checkout-cone-mode: false
+
       - name: Compose Wine apt cache key
         id: wine-cache-key
         run: echo "key=wine-debs-${ImageOS:-linux}-${ImageVersion:-v0}" >> "$GITHUB_OUTPUT"
@@ -60,7 +65,7 @@ jobs:
       - name: Download the Wine dependency closure
         if: steps.wine-cache.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update
+          bash "$GITHUB_WORKSPACE/scripts/apt-update-ubuntu-archive.sh"
           sudo apt-get install -y --no-install-recommends --download-only wine
           mkdir -p "$HOME/wine-debs"
           cp /var/cache/apt/archives/*.deb "$HOME/wine-debs/"
