@@ -89,14 +89,17 @@ function scheduleQuietClock(authority: RequestAuthority) {
   restoreClock = () => { date.mockRestore() }
   return { initial, reach: () => { now = initial.idle } }
 }
-/** Result of one supervisor cancellation exchange: its HTTP status and parsed receipt, or the error it raised. */
+/**
+ * Result of one supervisor cancellation exchange: its HTTP status and parsed receipt (`{ unreadable }` when the body
+ * is not JSON), or the error it raised; each with the exchange's duration.
+ */
 type CancellationOutcome = { status: number; receipt: unknown; elapsedMs: number } | { error: unknown; elapsedMs: number }
 /**
  * Spy on `fetch` and settle with the outcome of the first supervisor cancellation whose request headers `matches`
- * selects. A refused, failed or timed-out cancellation settles the wait too, so a case fails at its receipt assertion
+ * selects. A sent request that is refused, fails or times out settles the wait too, so a case fails at its receipt assertion
  * with that outcome and its duration instead of waiting until the case budget ends.
  * @param matches - Selects the cancellations of the expiring SID by their request headers.
- * @param options - `hold` runs after each selected successful receipt and delays its delivery to the runtime;
+ * @param options - `hold` runs after each selected receipt with a 2xx status and delays its delivery to the runtime;
  * `observe` runs before every request, including unselected ones.
  * @returns The first selected outcome.
  */
