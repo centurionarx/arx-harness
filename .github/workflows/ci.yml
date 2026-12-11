@@ -500,9 +500,26 @@ jobs:
           "ARX_PUBLINT_CONCURRENCY=$publint" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Output "$($env:ARX_WINDOWS_POOL) runner: $cores logical processors, $memoryGiB GiB; coverage partitions $partitions, coverage workers $workers, concurrent gates $gates, publint workers $publint"
 
+      - name: Start the resource sampler
+        shell: pwsh
+        run: |
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, BehaviorMonitorEnabled, OnAccessProtectionEnabled, IoavProtectionEnabled
+          Get-MpPreference | Format-List ExclusionPath, ExclusionProcess, DisableRealtimeMonitoring, ScanScheduleDay, ScanScheduleTime
+          Get-CimInstance Win32_PageFileUsage | Format-List Name, AllocatedBaseSize, CurrentUsage, PeakUsage
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList @('-NoProfile', '-File', 'scripts/windows-resource-sampler.ps1', '-OutFile', (Join-Path $env:RUNNER_TEMP 'resource-samples.csv'), '-StopFile', (Join-Path $env:RUNNER_TEMP 'resource-sampler.stop'))
+
       - name: Run complete native Windows gate inventory
         shell: pwsh
         run: pnpm run check:ci:windows-complete
+
+      - name: Report resource samples
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'resource-sampler.stop') -Force | Out-Null
+          Start-Sleep -Seconds 10
+          Get-CimInstance Win32_PageFileUsage | Format-List Name, AllocatedBaseSize, CurrentUsage, PeakUsage
+          Get-Content (Join-Path $env:RUNNER_TEMP 'resource-samples.csv')
 
   # Single stable required check for branch protection: require "all checks
   # passed" instead of enumerating matrix legs whose names change as lanes and
