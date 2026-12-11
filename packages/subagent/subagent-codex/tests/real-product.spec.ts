@@ -95,6 +95,11 @@ async function realInstanceFixture(
     `base_url = "${fixture.baseUrl}"`,
     'env_key = "OPENAI_API_KEY"',
     'wire_api = "responses"',
+    // The loopback fixture never fails transiently, so a retry can only replay
+    // the script past its end and replace the scripted failure with the
+    // exhausted-script response after Codex's backoff.
+    'request_max_retries = 0',
+    'stream_max_retries = 0',
     'requires_openai_auth = false',
     '',
     '[analytics]',
@@ -465,9 +470,9 @@ describe('real @openai/codex 0.147.0 product', () => {
 
   it('reports a real service failure and an early app-server exit safely', async () => {
     {
-      const { harness } = await realHarness([{
+      const { harness, fixture } = await realHarness([{
         kind: 'error',
-        status: 503,
+        status: 500,
         message: 'SECRET_TOKEN in /private/secret.txt',
       }])
       const run = await harness.ctx.subagents.start('codex', {
@@ -476,6 +481,7 @@ describe('real @openai/codex 0.147.0 product', () => {
         signal: new AbortController().signal,
       })
       const result = await run.result
+      expect(fixture.requests).toHaveLength(1)
       expect(result).toMatchObject({ output: [], stopReason: 'error' })
       expect(result.diagnostic).toBe(
         'Product subagent failure (product: Codex; stage: turn; category: internalServerError)',
