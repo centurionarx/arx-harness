@@ -304,6 +304,14 @@ describe('web-search-exa settings section', () => {
     expect(logged.join('\n')).toContain('web-search-exa')
     const described = ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
     expect(JSON.stringify(described)).not.toContain(pasted)
+
+    // A write resolves the stored section whole, so one that keeps the value
+    // is refused, and one that replaces the reference corrects the section.
+    const failure = await ctx.settings.update(NS, { baseURL: 'https://edited.test' }).then(() => undefined, (error: unknown) => error)
+    expect((failure as Error).message).toContain(refusal)
+    expect(`${(failure as Error).message}\n${(failure as Error).stack}`).not.toContain(pasted)
+    await ctx.settings.update(NS, { apiKeyEnv: ENV })
+    expect(ctx.settings.get(NS)).toEqual({ apiKeyEnv: ENV, baseURL: 'https://stored.test' })
     expect(logged.join('\n')).not.toContain(pasted)
   })
 
