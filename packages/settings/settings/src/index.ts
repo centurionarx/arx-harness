@@ -134,6 +134,15 @@ export interface SettingsDescriptor {
   applies: SettingsApplies
   /** Schema-declared secret positions; present only under `redactSecrets`. */
   secrets?: RedactedSecret[]
+  /**
+   * Paths, from the section root, of the stored independent entries
+   * ({@link SettingsRegisterOptions.independentEntries}) that the namespace is
+   * not using as stored; present only when there is one. A write to the
+   * namespace is refused while its section keeps such an entry, so a
+   * configuration surface reads this list to offer their removal. A path holds
+   * dict keys of the stored document and never a value.
+   */
+  setAside?: string[][]
 }
 
 /** Options for {@link SettingsProvider.describe}. */
@@ -710,6 +719,7 @@ export abstract class SettingsProvider extends Service {
         ...detachedUser === undefined ? {} : { user: detachedUser },
         applies: registration.applies,
         ...redacted === undefined ? {} : { secrets: redacted.secrets },
+        ...registration.setAside.length === 0 ? {} : { setAside: registration.setAside.map(path => [...path]) },
       }
     })
   }

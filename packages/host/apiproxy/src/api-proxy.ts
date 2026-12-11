@@ -2018,6 +2018,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       applies: descriptor.applies,
       secrets: (descriptor.secrets ?? []).map(secret => ({ path: [...secret.path], set: secret.set })),
       revision: descriptor.revision,
+      ...descriptor.setAside === undefined ? {} : { setAside: descriptor.setAside },
     }
   }
 

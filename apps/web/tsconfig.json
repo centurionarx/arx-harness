@@ -46,6 +46,7 @@
     "tests/settings-chrome.e2e.ts",
     "tests/models-settings.e2e.ts",
     "tests/models-settings-agent-cli.e2e.ts",
+    "tests/models-settings-set-aside.e2e.ts",
     "tests/native-accounts.e2e.ts",
     "tests/web-search-settings.e2e.ts",
     "tests/default-model.e2e.ts",

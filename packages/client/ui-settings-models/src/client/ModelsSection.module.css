@@ -45,6 +45,28 @@
   color: var(--arx-alias-state-success-primary);
 }
 
+/* Stored entries the Host does not use: outlined like a row, so the block
+   reads as part of the provider list it stands in for. */
+.setAside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--arx-alias-border-l2);
+  border-radius: 12px;
+}
+
+.setAsideList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 18px;
+  /* A route id is one unbroken word of any length. */
+  overflow-wrap: anywhere;
+}
+
 .rows {
   list-style: none;
   /* Extra air between the title/intro block and the first provider card. */

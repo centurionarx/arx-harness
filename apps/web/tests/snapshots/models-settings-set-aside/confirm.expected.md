@@ -1,0 +1,7 @@
+- dialog "Remove invalid entries?":
+  - heading "Remove invalid entries?" [level=2]
+  - button "Close":
+    - img
+  - paragraph: This deletes the listed entries from the settings document. A provider that still runs on the profile it had before the document changed stops being served. Stored API keys are kept.
+  - button "Cancel"
+  - button "Remove invalid entries"

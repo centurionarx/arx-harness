@@ -38,6 +38,15 @@ export interface SettingsNamespaceView {
    * than silently overwriting a concurrent change.
    */
   revision: number
+  /**
+   * Paths, from the section root, of the stored entries the namespace is not
+   * using as stored because they fail its schema; present only when there is
+   * one. A path holds keys of the stored document and never a value. Such an
+   * entry can be absent from every layer above, and every write to the
+   * namespace is refused until it is corrected in the document or removed
+   * with a `settings.mutate` `unset` of each listed path.
+   */
+  setAside?: string[][]
 }
 
 /**

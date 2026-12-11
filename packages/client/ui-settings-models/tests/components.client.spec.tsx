@@ -953,3 +953,137 @@ describe('apiKeyFailure', () => {
     expect(apiKeyFailure('"a')).toBeUndefined()
   })
 })
+
+describe('stored entries the Host set aside', () => {
+  /** The scripted document, with set-aside paths on the named namespaces. */
+  function withSetAside(paths: Record<string, string[][]>, options: { writable?: boolean; revision?: number } = {}) {
+    return ok({
+      writable: options.writable ?? true,
+      hasDocument: false,
+      namespaces: [
+        ...wireNamespaces().map((view) => {
+          const listed = paths[view.ns]
+          return listed === undefined ? view : { ...view, revision: options.revision ?? view.revision, setAside: listed }
+        }),
+        // No directory entry addresses this namespace, so its entries are not this page's to name.
+        { ...wireNamespaces()[1]!, ns: 'shell', setAside: [['profiles', 'elsewhere']] },
+      ],
+    })
+  }
+
+  async function mountWithSetAside(
+    paths: Record<string, string[][]>,
+    options: { writable?: boolean; revision?: number; mutate?: ReturnType<typeof vi.fn> } = {},
+  ) {
+    const scripted = scriptedFace(options.mutate === undefined ? {} : { mutate: options.mutate })
+    scripted.face.settings.describe.mockImplementation(() => Promise.resolve(withSetAside(paths, options)))
+    return mountFace(scripted)
+  }
+
+  const PI_AI = { 'llm-pi-ai': [['providers', 'acme'], ['providers', 'anthropic']] }
+
+  it('says nothing while no addressed namespace reports one', async () => {
+    // An empty list reads like an absent one: the wire schema admits both.
+    await mountWithSetAside({ 'llm-pi-ai': [] })
+    expect(screen.queryByRole('alert', { name: en.setAsideTitle })).toBeNull()
+  })
+
+  it('names each entry by its document path and removes them all in one confirmed write', async () => {
+    const mutate = vi.fn(() => Promise.resolve(ok({ ...wireNamespaces()[2]!, revision: 5 })))
+    await mountWithSetAside(PI_AI, { revision: 4, mutate })
+    // A hand-declared route among them has no row, and the catalog route reads
+    // as unconfigured: the notice is the only place the page shows either.
+    const notice = screen.getByRole('alert', { name: en.setAsideTitle })
+    expect(within(notice).getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(['llm-pi-ai.providers.acme', 'llm-pi-ai.providers.anthropic'])
+    expect(notice.textContent).toContain(en.setAsideEffect)
+
+    fireEvent.click(within(notice).getByRole('button', { name: en.setAsideRemove }))
+    const dialog = screen.getByRole('dialog', { name: en.setAsideConfirmTitle })
+    expect(dialog.textContent).toContain(en.setAsideConfirmDescription)
+    expect(mutate).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.cancel }))
+    expect(screen.queryByRole('dialog', { name: en.setAsideConfirmTitle })).toBeNull()
+    expect(mutate).not.toHaveBeenCalled()
+
+    fireEvent.click(within(notice).getByRole('button', { name: en.setAsideRemove }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: en.setAsideConfirmTitle }))
+      .getByRole('button', { name: en.setAsideRemove }))
+    // One write holding both paths, judged against the revision they were read at.
+    await waitFor(() => { expect(screen.queryByRole('alert', { name: en.setAsideTitle })).toBeNull() })
+    expect(mutate.mock.calls).toEqual([[{
+      ns: 'llm-pi-ai',
+      ops: [{ op: 'unset', path: ['providers', 'acme'] }, { op: 'unset', path: ['providers', 'anthropic'] }],
+      expectedRevision: 4,
+    }]])
+  })
+
+  it('keeps a refused removal in its dialog with the Host message, and a retry removes', async () => {
+    const mutate = vi.fn()
+      .mockResolvedValueOnce(fail('the section moved', 'settings-conflict'))
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValueOnce(ok(wireNamespaces()[2]!))
+    await mountWithSetAside(PI_AI, { mutate })
+    fireEvent.click(screen.getByRole('button', { name: en.setAsideRemove }))
+    const dialog = screen.getByRole('dialog', { name: en.setAsideConfirmTitle })
+    const confirm = within(dialog).getByRole('button', { name: en.setAsideRemove })
+    fireEvent.click(confirm)
+    await within(dialog).findByText('the section moved')
+    expect(screen.getByRole('alert', { name: en.setAsideTitle })).toBeTruthy()
+
+    // Closing the dialog drops the message: reopening starts a new attempt.
+    fireEvent.click(within(dialog).getByRole('button', { name: en.cancel }))
+    fireEvent.click(screen.getByRole('button', { name: en.setAsideRemove }))
+    const reopened = screen.getByRole('dialog', { name: en.setAsideConfirmTitle })
+    expect(within(reopened).queryByText('the section moved')).toBeNull()
+
+    fireEvent.click(within(reopened).getByRole('button', { name: en.setAsideRemove }))
+    await within(reopened).findByText('connection lost')
+    fireEvent.click(within(reopened).getByRole('button', { name: en.setAsideRemove }))
+    await waitFor(() => { expect(screen.queryByRole('alert', { name: en.setAsideTitle })).toBeNull() })
+    expect(mutate).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops at the first refused namespace and keeps naming what is left', async () => {
+    const mutate = vi.fn()
+      .mockResolvedValueOnce(ok(wireNamespaces()[1]!))
+      .mockResolvedValueOnce(fail('the host refused'))
+    await mountWithSetAside({ ...PI_AI, 'llm-plain': [['profiles', 'old']] }, { mutate })
+    expect(within(screen.getByRole('alert', { name: en.setAsideTitle })).getAllByRole('listitem')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: en.setAsideRemove }))
+    const dialog = screen.getByRole('dialog', { name: en.setAsideConfirmTitle })
+    fireEvent.click(within(dialog).getByRole('button', { name: en.setAsideRemove }))
+    await within(dialog).findByText('the host refused')
+    // The first namespace's answer is already in the view the page renders from.
+    expect(within(screen.getByRole('alert', { name: en.setAsideTitle })).getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(['llm-pi-ai.providers.acme', 'llm-pi-ai.providers.anthropic'])
+    expect(mutate.mock.calls.map(call => (call[0] as { ns: string }).ns)).toEqual(['llm-plain', 'llm-pi-ai'])
+  })
+
+  it('holds the dialog and both actions while the removal is pending', async () => {
+    let resolveRemoval!: (response: RpcResponse<SettingsNamespaceView>) => void
+    const mutate = vi.fn(() => new Promise<RpcResponse<SettingsNamespaceView>>((resolve) => {
+      resolveRemoval = resolve
+    }))
+    await mountWithSetAside(PI_AI, { mutate })
+    fireEvent.click(screen.getByRole('button', { name: en.setAsideRemove }))
+    const dialog = screen.getByRole('dialog', { name: en.setAsideConfirmTitle })
+    const confirm = within(dialog).getByRole<HTMLButtonElement>('button', { name: en.setAsideRemove })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => { expect(mutate).toHaveBeenCalledOnce() })
+    expect(within(dialog).getByRole('button', { name: en.setAsideRemoving })).toBe(confirm)
+    expect(confirm.disabled).toBe(true)
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: en.cancel }).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: en.close }))
+    expect(screen.getByRole('dialog', { name: en.setAsideConfirmTitle })).toBe(dialog)
+    await act(async () => { resolveRemoval(ok(wireNamespaces()[2]!)) })
+    await waitFor(() => { expect(screen.queryByRole('alert', { name: en.setAsideTitle })).toBeNull() })
+  })
+
+  it('names the entries without offering removal under a read-only provider', async () => {
+    await mountWithSetAside(PI_AI, { writable: false })
+    expect(within(screen.getByRole('alert', { name: en.setAsideTitle })).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.setAsideRemove }).disabled).toBe(true)
+  })
+})
