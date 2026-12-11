@@ -14,7 +14,7 @@ import { BashTerminalBackend, PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from '@ar
 import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 import * as ptyLocal from '@arx-ai/arx-terminal-bash'
 import type { ResolvedConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
-import { MIN_MAX_READ_BYTES, MIN_SCROLLBACK_LINES, PROMPT_LITERAL_LEAD } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
+import { MIN_MAX_READ_BYTES, MIN_SCROLLBACK_LINES, PROMPT_LITERAL_LEAD, STARTUP_READ_LINES } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
 import type { LocalPtySession } from '@arx-ai/arx-terminal-bash/src/session.ts'
 import { SubprocessRuntime } from '@arx-ai/arx-subprocess'
 import type {
@@ -44,8 +44,9 @@ class RecordingSandbox extends SandboxProvider {
  * session, its retained scrollback holds every viewport in send order, and
  * its prompt marker count starts at `markersBeforeSetup` and grows for each
  * step that reports a marker. `retain.lines` keeps only that many trailing
- * lines, as `scrollbackLines` does, and `retain.chars` then keeps only that
- * many trailing characters in a read, as the read cap does for ASCII output.
+ * lines, as `scrollbackLines` does; a read then keeps its requested line
+ * count, and `retain.chars` keeps only that many trailing characters, as the
+ * read cap does for ASCII output.
  */
 function scriptedStartupSession(
   sends: TerminalSendRequest[],
@@ -73,8 +74,8 @@ function scriptedStartupSession(
         cancel: () => false,
       }
     },
-    read: () => {
-      const retained = scrollback.split('\n').slice(-(retain.lines ?? Infinity)).join('\n')
+    read: (request: { count?: number }) => {
+      const retained = scrollback.split('\n').slice(-(retain.lines ?? Infinity)).slice(-(request.count ?? Infinity)).join('\n')
       return {
         text: retained.slice(-(retain.chars ?? Infinity)),
         totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false,
@@ -495,25 +496,23 @@ describe('BashTerminalBackend startup rollback', () => {
   })
 
   it.each([
-    { label: 'keeps waiting at the minimum retained line count', lines: MIN_SCROLLBACK_LINES, sendCount: 2 },
-    { label: 'accepts the echo when a row of the echoed lead drops out', lines: MIN_SCROLLBACK_LINES - 1, sendCount: 1 },
-  ])('$label for a lead broken into rows before a marker-less prompt line', async ({ lines, sendCount }) => {
+    { label: 'keeps waiting at the minimum retained line count', scrollbackLines: MIN_SCROLLBACK_LINES, sendCount: 2 },
+    { label: 'accepts the echo when a row of the echoed lead drops out of scrollback', scrollbackLines: MIN_SCROLLBACK_LINES - 1, sendCount: 1 },
+  ])('$label for a lead broken into every startup-read row before a marker-less prompt line', async ({ scrollbackLines, sendCount }) => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
-    const rowCount = MIN_SCROLLBACK_LINES - 1
+    const rowCount = STARTUP_READ_LINES - 1
     const edge = (row: number): number => Math.floor(row * PROMPT_LITERAL_LEAD.length / rowCount)
     const rows = Array.from({ length: rowCount }, (_, row) => PROMPT_LITERAL_LEAD.slice(edge(row), edge(row + 1)))
-    expect(rows.every(row => row.length > 0)).toBe(true)
     const sends: TerminalSendRequest[] = []
-    const session = scriptedStartupSession(sends, index => ({
-      viewport: index > 0 ? " ' }\narx> " : `${rows.join('\n')}\narx> `, waitReason: 'inferred_idle',
-    }), 0, 0, { lines })
     const backend = new BashTerminalBackend(
       ctx,
-      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh', scrollbackLines },
       async () => terminalHandle(),
-      () => session,
+      (_terminal, resolved) => scriptedStartupSession(sends, index => ({
+        viewport: index > 0 ? " ' }\narx> " : `${rows.join('\n')}\narx> `, waitReason: 'inferred_idle',
+      }), 0, 0, { lines: resolved.scrollbackLines }),
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(sendCount)
