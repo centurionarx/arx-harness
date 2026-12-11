@@ -9,8 +9,10 @@
  * surface `replace` (`compaction/summary` or `compaction/prune`) states the
  * heuristic price of the exact replaced range, so the fold keeps a running
  * total plus at most one pending claim and never retains per-node prices.
- * The counts are exact by construction: producers derive them from the same
- * estimator and image pricing this module prices appends with. A replacement without an
+ * The counts are exact by construction only while the logged shadow prices
+ * were derived with the current estimator and image pricing, the same ones this
+ * module prices appends with; a log written under other prices drifts by the
+ * difference. A replacement without an
  * armed claim folds with zero delta because bounded state cannot reconstruct
  * the replaced range; this preserves replay at the cost of possible drift.
  *

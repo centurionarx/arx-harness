@@ -634,8 +634,9 @@ export class LocalPtySession implements TerminalBackendSession {
    * Attach the signalled group to its owed-prompt record. A signal to the
    * shell's own group owes no prompt of its own: interactive bash ignores
    * SIGTERM, SIGTSTP, and SIGQUIT and prints no prompt for them, and after
-   * SIGINT it prints its prompt once `PROMPT_COMMAND` has run, unless a builtin
-   * was running; the
+   * SIGINT it prints its prompt once `PROMPT_COMMAND` has run. A SIGINT sent to
+   * the shell's own group is therefore not awaited: when its prompt arrives
+   * later than the silence bound, readiness settles on silence first. The
    * [Agent Note](../../../../.agents/notes/implemented/bug-fix/2026-12-10-post-signal-silence-waits-for-the-shell-prompt.md)
    * records that accepted gap.
    */
