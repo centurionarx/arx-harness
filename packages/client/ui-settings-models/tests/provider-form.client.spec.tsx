@@ -11,6 +11,7 @@ import { CustomProviderCard } from '../src/client/CustomProviderCard.tsx'
 import { formatCapacity, parseCapacity } from '../src/client/model-catalog.ts'
 import { SettingsDescribeMirror } from '@arx-ai/arx-client-ui-settings/src/client/settings-mirror.ts'
 import { ModelsSettingsStore, deriveKeyRef, protocolChoices } from '../src/client/store.ts'
+import { hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
 import { en } from '../src/client/locales.ts'
 import { settingsSchema } from './settings-schema.client.ts'
 
@@ -1050,6 +1051,26 @@ describe('hand-declared providers', () => {
     const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z0-9_]*$/
     for (const id of ['a', 'ds', 'a1', 'acme-gateway', 'x-1-y', 'zz9']) {
       expect(CREDENTIAL_REF.test(deriveKeyRef(id))).toBe(true)
+    }
+  })
+
+  it('admits no id whose derived reference has the form of a credential', () => {
+    mountCard()
+    const routeField = screen.getByLabelText(en.customRoute)
+    // The longest parts the card admits, in the composition the credential
+    // rule is strictest about: every part holds digits.
+    const longest = `a${'1'.repeat(30)}-${'9'.repeat(31)}-${'z9'.repeat(15)}z`
+    fireEvent.change(routeField, { target: { value: longest } })
+    expect(screen.queryByText(en.customRouteInvalid)).toBeNull()
+    expect(isCredentialRefName(deriveKeyRef(longest))).toBe(true)
+    expect(hasCredentialForm(deriveKeyRef(longest))).toBe(false)
+
+    // One character more in a part with a digit derives a reference the
+    // adapter refuses, with a wire message that names neither field nor reason.
+    for (const id of [`a${'1'.repeat(31)}`, `acme-${'9'.repeat(32)}`]) {
+      expect(hasCredentialForm(deriveKeyRef(id))).toBe(true)
+      fireEvent.change(routeField, { target: { value: id } })
+      expect(screen.getByText(en.customRouteInvalid)).toBeTruthy()
     }
   })
 

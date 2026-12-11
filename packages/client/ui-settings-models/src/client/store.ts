@@ -235,6 +235,87 @@ export class ModelsSettingsStore {
       s.namespaces = namespaces
     })
   }
+
+  /**
+   * Remove the stored entries the Host set aside, with one write per namespace
+   * that holds every path of that namespace: the Host validates the stored
+   * section whole, so a write that leaves one of them is refused. Each write
+   * carries the revision its paths were read at, so an entry corrected in the
+   * document since then is kept and the write is refused as a conflict. Each
+   * answer is folded into the shared settings view, and the page snapshot is
+   * rebuilt from that view on either outcome. No credential is removed: the
+   * reference such an entry names is not readable. The Host also refuses the
+   * write while another stored entry of the section fails a check of the
+   * namespace owner; such an entry is not set aside, so it is not in
+   * `entries`, and the refusal does not name it.
+   * @param entries - the entries to remove, by namespace.
+   * @returns the first failure, or undefined once every write landed.
+   */
+  async removeSetAside(entries: readonly SetAsideEntries[]): Promise<SetAsideRemovalFailure | undefined> {
+    let failure: SetAsideRemovalFailure | undefined
+    try {
+      for (const { ns, revision, paths } of entries) {
+        const response = await this.api.settings.mutate({
+          ns,
+          ops: paths.map(path => ({ op: 'unset', path: [...path] })),
+          expectedRevision: revision,
+        })
+        if (!response.result.ok) {
+          failure = removalFailure(response.result.error)
+          break
+        }
+        this.describeFace.acceptView(response.result.value)
+      }
+    } catch (error) {
+      failure = { kind: 'failed', message: messageOf(error) }
+    }
+    await this.load()
+    return failure
+  }
+}
+
+/**
+ * Why a removal of set-aside entries stopped. `conflict` is a stored section
+ * that changed after its paths were read. `rejected` is the Host refusal of
+ * the write, which names no cause over the wire. `failed` carries the message
+ * of any other refusal or of a transport failure.
+ */
+export type SetAsideRemovalFailure =
+  | { kind: 'conflict' }
+  | { kind: 'rejected' }
+  | { kind: 'failed'; message: string }
+
+function removalFailure(error: { code: string; message: string }): SetAsideRemovalFailure {
+  if (error.code === 'settings-conflict') return { kind: 'conflict' }
+  if (error.code === 'settings-rejected') return { kind: 'rejected' }
+  return { kind: 'failed', message: error.message }
+}
+
+/** The stored entries of one namespace that fail its schema. */
+export interface SetAsideEntries {
+  /** Namespace whose stored section holds the entries. */
+  ns: string
+  /** Revision of the stored section the paths were read at; sent with their removal. */
+  revision: number
+  /** Path of each entry from the section root. */
+  paths: readonly (readonly string[])[]
+}
+
+/**
+ * The stored entries the Host reports as set aside, for the namespaces the
+ * provider directory addresses. Such an entry can be absent from every layer
+ * of its namespace view, so a hand-declared route among them has no row and a
+ * catalog route reads as unconfigured; the path list is what tells the page
+ * the document still holds them.
+ * @param state - the page snapshot.
+ * @returns one item per namespace that has such entries, in namespace order.
+ */
+export function setAsideEntries(state: ModelsSettingsState): SetAsideEntries[] {
+  const addressed = new Set(state.rows.map(row => row.entry.settingsNs))
+  return [...state.namespaces.values()].flatMap(namespace =>
+    addressed.has(namespace.ns) && namespace.setAside !== undefined && namespace.setAside.length > 0
+      ? [{ ns: namespace.ns, revision: namespace.revision, paths: namespace.setAside }]
+      : [])
 }
 
 /**

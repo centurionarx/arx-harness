@@ -1093,18 +1093,31 @@ describe('independent stored entries', () => {
     // is described without it; a same-process read stays verbatim.
     expect(redacted()).toEqual({ routes: { a: { limit: 5 } } })
     expect(ctx.settings.describe()[0]!.user).toEqual(stored)
-    // A namespace that declares no independent entries still loses the whole layer.
+    // Both reads name the entry by its path, which is how a configuration
+    // surface learns of an entry that no layer of the redacted read holds.
+    const setAside = (): unknown => ctx.settings.describe({ redactSecrets: true })[0]!.setAside
+    expect(setAside()).toEqual([['routes', 'b']])
+    expect(ctx.settings.describe()[0]!.setAside).toEqual([['routes', 'b']])
+    // The descriptor holds a copy: a caller that edits it changes no later read.
+    ctx.settings.describe()[0]!.setAside![0]!.push('edited')
+    expect(setAside()).toEqual([['routes', 'b']])
+    // A namespace that declares no independent entries still loses the whole
+    // layer, and has no entry to name.
     expect(ctx.settings.describe({ redactSecrets: true })[1]).not.toHaveProperty('user')
+    expect(ctx.settings.describe({ redactSecrets: true })[1]).not.toHaveProperty('setAside')
 
     // A section that fails outside its entries sets none aside, so its layer has no projection.
     provider.pushExternal({ router: { routes: { b: { limit: 'big' } }, retries: 'many' } })
     expect(redacted()).toBeUndefined()
+    expect(ctx.settings.describe({ redactSecrets: true })[0]).not.toHaveProperty('setAside')
     provider.pushExternal({ router: { routes: { a: { limit: 5 }, b: { limit: 'big' } } } })
     expect(redacted()).toEqual({ routes: { a: { limit: 5 } } })
+    expect(setAside()).toEqual([['routes', 'b']])
 
     // A write resolves the section whole, so nothing stays set aside after it.
     await scope.replace({ routes: { a: { limit: 8 } } })
     expect(redacted()).toEqual({ routes: { a: { limit: 8 } } })
+    expect(ctx.settings.describe({ redactSecrets: true })[0]).not.toHaveProperty('setAside')
   })
 
   it('still describes an entry set aside for a failure that redaction can project', async () => {
@@ -1122,6 +1135,8 @@ describe('independent stored entries', () => {
     expect(errors).toHaveLength(1)
     expect(errors[0]).toContain('$.routes.b $.routes.b.limit is left out')
     expect(ctx.settings.describe({ redactSecrets: true })[0]!.user).toEqual(stored)
+    // The path list is the one signal that holds for both kinds of failure.
+    expect(ctx.settings.describe({ redactSecrets: true })[0]!.setAside).toEqual([['routes', 'b']])
   })
 
   it.each([

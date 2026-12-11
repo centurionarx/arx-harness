@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tools",
   "description": "Tool registry and execution pipeline for the arx Harness",
-  "version": "1.0.123",
+  "version": "1.0.124",
   "publishConfig": {
     "access": "public"
   },
