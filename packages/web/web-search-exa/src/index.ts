@@ -11,7 +11,7 @@
 import type { Context } from '@arx-ai/cordis'
 import { installSettingsSection, settingsNamespace } from '@arx-ai/arx-settings'
 import z from '@arx-ai/schemastery'
-import { providerKeySource } from '@arx-ai/arx-web'
+import { providerKeyRefCheck, providerKeySource } from '@arx-ai/arx-web'
 import {
   EXA_DEFAULT_BASE_URL,
   EXA_DEFAULT_HIGHLIGHTS_PER_RESULT,
@@ -43,9 +43,11 @@ export interface Config {
    * Credential reference the key resolves through when `apiKey` is not
    * inlined: the managed credential store first, then the launch environment.
    * Defaults to `EXA_API_KEY`; an empty result makes the provider unavailable.
-   * A reference with the form of a credential (`hasCredentialForm`) is stored
-   * but resolves no key: `providerKeySource` reads neither the store nor the
-   * launch environment under it and logs a warning that omits it.
+   * A value outside the credential reference grammar or with the form of a
+   * credential (`hasCredentialForm`) is refused (`providerKeyRefCheck`): a
+   * settings write fails, a composition entry fails to load, and a stored
+   * section is ignored: at startup the composition entry applies, after an
+   * external edit the last good section.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/search` is appended. Defaults to the public API. */
@@ -80,8 +82,11 @@ const DEFAULT_API_KEY_ENV = 'EXA_API_KEY'
  * change is in force at the next call without re-registering.
  * @param ctx - the plugin context.
  * @param config - the composition entry, which becomes the section's `base` layer.
+ * @throws Error when `config.apiKeyEnv` is not a usable credential reference name.
  */
 export function apply(ctx: Context, config: Config): void {
+  const assertKeyRef = providerKeyRefCheck('web-search-exa')
+  assertKeyRef(config)
   let source: () => Config = () => config
   const key = providerKeySource(ctx, {
     plugin: 'web-search-exa',
@@ -103,6 +108,7 @@ export function apply(ctx: Context, config: Config): void {
     { provider: EXA_PROVIDER_ID, displayName: 'Exa', settingsNs: NS, settingsPath: [] },
   ])
   installSettingsSection(ctx, NS, Config, config, {
+    validate: assertKeyRef,
     setSource: (current) => {
       source = current
     },

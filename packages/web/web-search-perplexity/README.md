@@ -9,7 +9,7 @@ This is an **implementation** package: it registers a provider into `ctx.web`, i
 | Key | Default | Meaning |
 |---|---|---|
 | `apiKey` | (unset) | Perplexity API key inlined in the composition. Set, it wins over every other source; unset, the key resolves through `apiKeyEnv`. The field is `role('secret')`: a redacted settings read omits its value from every layer and reports only whether it is set. |
-| `apiKeyEnv` | `PERPLEXITY_API_KEY` | Credential reference the key resolves through: the managed credential store first, then every launch-environment layer. An empty result makes the provider unavailable. A reference with the form of a credential is stored but resolves no key, as the [provider helpers](../web/README.md#provider-helpers) describe. |
+| `apiKeyEnv` | `PERPLEXITY_API_KEY` | Credential reference the key resolves through: the managed credential store first, then every launch-environment layer. An empty result makes the provider unavailable. A value outside the reference grammar or with the form of a credential is refused without being quoted: a settings write fails, a composition entry fails to load, and a stored section is ignored, as the [provider helpers](../web/README.md#provider-helpers) describe. |
 | `baseURL` | `https://api.perplexity.ai` | Endpoint base; `/chat/completions` is appended. An unparseable value makes the provider unavailable. |
 | `model` | `sonar` | Search model name. |
 | `maxTokens` | `1024` | Upper bound on generated answer tokens (`max_tokens`). Must be a positive integer. |

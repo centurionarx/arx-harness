@@ -41,6 +41,35 @@ export interface ProviderKeySource {
   refresh(): void
 }
 
+/** The configuration field that names a search provider's credential reference. */
+export interface ProviderKeyRefSection {
+  /** The credential reference the key resolves through; `undefined` when unset. */
+  readonly apiKeyEnv?: string
+}
+
+/**
+ * Build the check that refuses a configured `apiKeyEnv` a provider must not
+ * hold: one outside the seam's grammar, which names no stored credential, or
+ * one with the form of a credential (`hasCredentialForm`), which is the
+ * credential typed where its name belongs. A provider calls the check on its
+ * composition entry at load and passes it as its settings section's
+ * `validate`, so a write is refused, a composition entry fails to load, and a
+ * stored section is ignored. The message omits the value, because it may be
+ * the credential.
+ * @param plugin - the provider plugin's registered name, which prefixes the message.
+ * @returns a check that throws an Error when `apiKeyEnv` is set and `isUsableCredentialRefName` refuses it.
+ */
+export function providerKeyRefCheck(plugin: string): (section: ProviderKeyRefSection) => void {
+  return (section) => {
+    if (section.apiKeyEnv === undefined || isUsableCredentialRefName(section.apiKeyEnv)) return
+    throw new Error(
+      `${plugin}: apiKeyEnv must be a credential reference name, not the credential itself: letters, digits, and`
+      + ' underscores, not starting with a digit, and without the form of a credential, which a name in one letter'
+      + ' case with underscores between words shorter than 32 characters never has; the value is omitted',
+    )
+  }
+}
+
 /**
  * Bind a provider's key to the credential seam and the launch environment.
  * The store is re-read at once, on every `refresh()`, and whenever a

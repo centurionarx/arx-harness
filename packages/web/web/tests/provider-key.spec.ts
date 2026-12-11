@@ -7,7 +7,7 @@ import type {
   CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordEntry, CredentialRecordInfo, CredentialRef,
   ResolvedCredential,
 } from '@arx-ai/arx-credentials'
-import { providerKeySource } from '@arx-ai/arx-web'
+import { providerKeyRefCheck, providerKeySource } from '@arx-ai/arx-web'
 
 class MemoryCredentials extends CredentialProvider {
   readonly store = new Map<string, string>()
@@ -354,5 +354,27 @@ describe('providerKeySource', () => {
     await credentials!.set(credentialRef(ENV), 'late')
     await settle()
     expect(credentials!.resolves).toBe(asked)
+  })
+})
+
+describe('providerKeyRefCheck', () => {
+  const check = providerKeyRefCheck('search-x')
+
+  it('accepts an unset field and a usable reference name', () => {
+    expect(() => { check({}) }).not.toThrow()
+    for (const name of ['EXA_API_KEY', 'exa_api_key', 'MYCOMPANYINTERNALGATEWAY2_API_KEY']) {
+      expect(() => { check({ apiKeyEnv: name }) }).not.toThrow()
+    }
+  })
+
+  it('refuses a value outside the grammar or with the form of a credential, naming the plugin and the field without the value', () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    for (const pasted of ['', 'sk-fixture-private-value', `gsk_${'fixtureValue0'.repeat(4)}`, `hf_${'fixtureValue'.repeat(3).slice(0, 34)}`]) {
+      expect(() => { check({ apiKeyEnv: pasted }) }).toThrow(new Error(
+        'search-x: apiKeyEnv must be a credential reference name, not the credential itself: letters, digits, and'
+        + ' underscores, not starting with a digit, and without the form of a credential, which a name in one letter'
+        + ' case with underscores between words shorter than 32 characters never has; the value is omitted',
+      ))
+    }
   })
 })
