@@ -12,9 +12,11 @@ A resource sampler on the hosted runner (four cores, 16 GiB) recorded one window
 
 ## Decision
 
-The `windows-native` job in [ci.yml](../../../../.github/workflows/ci.yml) runs a step before installing dependencies that installs the current Defender definitions with `MpCmdRun.exe -SignatureUpdate` and stops and disables `StorSvc`. Windows Update then has no definition package to install during the gates, and the Storage Service does not run its maintenance. Each action that fails writes a warning and leaves the job running, because a failure only restores the earlier timing. The update takes about 45 seconds.
+On the hosted runner, the `windows-native` job in [ci.yml](../../../../.github/workflows/ci.yml) runs a step before installing dependencies that installs the current Defender definitions with `MpCmdRun.exe -SignatureUpdate` and stops and disables `StorSvc`. Windows Update then has no definition package to install during the gates, and the Storage Service does not run its maintenance. The step has a five-minute limit, warns about each action that fails, and cannot fail the job, because a failure only restores the earlier timing. The update takes about 45 seconds.
 
-The job also starts [windows-resource-sampler.ps1](../../../../scripts/windows-resource-sampler.ps1) before the gate inventory and prints its samples afterwards: CPU, run queue, available and committed memory, paging, disk time and queue, the six busiest processes with the services of each `svchost`, and the running scheduled tasks whenever the disk queue reaches 4. A later timeout can then be checked against the machine state without another diagnostic run.
+The job also starts [windows-resource-sampler.ps1](../../../../scripts/windows-resource-sampler.ps1) before the gate inventory, and a step that runs after the gates whatever their result stops it and prints its samples: CPU, run queue, available and committed memory, paging, disk time and queue, the six busiest processes with the services of each `svchost`, and the running scheduled tasks whenever the disk queue reaches 4. A later timeout can then be checked against the machine state without another diagnostic run. Neither sampler step can fail the job.
+
+The job-level `ARX_WINDOWS_POOL` value selects these steps. Under `ARX_CI_FAILOVER_WINDOWS=selfhosted` the job runs on the shared persistent machine of the in-house pool, where disabling a service would outlast the job and the sampler would measure every runner on the machine, so the three steps are skipped there.
 
 ## Alternatives considered
 
@@ -28,6 +30,6 @@ The job also starts [windows-resource-sampler.ps1](../../../../scripts/windows-r
 
 ## Consequences
 
-The job runs about 45 seconds longer before the gates. Timing-sensitive cases no longer share the disk with the definition installation and the Storage Service maintenance. The job log grows by one sample line every five seconds of the gate inventory.
+The job runs about 45 seconds longer before the gates. Timing-sensitive cases no longer share the disk with the definition installation and the Storage Service maintenance. The job log grows by one sample line about every six seconds of the gate inventory.
 
 The step targets the two tasks the sampler observed. If another boot-time task saturates the disk, the printed samples name the process and the running scheduled tasks at that moment.
