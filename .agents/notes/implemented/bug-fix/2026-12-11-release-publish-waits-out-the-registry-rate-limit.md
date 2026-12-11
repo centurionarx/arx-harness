@@ -8,11 +8,13 @@ The first npm publication of the `@arx-ai` scope created 3 native packages, 9 ve
 
 ## Decision
 
-**`E429` is classified apart from the short transient failures and is waited out against a per-run budget.** `classifyPublishFailure` returns `rate-limited` for `E429`, `transient` for the codes that answer an uncommitted write, and `rejected` otherwise. A rate-limited write sleeps `--rate-limit-wait-minutes` and retries without consuming one of the four transient attempts. `RateLimitBudget` charges every wait in the run against `--rate-limit-budget-minutes`; when the next wait would pass the budget, the run fails with the counts published and skipped so far and states that a new dispatch skips published versions. Both options are required whole minutes, and the wait may not exceed the budget. `release-publish.yml` and `release-vendor-publish.yml` pass 15 and 300 and set the publish job's `timeout-minutes: 360` explicitly, so the budget stays inside the job limit with time left for setup.
+**`E429` is classified apart from the short transient failures and is waited out until a per-run deadline.** `classifyPublishFailure` returns `rate-limited` for `E429`, `transient` for the codes that answer an uncommitted write, and `rejected` otherwise. A rate-limited write sleeps `--rate-limit-wait-minutes` and retries without consuming one of the four transient attempts. `RateLimitDeadline` counts wall-clock time from the start of the run, so registry reads, rejected attempts, and publishes use it up as well as the waits. When the next wait would end after `--rate-limit-deadline-minutes`, the run fails with the counts published and skipped so far and states that a new dispatch skips published versions. Both options are required whole minutes, and the wait may not exceed the deadline. `release-publish.yml` and `release-vendor-publish.yml` pass 15 and 240 and set the publish job's `timeout-minutes: 360` explicitly; 360 minutes is the hosted-runner maximum, and the remaining 120 minutes cover setup and the publishes that follow the last wait, about seven seconds per package.
 
 ## Alternatives considered
 
 **Keep exponential backoff with more attempts.** Doubling from 2 seconds needs about 13 attempts to reach a two-hour wait and spends most of them inside the window. A fixed wait checks the registry at a predictable interval and makes the total cost readable from the two options.
+
+**Bound the summed waits instead of wall-clock time.** Each rejected attempt takes about a minute because npm retries internally, and the publishes between waits take time too, so a sum of waits does not bound the job's duration. The job would reach the 360-minute runner limit and be cancelled during an `npm publish`, without the message that says how far the run got.
 
 **Read `Retry-After`.** `npm publish` does not print the response headers, so the script would need its own registry client to read them. The publish path stays on the npm CLI, which owns authentication and the tarball upload.
 
@@ -22,7 +24,8 @@ The first npm publication of the `@arx-ai` scope created 3 native packages, 9 ve
 
 ## Consequences
 
-- One dispatch can publish a family larger than one rate-limit window, for up to 300 minutes of waiting.
-- A run that reaches the budget fails with a message that names how far it got; dispatching again resumes from the first unpublished version.
-- A publish job can occupy a runner for up to six hours while it waits.
-- A permanent `E429`, such as a blocked account, now fails after 300 minutes instead of four.
+- One dispatch can publish a family larger than one rate-limit window, waiting for up to 240 minutes.
+- A run that reaches the deadline fails with a message that names how far it got; dispatching again resumes from the first unpublished version.
+- A waiting arx publish holds the `Release-publish` concurrency group that the vendor publish shares, so a vendor dispatch waits for it, and GitHub keeps only one pending run per group: a third dispatch cancels the pending one.
+- A permanent `E429`, such as a blocked account, now fails after up to 240 minutes instead of four.
+- An `npm view` answered with `E429` still fails the run at once; the registry reads were not rate limited in the observed incident.

@@ -129,6 +129,7 @@ jobs:
       - name: Publish tarballs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # The registry rate-limits new packages per account; the wait budget
-        # stays inside the job's 360-minute limit with time left for setup.
-        run: pnpm run release:publish --family arx --from dist/npm --rate-limit-wait-minutes 15 --rate-limit-budget-minutes 300
+        # The registry rate-limits new packages per account. Waits end within
+        # 240 minutes of the step's start, leaving the rest of the job's
+        # 360-minute limit for setup and the publishes after the last wait.
+        run: pnpm run release:publish --family arx --from dist/npm --rate-limit-wait-minutes 15 --rate-limit-deadline-minutes 240
