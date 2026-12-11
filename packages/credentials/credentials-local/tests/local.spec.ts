@@ -246,7 +246,8 @@ describe('document validation', () => {
     ['a future version', 'version: 2\nrefs: {}\n', /this build reads version 1/],
     ['an unknown top-level key', 'version: 1\nsecrets: {}\n', /unknown top-level key "secrets"/],
     ['a non-mapping refs section', 'version: 1\nrefs: nope\n', /"refs" .* must be a mapping/],
-    ['a key that is not a POSIX identifier', 'version: 1\nrefs:\n  not-a-ref: value\n', /credential ref/],
+    ['a key that is not a POSIX identifier', 'version: 1\nrefs:\n  not-a-ref: value\n',
+      /a key of the "refs" section in .* is not a credential reference name/],
     ['a non-string value', 'version: 1\nrefs:\n  ARX_CRED_TEST: 123\n', /must be a string/],
     ['an empty value', 'version: 1\nrefs:\n  ARX_CRED_TEST: ""\n', /is empty/],
     ['a record key that is not scoped', 'version: 1\nrecords:\n  codex:\n    kind: grant\n    payload: 1\n',
@@ -271,6 +272,10 @@ describe('document validation', () => {
       + '    env: nope\n', /non-mapping env/],
     ['an api-key record env value that is empty', 'version: 1\nrecords:\n  llm-pi-ai/acme:\n    kind: api-key\n'
       + '    env:\n      AWS_PROFILE: ""\n', /env "AWS_PROFILE" .* must be a non-empty string/],
+    // The message names the record and the file and omits the name, which can
+    // be a credential typed where the name belongs.
+    ['an api-key record env name that is not a POSIX identifier', 'version: 1\nrecords:\n  llm-pi-ai/acme:\n    kind: api-key\n'
+      + '    env:\n      not-a-name: value\n', /^(?!.*not-a-name).*env name of record "llm-pi-ai\/acme" in .* is not a credential reference name/s],
     ['duplicate keys', 'version: 1\nrefs:\n  ARX_CRED_TEST: one\n  ARX_CRED_TEST: two\n', /invalid document/],
     ['malformed yaml', 'ARX_CRED_TEST: "unterminated\n', /invalid document/],
   ])('fails boot on %s', async (_case, text, message) => {

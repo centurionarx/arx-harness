@@ -16,7 +16,7 @@
 
 import type { CacheRetention, ChatTemplateKwargValue, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
 import z from '@arx-ai/schemastery'
-import { credentialRef, isCredentialRefName } from '@arx-ai/arx-credentials'
+import { credentialRef, hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
 import type { CredentialRef } from '@arx-ai/arx-credentials'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import { resolveRetryPolicy, RetryPolicySchema } from '@arx-ai/arx-llm'
@@ -433,11 +433,15 @@ function resolveProfile(provider: string, source: PiAiProviderProfile): Resolved
   const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source
   // Refused here without the value: a credential pasted where its reference
   // name belongs would otherwise be quoted by the reference grammar's own
-  // error, and this failure reaches the log for a stored profile.
-  if (apiKeyEnv !== undefined && !isCredentialRefName(apiKeyEnv)) {
+  // error, and this failure reaches the log for a stored profile. A value
+  // inside the grammar with the form of a credential is refused as well: as a
+  // reference it would be quoted by the missing-credential error of every
+  // request to the route.
+  if (apiKeyEnv !== undefined && (!isCredentialRefName(apiKeyEnv) || hasCredentialForm(apiKeyEnv))) {
     throw new Error(
       `llm-pi-ai: provider "${provider}" apiKeyEnv must be a credential reference name (letters, digits, and`
-      + ' underscores, not starting with a digit), not the credential itself',
+      + ' underscores, not starting with a digit, with no long run of mixed letters and digits), not the'
+      + ' credential itself',
     )
   }
   return {

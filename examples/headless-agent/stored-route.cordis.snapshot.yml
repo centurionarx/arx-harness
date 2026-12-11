@@ -2,8 +2,9 @@
 # every route comes from the `llm-pi-ai` section of the isolated run home's
 # settings document. The snapshot scenario stores a declared route beside a
 # catalog route that fails, once through an override naming a model the
-# installed catalog does not describe and once through a field of the wrong
-# type, and pins that the declared route still answers the prompt.
+# installed catalog does not describe, once through a field of the wrong type,
+# and once through a credential typed as the route's reference name, and pins
+# that the declared route still answers the prompt.
 - id: base
   name: '@arx-ai/cordis-plugin-include'
   config:

@@ -585,6 +585,11 @@ describe('headless stream-json snapshots', () => {
     ['cannot be served', ['      modelOverrides:', '        retired-model:', '          contextWindow: 100000']],
     // What a hand edit leaves behind: a number field holding a word.
     ['has a field of the wrong type', ['      defaultContextWindow: big']],
+    // What a paste into the wrong field leaves behind: the credential where
+    // its reference name belongs, in a format that fits the reference-name
+    // grammar. Assembled at run time so that no literal here has the form of
+    // a real token.
+    ['holds a credential as its apiKeyEnv', [`      apiKeyEnv: gsk_${'fixtureValue0'.repeat(4)}`]],
   ])('answers through a valid stored route while another stored route %s', async (_defect, openaiProfile) => {
     // One expected transcript serves both defects: the route the prompt is
     // sent to answers the same way whichever way the other stored route fails.

@@ -9,7 +9,7 @@
  */
 
 import type { Context } from '@arx-ai/cordis'
-import { credentialRef, isCredentialRefName } from '@arx-ai/arx-credentials'
+import { credentialRef, hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
 import { launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
 
 /** What a provider plugin hands {@link providerKeySource}. */
@@ -42,7 +42,9 @@ export interface ProviderKeySource {
  * Bind a provider's key to the credential seam and the launch environment.
  * The store is re-read at once, on every `refresh()`, and whenever a
  * credential is written under the watched reference; a reference outside the
- * seam's grammar can never have been stored, so it skips the store. Subscribed
+ * seam's grammar can never have been stored, so it skips the store, and so
+ * does one with the form of a credential, which keeps a credential typed as
+ * the reference out of the failure warning. Subscribed
  * through the plugin's own context, so it is disposed with the plugin.
  * @param ctx - the provider plugin's context.
  * @param options - where the inlined key and the reference come from.
@@ -53,7 +55,7 @@ export function providerKeySource(ctx: Context, options: ProviderKeyOptions): Pr
   const readStore = async (): Promise<void> => {
     const ref = options.ref()
     const credentials = ctx.get('credentials')
-    stored = credentials !== undefined && isCredentialRefName(ref)
+    stored = credentials !== undefined && isCredentialRefName(ref) && !hasCredentialForm(ref)
       ? (await credentials.resolve(credentialRef(ref)))?.value
       : undefined
   }

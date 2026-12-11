@@ -215,7 +215,23 @@ describe('llm-pi-ai real dormant composition', () => {
       '            off: null',
       '            high: high',
     ]
-    const { ctx, settingsPath } = await loadComposition(['llm-pi-ai:', '  providers:', ...servingRoute, ''].join('\n'))
+    // A route cannot hold both `modelOverrides` and `models`, so the dict
+    // inside a union under a `models` row sits on a second route.
+    const declaredRoute = [
+      '    fixture-declared:',
+      '      api: openai-completions',
+      `      baseURL: ${server.url}`,
+      '      defaultContextWindow: 1000',
+      '      defaultMaxTokens: 100',
+      '      models:',
+      '        - id: fixture-model',
+      '          reasoningEfforts:',
+      '            off: null',
+      '            high: high',
+    ]
+    const { ctx, settingsPath } = await loadComposition(
+      ['llm-pi-ai:', '  providers:', ...servingRoute, ...declaredRoute, ''].join('\n'),
+    )
     const errors: string[] = []
     vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args.join(' '))
@@ -223,13 +239,15 @@ describe('llm-pi-ai real dormant composition', () => {
     const first = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(first.message.content).toEqual([{ type: 'text', text: 'hello' }])
 
-    // An external edit that types one field of the serving route wrong, adds a
-    // valid route, and adds a route that never resolved. The section schema
-    // refuses the two wrong-typed routes; the rest of the edit applies.
+    // An external edit that types one field of each stored route wrong, adds
+    // a valid route, and adds a route that never resolved. The section schema
+    // refuses the three wrong-typed routes; the rest of the edit applies.
     await replaceDocument(settingsPath, [
       'llm-pi-ai:',
       '  providers:',
       ...servingRoute,
+      '      timeoutMs: soon',
+      ...declaredRoute,
       '      timeoutMs: soon',
       '    openai: {}',
       '    groq:',
@@ -237,7 +255,7 @@ describe('llm-pi-ai real dormant composition', () => {
       '',
     ])
     await vi.waitFor(() => {
-      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'fixture-declared', 'openai'])
     }, { timeout: 5000 })
     const second = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(second.message.content).toEqual([{ type: 'text', text: 'hello' }])
@@ -246,9 +264,11 @@ describe('llm-pi-ai real dormant composition', () => {
     // The watcher may publish one document more than once, and each
     // publication reports again, so the distinct diagnostics are compared.
     const reported = (): string[] => [...new Set(errors)]
-    expect(reported()).toHaveLength(2)
+    expect(reported()).toHaveLength(3)
     expect(reported()[0]).toContain('$.providers.deepseek $.providers.deepseek.timeoutMs keeps its last good value')
-    expect(reported()[1]).toContain('$.providers.groq $.providers.groq.defaultMaxTokens is left out')
+    expect(reported()[1])
+      .toContain('$.providers.fixture-declared $.providers.fixture-declared.timeoutMs keeps its last good value')
+    expect(reported()[2]).toContain('$.providers.groq $.providers.groq.defaultMaxTokens is left out')
     expect(errors.join(' ')).not.toMatch(/soon|many/)
 
     // The corrected document applies as stored.
@@ -256,7 +276,7 @@ describe('llm-pi-ai real dormant composition', () => {
     await vi.waitFor(() => {
       expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'groq'])
     }, { timeout: 5000 })
-    expect(reported()).toHaveLength(2)
+    expect(reported()).toHaveLength(3)
   })
 
   it('continues natively after max-token assembly drops a tool call, with pruned replay metadata', async () => {

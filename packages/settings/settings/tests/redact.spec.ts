@@ -90,8 +90,11 @@ describe('redactSecrets', () => {
     ])
   })
 
-  it('omits a credential reference that is not a reference name, in every container', () => {
-    const pasted = 'sk-fixture-private-value'
+  it.each([
+    ['outside the reference-name grammar', 'sk-fixture-private-value'],
+    // Assembled at run time so that no literal here has the form of a real token.
+    ['inside the grammar with the form of a credential', `gsk_${'fixtureValue0'.repeat(4)}`],
+  ])('omits a credential reference %s, in every container', (_label, pasted) => {
     const { value, secrets } = redactSecrets(Adapter as z<never>, {
       providers: {
         openai: { apiKeyEnv: pasted, baseURL: 'https://x' },
@@ -100,8 +103,8 @@ describe('redactSecrets', () => {
       fallbacks: [{ apiKeyEnv: pasted }, { apiKeyEnv: '' }],
       nested: {},
     })
-    // A well-formed name is not a secret and is returned. A value outside the
-    // grammar cannot name a credential, so it is left out like an undeclared key.
+    // A well-formed name is not a secret and is returned. A value that may be
+    // the credential itself is left out like an undeclared key.
     expect(value).toEqual({
       providers: { openai: { baseURL: 'https://x' }, anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY' } },
       fallbacks: [{}, {}],

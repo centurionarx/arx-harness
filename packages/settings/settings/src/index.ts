@@ -60,7 +60,9 @@ export interface SettingsRegisterOptions<T> {
    *
    * Throwing for a `stored` section keeps the namespace's last good value and
    * warns once the owner is registered, exactly as a schema failure does, so an
-   * externally edited document cannot strand a running owner. At registration
+   * externally edited document cannot strand a running owner. The warning says
+   * that the owner's validation refused the section and omits the thrown
+   * message, which may quote a stored credential. At registration
    * there is no last good value yet, so {@link invalidStored} decides. An owner
    * that can serve the valid part of a stored section returns for `stored` and
    * reports the rest itself; the section then commits like any valid one.
@@ -73,7 +75,8 @@ export interface SettingsRegisterOptions<T> {
    * registration. `reject`, the default, fails the registration itself, which
    * suits an owner that must not run over configuration it refuses. `base`
    * registers the namespace over the composition `base` alone and logs an
-   * error naming the namespace and, for a schema failure, the failing path;
+   * error naming the namespace and the failing path of a schema failure, or
+   * saying that the owner's validation refused the section;
    * later writes and document changes then resolve as for any registered
    * namespace, which is how the stored section gets corrected without a
    * restart. A `base` that fails by itself, judged as a `stored` value,
@@ -93,6 +96,14 @@ export interface SettingsRegisterOptions<T> {
    * failure outside every such entry, a `validate` failure, and every failure
    * of a write are judged for the whole section, as without this option. A
    * path that does not lead to a dict in the schema rejects the registration.
+   *
+   * A kept value is copied with `structuredClone` and resolved again with the
+   * rest of the section, which places two requirements on the entry schema.
+   * Its resolved value must resolve to itself: under a `transform` whose
+   * output it would change again, the kept value changes on every failing
+   * document. Its resolved value must also be data `structuredClone` can
+   * copy; a value it cannot copy, such as a function, fails the resolution of
+   * the whole section.
    */
   independentEntries?: readonly (readonly string[])[]
 }
@@ -134,7 +145,8 @@ export interface SettingsDescribeOptions {
    * value-free errors; an incompatible stored `user` layer is described without
    * the independent entries the last stored resolution set aside, and omitted
    * from the descriptor when it is incompatible even then. A `credential-ref`
-   * string outside the reference-name grammar is omitted from every layer.
+   * string outside the reference-name grammar, or inside it with the form of a
+   * credential, is omitted from every layer.
    * Every wire consumer MUST enable this; verbatim descriptors are for trusted
    * same-process callers only.
    */
@@ -359,6 +371,29 @@ function schemaFailurePath(error: unknown): string | undefined {
     (prefix, segment) => typeof segment === 'string' ? `${prefix}.${segment}` : `${prefix}[${String(segment)}]`,
     '$',
   )
+}
+
+/**
+ * An owner `validate` failure of a stored section. A report recognizes it to
+ * say which check refused the section without the owner's message, which may
+ * quote a stored credential. `cause` holds what the owner threw.
+ */
+class StoredSectionRefusal extends Error {
+  constructor(cause: unknown) {
+    super('settings: the owner\'s validation refused the stored section', { cause })
+  }
+}
+
+/**
+ * Where a stored section failed, as the tail of a log line: the path of a
+ * schema failure or the owner's check, never a failure message.
+ * @param error - the failure a stored resolution threw.
+ * @returns the text to append, empty for any other failure.
+ */
+function storedFailureSite(error: unknown): string {
+  if (error instanceof StoredSectionRefusal) return ' (refused by its owner\'s validation)'
+  const path = schemaFailurePath(error)
+  return path === undefined ? '' : ` at ${path}`
 }
 
 /**
@@ -860,12 +895,11 @@ export abstract class SettingsProvider extends Service {
         registration.setAside = resolution.setAside
         next = deepFreeze(resolution.value)
       } catch (error) {
-        // Only the path: schema and owner validation errors may quote credentials.
-        const path = schemaFailurePath(error)
+        // Only where it failed: schema and owner validation errors may quote credentials.
         this.ctx.logger.warn(
           'settings: keeping last good "%s" after invalid stored section%s',
           registration.ns,
-          path === undefined ? '' : ` at ${path}`,
+          storedFailureSite(error),
         )
         registration.setAside = []
         continue
@@ -914,7 +948,9 @@ export abstract class SettingsProvider extends Service {
    *   the value its entries resolved to before, and the diagnostic wording for
    *   an entry that keeps that value.
    * @returns the resolved value and the paths of the entries set aside.
-   * @throws the schema or `validate` failure of a section that fails outside every independent entry.
+   * @throws the schema failure of a section that fails outside every
+   *   independent entry, or a {@link StoredSectionRefusal} holding the owner's
+   *   `validate` failure.
    */
   private resolveStored<T>(
     ns: SettingsNamespace,
@@ -949,8 +985,8 @@ export abstract class SettingsProvider extends Service {
           kept: before !== undefined,
         })
         // `failingEntry` found the entry inside the candidate, so it is an object.
-        // The previous value is a detached copy: it is frozen once published,
-        // and a dict resolver writes into the object it resolves.
+        // The entry is set to a copy of the previous value: the published
+        // value is frozen, and a dict resolver writes into the object it resolves.
         candidate = applyPathOp(candidate as Record<string, unknown>, before === undefined
           ? { op: 'unset', path: entry }
           : { op: 'set', path: entry, value: structuredClone(before) })
@@ -958,7 +994,11 @@ export abstract class SettingsProvider extends Service {
     }
     // Before any entry is reported: a refusal here is judged for the whole
     // section, and the caller reports that instead.
-    options.validate?.(value, 'stored')
+    try {
+      options.validate?.(value, 'stored')
+    } catch (error) {
+      throw new StoredSectionRefusal(error)
+    }
     for (const { entry, failed, kept } of setAside.values()) {
       // Only paths: a schema message quotes the rejected value.
       this.ctx.logger.error(
@@ -994,17 +1034,17 @@ export abstract class SettingsProvider extends Service {
         kept: 'resolves from its composition defaults',
       })
     } catch (error) {
-      if (options?.invalidStored !== 'base') throw error
+      // The registering owner receives its own failure, not the wrapper.
+      if (options?.invalidStored !== 'base') throw error instanceof StoredSectionRefusal ? error.cause : error
       // The composition layer must resolve by itself: when it does not, the
       // stored section is not what is wrong, and this throws that failure.
       const value = this.resolve(schema, options.base, undefined, 'stored', options.validate)
-      // Only the path: schema and owner messages may quote a stored credential.
-      const path = schemaFailurePath(error)
+      // Only where it failed: schema and owner messages may quote a stored credential.
       this.ctx.logger.error(
         'settings: the stored "%s" section is invalid%s and is ignored until a write or a document change corrects it;'
         + ' the namespace resolves from its composition defaults',
         ns,
-        path === undefined ? '' : ` at ${path}`,
+        storedFailureSite(error),
       )
       return { value, setAside: [] }
     }

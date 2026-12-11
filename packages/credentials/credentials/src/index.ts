@@ -47,6 +47,42 @@ export function isCredentialRefName(value: string): boolean {
   return REF_PATTERN.test(value)
 }
 
+/** Shortest unbroken run of letters and digits that is refused whatever its letter case. */
+const CREDENTIAL_RUN_LENGTH = 32
+
+/** Shortest unbroken run of letters and digits that is refused when it mixes upper and lower case. */
+const CREDENTIAL_MIXED_RUN_LENGTH = 20
+
+function mixesLetterCase(text: string): boolean {
+  return /[a-z]/.test(text) && /[A-Z]/.test(text)
+}
+
+/**
+ * Whether a string has the form of a credential rather than of a reference
+ * name. Common key formats use only letters, digits, and underscores, so a
+ * credential typed where its reference name belongs can pass
+ * {@link isCredentialRefName}; a consumer that would display, log, or resolve
+ * such a field asks this as well and treats a match as the credential itself.
+ *
+ * A string matches when a run of letters and digits between underscores
+ * contains a digit and is either 32 characters or longer, or 20 characters or
+ * longer with both letter cases; or when the whole string is 32 characters or
+ * longer and contains a digit and both letter cases, which covers a token
+ * whose alphabet includes the underscore. Environment-variable names are made
+ * of short words, so they do not match. The check is a heuristic with known
+ * misses: a token shorter than 32 characters with no digit, and an identifier
+ * in one letter case shorter than 32 characters, read as names.
+ * @param value - candidate reference.
+ * @returns true when the string has the form of a credential.
+ */
+export function hasCredentialForm(value: string): boolean {
+  if (value.length >= CREDENTIAL_RUN_LENGTH && /[0-9]/.test(value) && mixesLetterCase(value)) return true
+  return value.split('_').some(run => /[0-9]/.test(run) && (
+    run.length >= CREDENTIAL_RUN_LENGTH
+    || (run.length >= CREDENTIAL_MIXED_RUN_LENGTH && mixesLetterCase(run))
+  ))
+}
+
 /**
  * Whether a raw string could be a {@link credentialKey} segment at all.
  * Consumers whose addressing units come from somewhere else — a settings dict

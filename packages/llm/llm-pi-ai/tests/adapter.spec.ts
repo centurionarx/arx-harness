@@ -878,6 +878,15 @@ describe('provider profile lifecycle', () => {
     expect(() => resolveProfiles({ openai: { apiKeyEnv: 'not-a-var!' } }))
       .toThrow('provider "openai" apiKeyEnv must be a credential reference name')
     expect(() => resolveProfiles({ openai: { apiKeyEnv: 'not-a-var!' } })).not.toThrow(/not-a-var/)
+    // A value inside the grammar with the form of a credential is refused the
+    // same way; a name made of short words, in either letter case, resolves.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    expect(() => resolveProfiles({ openai: { apiKeyEnv: pasted } }))
+      .toThrow('provider "openai" apiKeyEnv must be a credential reference name')
+    expect(() => resolveProfiles({ openai: { apiKeyEnv: pasted } })).not.toThrow(/fixtureValue0/)
+    for (const name of ['OPENAI_API_KEY', 'openai_api_key', 'MYCOMPANYINTERNALGATEWAY2_API_KEY']) {
+      expect(resolveProfiles({ openai: { apiKeyEnv: name } }).get('openai')?.apiKeyEnv).toBe(name)
+    }
     expect(() => resolveProfiles({ openai: { maxRequestImageBytes: 0 } })).toThrow(/maxRequestImageBytes/)
     expect(resolveProfiles({ openai: {} }).get('openai')?.maxRequestImageBytes)
       .toBe(DEFAULT_MAX_REQUEST_IMAGE_BYTES)

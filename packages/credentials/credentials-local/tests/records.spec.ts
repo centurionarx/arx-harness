@@ -327,7 +327,7 @@ describe('record mutation', () => {
     await expect(put(ctx, CODEX, { kind: 'api-key', key: '' }))
       .rejects.toThrow(/empty key/)
     await expect(put(ctx, CODEX, { kind: 'api-key', env: { 'not a name': 'value' } }))
-      .rejects.toThrow(/must match/)
+      .rejects.toThrow('an env name of record "llm-pi-ai/openai-codex" is not a credential reference name')
     await expect(put(ctx, CODEX, { kind: 'api-key', env: { AWS_REGION: '' } }))
       .rejects.toThrow(/non-empty string/)
     expect(await ctx.credentials.readRecord(CODEX)).toBeUndefined()

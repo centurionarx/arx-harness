@@ -140,6 +140,19 @@ describe('providerKeySource', () => {
     expect(key.current()).toBe('')
   })
 
+  it('never asks the store about a reference with the form of a credential, so a store failure cannot log it', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const { ctx, credentials } = await bench({})
+    credentials!.failWith = new Error('store offline')
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => pasted })
+    await settle()
+    expect(credentials!.resolves).toBe(0)
+    expect(warn).not.toHaveBeenCalled()
+    expect(key.current()).toBe('')
+  })
+
   it('warns and lets the environment answer while the store fails', async () => {
     process.env[ENV] = 'from-env'
     const { ctx, credentials } = await bench({})
