@@ -143,6 +143,7 @@ const originalEnv = process.env[ENV]
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   if (originalEnv === undefined) Reflect.deleteProperty(process.env, ENV)
   else process.env[ENV] = originalEnv
 })
@@ -245,9 +246,46 @@ describe('web-search-exa settings section', () => {
     expect(describe()?.value).toEqual({ baseURL: 'https://composed.test' })
     expect(describe()?.user).toEqual({})
     expect(JSON.stringify(describe())).not.toContain(pasted)
+    // A value inside the reference grammar with the form of a credential is
+    // omitted as well. Assembled at run time so that no literal here has the
+    // form of a real token.
+    const formed = `gsk_${'fixtureValue0'.repeat(4)}`
+    await bench.ctx.settings.update(NS, { apiKeyEnv: formed })
+    expect(describe()?.value).toEqual({ baseURL: 'https://composed.test' })
+    expect(describe()?.user).toEqual({})
+    expect(JSON.stringify(describe())).not.toContain(formed)
     // A reference name is not a secret and is still described.
     await bench.ctx.settings.update(NS, { apiKeyEnv: 'ALT_KEY' })
     expect(describe()?.user).toEqual({ apiKeyEnv: 'ALT_KEY' })
+  })
+
+  it('stores a reference with the form of a credential, resolves no key through it, and warns once without it', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const formed = `gsk_${'fixtureValue0'.repeat(4)}`
+    vi.stubEnv(formed, 'from-env')
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime)
+    await ctx.plugin(MemoryCredentials).await()
+    const credentials = ctx.get('credentials') as MemoryCredentials
+    credentials.store.set(formed, 'from-store')
+    await ctx.plugin(MemorySettings).await()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    // The composition entry holds the value, so the key source is refreshed
+    // when the plugin binds it and again when the settings section attaches.
+    await ctx.plugin(plugin, { apiKeyEnv: formed }).await()
+    await settle()
+    expect(credentials.resolves).toBe(0)
+    expect(ctx.web.listSearchProviders()).toEqual([{ id: 'exa', available: false }])
+    const unused = (): unknown[][] => warn.mock.calls.filter(call => String(call[0]).includes('is not used'))
+    expect(unused()).toEqual([[expect.stringContaining(
+      'web-search-exa: the configured credential reference has the form of a credential and is not used',
+    )]])
+    // A settings write of such a value is stored, not refused, and does not warn again.
+    await ctx.settings.update(NS, { apiKeyEnv: formed })
+    await settle()
+    expect(ctx.settings.get(NS)).toEqual({ apiKeyEnv: formed })
+    expect(unused()).toHaveLength(1)
+    expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain(formed)
   })
 
   it('keeps an inlined key out of a redacted settings read and reports its slot', async () => {

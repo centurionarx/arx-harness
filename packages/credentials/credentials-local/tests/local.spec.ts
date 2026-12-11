@@ -243,22 +243,32 @@ describe('document validation', () => {
     ['the flat layout with a non-string key', '1: a\n', /pre-release flat layout/],
     ['the flat layout under document directives', '%YAML 1.2\n---\nARX_CRED_TEST: a\n',
       /pre-release flat layout/],
-    ['a future version', 'version: 2\nrefs: {}\n', /this build reads version 1/],
-    ['an unknown top-level key', 'version: 1\nsecrets: {}\n', /unknown top-level key "secrets"/],
+    ['a future version', 'version: 2\nrefs: {}\n', /declares version 2; this build reads version 1/],
+    ['a version that is a string', 'version: sk-fixture-private-value\n',
+      /^(?!.*sk-fixture).*declares a version that is not an integer; this build reads version 1/s],
+    ['a version that is a sequence', 'version: [sk-fixture-private-value]\n',
+      /^(?!.*sk-fixture).*declares a version that is not an integer; this build reads version 1/s],
+    ['a version that is a number outside the safe integers', `version: ${'12345678'.repeat(4)}\n`,
+      /^(?!.*1\.234).*declares a version that is not an integer; this build reads version 1/s],
+    ['an unknown top-level key', 'version: 1\nsecrets: {}\n',
+      /has an unknown top-level key, "secrets"; its top-level keys are version, refs, records/],
     ['a non-mapping refs section', 'version: 1\nrefs: nope\n', /"refs" .* must be a mapping/],
     ['a key that is not a POSIX identifier', 'version: 1\nrefs:\n  not-a-ref: value\n',
       /^(?!.*not-a-ref).*a key of the "refs" section in .* is not a credential reference name/s],
     ['a non-string value', 'version: 1\nrefs:\n  ARX_CRED_TEST: 123\n', /must be a string/],
     ['an empty value', 'version: 1\nrefs:\n  ARX_CRED_TEST: ""\n', /is empty/],
-    ['a record key that is not scoped', 'version: 1\nrecords:\n  codex:\n    kind: grant\n    payload: 1\n',
-      /must be "<scope>\/<id>"/],
+    ['a record key that is not scoped', 'version: 1\nrecords:\n  zz-unscoped:\n    kind: grant\n    payload: 1\n',
+      /^(?!.*zz-unscoped).*a key of the "records" section in .* is not "<scope>\/<id>", where each segment is a lowercase letter/s],
+    ['a record key with a segment outside the grammar',
+      'version: 1\nrecords:\n  llm-pi-ai/sk_Fixture:\n    kind: grant\n    payload: 1\n',
+      /^(?!.*sk_Fixture).*a key of the "records" section in .* the key is omitted because it may be a credential/s],
     ['a record that is not a mapping', 'version: 1\nrecords:\n  llm-pi-ai/codex: token\n',
       /record "llm-pi-ai\/codex" .* must be a mapping/],
     ['a record with no kind', 'version: 1\nrecords:\n  llm-pi-ai/codex:\n    payload: 1\n', /has no kind/],
-    ['a record with an unknown kind', 'version: 1\nrecords:\n  llm-pi-ai/codex:\n    kind: token\n',
-      /unknown kind "token"/],
+    ['a record with an unknown kind', 'version: 1\nrecords:\n  llm-pi-ai/codex:\n    kind: zz-unknown\n',
+      /^(?!.*zz-unknown).*record "llm-pi-ai\/codex" in .* has an unknown kind; the kinds are api-key and grant/s],
     ['a record with an unknown field', 'version: 1\nrecords:\n  llm-pi-ai/codex:\n    kind: grant\n'
-      + '    payload: 1\n    extra: 2\n', /unknown field "extra"/],
+      + '    payload: 1\n    extra: 2\n', /has an unknown field, "extra"; its fields are kind, payload/],
     ['a grant with no payload', 'version: 1\nrecords:\n  llm-pi-ai/codex:\n    kind: grant\n', /has no payload/],
     // YAML spells values JSON has none for. The seam promises an owner its
     // payload comes back exactly as written, which a lossy round trip breaks.
@@ -303,6 +313,43 @@ describe('document validation', () => {
     const text = (failure as Error).message
     expect(text).toMatch(message)
     expect(text).toContain('a name omitted because it has the form of a credential')
+    expect(text).not.toContain(pasted)
+  })
+
+  it.each([
+    // Assembled at run time so that no literal here has the form of a real token.
+    ['inside the reference grammar with the form of a credential', `gsk_${'fixtureValue0'.repeat(4)}`],
+    ['outside the reference grammar and without that form', 'sk-fixture-private-value'],
+  ])('omits an unknown top-level key %s', async (_case, pasted) => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, `version: 1\n${pasted}: value\n`)
+    const failure = await new Context().plugin(LocalCredentialProvider, { path, watch: false })
+      .then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const text = (failure as Error).message
+    expect(text).toContain(
+      'has an unknown top-level key, omitted because it may be a credential; its top-level keys are version, refs,'
+      + ' records',
+    )
+    expect(text).not.toContain(pasted)
+  })
+
+  it.each([
+    // Assembled at run time so that no literal here has the form of a real token.
+    ['inside the reference grammar with the form of a credential', `gsk_${'fixtureValue0'.repeat(4)}`],
+    ['outside the reference grammar and without that form', 'sk-fixture-private-value'],
+  ])('omits an unknown record field %s', async (_case, pasted) => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, `version: 1\nrecords:\n  llm-pi-ai/codex:\n    kind: api-key\n    ${pasted}: 2\n`)
+    const failure = await new Context().plugin(LocalCredentialProvider, { path, watch: false })
+      .then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const text = (failure as Error).message
+    expect(text).toContain(
+      'has an unknown field, omitted because it may be a credential; its fields are kind, key, env',
+    )
     expect(text).not.toContain(pasted)
   })
 
