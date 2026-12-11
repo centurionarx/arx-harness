@@ -1432,6 +1432,43 @@ describe('workspace context request injection', () => {
     }
   })
 
+  it.each(['userGlobalMaxBytes', 'projectMaxBytes'] as const)(
+    'recomposes the baseline when only %s changes between resumes, although the rendered text still fits',
+    async (changed) => {
+      const root = await tempRepo()
+      const home = await tempRepo()
+      const originalCtx = new Context()
+      const resumedCtx = new Context()
+      try {
+        await mkdir(join(root, '.git'), { recursive: true })
+        await write(join(home, 'AGENTS.md'), 'global rule')
+        await write(join(root, 'AGENTS.md'), 'project rule')
+        await mountWorkspaceContext(originalCtx, { arxHome: home, ...bothLimits(65536) })
+        const original = stubAgent(root)
+        await composeBaselinePrefix(originalCtx, original)
+
+        await mountWorkspaceContext(resumedCtx, { arxHome: home, ...bothLimits(65536), [changed]: 32768 })
+        const resumed = stubAgent(root, [...original.session.events])
+        await composeBaselinePrefix(resumedCtx, resumed)
+
+        const baselines = baselineEvents(resumed)
+        expect(baselines).toHaveLength(2)
+        const replacement = baselines.at(-1)
+        expect(replacement?.type === 'user/message' ? blocksText(replacement.data.content) : '')
+          .toContain('replaces all earlier workspace instruction baselines')
+
+        const repeated = stubAgent(root, [...resumed.session.events])
+        await composeBaselinePrefix(resumedCtx, repeated)
+        expect(baselineEvents(repeated)).toHaveLength(2)
+      } finally {
+        await originalCtx.fiber.dispose()
+        await resumedCtx.fiber.dispose()
+        await rm(root, { recursive: true, force: true })
+        await rm(home, { recursive: true, force: true })
+      }
+    },
+  )
+
   it('recomposes the baseline when candidate precedence changes between resumes', async () => {
     const root = await tempRepo()
     const home = await tempRepo()
@@ -2621,6 +2658,40 @@ describe('workspace context request injection', () => {
       await composeBaselinePrefix(ctx, agent)
       expect(warn).toHaveBeenCalledTimes(2)
       expect(baselineEvents(agent)).toHaveLength(2)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dirname(root), { recursive: true, force: true })
+      await rm(dirname(home), { recursive: true, force: true })
+    }
+  })
+
+  it('warns again when the failing root marker moves to another path', async () => {
+    const root = join(await tempRepo(), 'virtual-repo')
+    const home = join(await tempRepo(), 'virtual-home')
+    const ctx = new Context()
+    try {
+      const cwd = join(root, 'pkg')
+      const first = join(cwd, '.git')
+      const second = join(root, '.git')
+      await ctx.plugin(RecordingFileSystem)
+      const fs = ctx.fs as RecordingFileSystem
+      fs.entries.set(join(cwd, 'AGENTS.md'), { type: 'file', content: 'cwd rule' })
+      fs.throwOnStat.add(first)
+      await ctx.plugin(workspaceContext, { arxHome: home, ...bothLimits(65536) })
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+      const agent = stubAgent(cwd)
+
+      await composeBaselinePrefix(ctx, agent)
+      await composeBaselinePrefix(ctx, agent)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls[0]?.[1]).toBe(first)
+
+      // The cwd marker now probes as absent, so the search walks up and fails on the next one.
+      fs.throwOnStat.delete(first)
+      fs.throwOnStat.add(second)
+      await composeBaselinePrefix(ctx, agent)
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(warn.mock.calls[1]?.[1]).toBe(second)
     } finally {
       await ctx.fiber.dispose()
       await rm(dirname(root), { recursive: true, force: true })

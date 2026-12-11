@@ -469,9 +469,10 @@ describe('terminal-bash pwsh startup readiness', () => {
   it('waits for the marker prompt when a cursor-positioned row break falls right before the prompt text', async () => {
     const { ctx, root, agent } = await harness('danger-full-access', timing, 'pwsh', {
       shellPath: process.execPath,
-      // On the measured Linux host PSReadLine moves to the next row by cursor
-      // positioning: the echo in a failed CI motd spans several 160-column
-      // rows per copy and holds no CR or LF.
+      // The echo in a failed CI motd spans several 160-column rows per copy
+      // and holds no CR or LF, so the row change came from cursor movement or
+      // from the terminal's autowrap; the evidence does not tell which. This
+      // case models the cursor movement.
       shellArgs: ['-e', stalledEchoShell(GLUED_MARKER_PROMPT, '\x1b[2;1H')],
       cols: cutBeforePromptText,
     })

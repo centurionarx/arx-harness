@@ -24,4 +24,6 @@ The ancestor observation polls the next segment itself with `fs.stat` every `wat
 
 The watcher spec observes ancestor polls through `node:fs` `stat` and can hold or fail one poll. A root written while the first poll is held is observed; an overlapping tick is skipped; an unreadable segment counts as a change. Per-file coverage of the package is 100%. A poll that settles after its handle closed is discarded, including when a rewatch replaced the handle while the poll was held. A reproduction that starts `fs.watchFile` 50 ms late loses the creation with that primitive and passes with the provider's own poll.
 
+The same lost-baseline defect reached the HMR config watcher ([#207](https://github.com/centurionarx/arx-harness/issues/207)); [#208](https://github.com/centurionarx/arx-harness/pull/208) fixed it in 1.0.104 and its [note](2026-12-03-hmr-exact-config-poll.md) holds the decision, so nothing about HMR remains open here.
+
 A file at the next segment, rather than a directory, changes class once and leaves the mode unchanged, so it causes no invalidation, as before.

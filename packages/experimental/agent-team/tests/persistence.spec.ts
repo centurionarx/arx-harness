@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -29,12 +29,19 @@ const SIGNAL = new AbortController().signal
  * busiest SQLite case issues 47 fsyncs on Linux and the others at most 38. The
  * slowest Windows runner observed spent about 0.6 s per fsync, which projects
  * about 28 s for the busiest case. The floor is about twice that projection. An
- * idle host settles every case in under a second.
+ * idle host settles every case in under a second. An invalid
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS` makes `coverageTestTimeoutOptions` throw, so
+ * the spec fails on import instead of falling back to the floor.
  */
 const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
 const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 60_000)
+/** Time kept before the case budget ends so a failing `settled` reports its assertion diff. */
+const ASSERTION_REPORT_MARGIN_MS = PERSISTENCE_TEST_TIMEOUT_MS / 10
 const roots: string[] = []
 const contexts = new Set<Context>()
+let caseStartedAt = 0
+
+beforeEach(() => { caseStartedAt = Date.now() })
 
 /** Detached durable Team read: the service exposes views, so assertions fold the Lead log. */
 function durable(agent: Agent): {
@@ -51,15 +58,17 @@ function durable(agent: Agent): {
 }
 
 /**
- * Poll an assertion for half the case budget. Each awaited state follows
+ * Poll an assertion until the case budget, counted from the case start, has
+ * only {@link ASSERTION_REPORT_MARGIN_MS} left. Each awaited state follows
  * durable writes, such as a delivery receipt that flushes the target and then
- * the Lead, so its wait scales with fsync latency as the case does; one wait
- * covers a fraction of the case's writes, and ending before the case keeps the
- * assertion diff in the failure report.
+ * the Lead, so its wait scales with fsync latency as the case does; ending
+ * before the case timeout keeps the assertion diff in the failure report
+ * however much of the budget earlier steps used.
  * @param assertion - throws until the awaited durable state holds.
  */
 async function settled(assertion: () => void): Promise<void> {
-  await vi.waitFor(assertion, { timeout: PERSISTENCE_TEST_TIMEOUT_MS / 2 })
+  const remaining = caseStartedAt + PERSISTENCE_TEST_TIMEOUT_MS - ASSERTION_REPORT_MARGIN_MS - Date.now()
+  await vi.waitFor(assertion, { timeout: Math.max(remaining, 1) })
 }
 
 async function disposeContext(ctx: Context): Promise<void> {
