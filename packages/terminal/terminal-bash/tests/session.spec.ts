@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { LocalPtySession } from '@arx-ai/arx-terminal-bash/src/session.ts'
 import type { ResolvedConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
+import { MIN_MAX_READ_BYTES, PROMPT_LITERAL_LEAD, PWSH_PROMPT_SETUP } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
 import type { TerminalSendOperation, TerminalSessionStatus, TerminalSignal } from '@arx-ai/arx-terminal'
 import type {
   SubprocessOutcome,
@@ -1531,6 +1532,25 @@ describe('LocalPtySession bounds, signals, and teardown', () => {
     await vi.advanceTimersByTimeAsync(60)
     await tinyOperation.done
     expect(tiny.read({ offset: 0, count: 1 }).text).toBe('')
+  })
+
+  it.each([
+    { label: 'the stalled setup echo', tail: PWSH_PROMPT_SETUP, needed: PWSH_PROMPT_SETUP },
+    { label: 'a whole-line prompt after the echoed literal lead', tail: `${PROMPT_LITERAL_LEAD}\narx> `, needed: `${PROMPT_LITERAL_LEAD}\narx> ` },
+  ])('returns $label whole in a pwsh startup read at the minimum read cap', async ({ tail, needed }) => {
+    vi.useFakeTimers()
+    const read = async (maxReadBytes: number): Promise<string> => {
+      const terminal = new FakeTerminal()
+      const session = new LocalPtySession(terminal, config({ scrollbackMaxBytes: 4096, maxReadBytes }))
+      await initialize(session, terminal)
+      const operation = session.startSend({ text: '', submit: false })
+      terminal.emitData(`PS> if (Get-Module PSReadLine) { Set-PSReadLineOption }; ${tail}`)
+      await vi.advanceTimersByTimeAsync(60)
+      await operation.done
+      return session.read({ offset: 0, count: 20 }).text
+    }
+    expect((await read(MIN_MAX_READ_BYTES)).endsWith(needed)).toBe(true)
+    expect((await read(Buffer.byteLength(needed) - 1)).endsWith(needed)).toBe(false)
   })
 
   it('signals verified groups and refuses unresolved or shell-targeted hard kills', async () => {

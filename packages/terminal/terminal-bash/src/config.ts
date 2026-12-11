@@ -2,6 +2,7 @@
 
 import z from '@arx-ai/schemastery'
 import { resolvePwshPath } from '@arx-ai/arx-pwsh-local'
+import { MIN_MAX_READ_BYTES } from './pwsh-setup.ts'
 
 /** One supported interactive shell dialect. */
 export type ShellDialect = 'bash' | 'pwsh'
@@ -29,7 +30,10 @@ export interface Config {
   scrollbackLines?: number
   /** Maximum retained UTF-8 bytes. */
   scrollbackMaxBytes?: number
-  /** Maximum bytes returned by one read or settled viewport. */
+  /**
+   * Maximum bytes returned by one read or settled viewport; at least
+   * {@link MIN_MAX_READ_BYTES}, the tail the pwsh startup checks read.
+   */
   maxReadBytes?: number
   /** Readiness polling interval. */
   pollIntervalMs?: number
@@ -95,7 +99,7 @@ export const Config: z<Config> = z.object({
   cols: z.number().default(160),
   scrollbackLines: z.number().default(10_000),
   scrollbackMaxBytes: z.number().default(4 * 1024 * 1024),
-  maxReadBytes: z.number().default(256 * 1024),
+  maxReadBytes: z.number().min(MIN_MAX_READ_BYTES).default(256 * 1024),
   pollIntervalMs: z.number().default(50),
   exactProbeAfterMs: z.number().default(150),
   idleSilenceMs: z.number().default(3_000),

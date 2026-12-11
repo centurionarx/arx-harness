@@ -16,8 +16,10 @@ import { ENCODING_PREAMBLE } from '@arx-ai/arx-pwsh-local'
 import { type Config, type ResolvedConfig, resolveConfig, type ShellDialect, validateConfig } from './config.ts'
 import { LocalPtySession } from './session.ts'
 import { CONTROLLED_PROMPT } from './sanitize.ts'
+import { PROMPT_LITERAL_LEAD, PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from './pwsh-setup.ts'
 
 export { Config } from './config.ts'
+export { PWSH_PROMPT_SETUP, PWSH_READLINE_SETUP } from './pwsh-setup.ts'
 export type { Config as TerminalLocalConfig } from './config.ts'
 
 /** Cordis plugin name. */
@@ -79,27 +81,6 @@ function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect)
     BASH_SILENCE_DEPRECATION_WARNING: '1',
   }
 }
-
-/**
- * The pwsh prompt function that emits the shared OSC `133;D;` + BEL marker
- * before every prompt, mirroring bash's PROMPT_COMMAND. `[char]27`/`[char]7`
- * build the control bytes at runtime because raw ESC characters in submitted
- * input are unreliable under PSReadLine.
- */
-export const PWSH_PROMPT_SETUP =
-  "function prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); '" + CONTROLLED_PROMPT + "' }"
-
-/**
- * PSReadLine settings the bootstrap applies before any command: inline
- * prediction renders text from earlier sessions' history into the echo, and
- * saved history would write the model's commands into the user's own
- * history file. Guarded so a host without the module runs the same line.
- */
-export const PWSH_READLINE_SETUP =
-  'if (Get-Module PSReadLine) { Set-PSReadLineOption -PredictionSource None -HistorySaveStyle SaveNothing }; '
-
-/** The setup source that precedes the quoted prompt literal, ending at its opening quote. */
-const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf(`'${CONTROLLED_PROMPT}'`) + 1)
 
 /**
  * Whether retained output ends at a prompt the shell printed. The trailing

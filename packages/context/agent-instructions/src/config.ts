@@ -22,8 +22,8 @@ export interface Config {
   /** Directory entries that identify the project root while walking upward from the session cwd. */
   projectRootMarkers?: string[]
   /**
-   * Removed key. A configuration that still sets it fails at load with a message
-   * that names `userGlobalMaxBytes` and `projectMaxBytes`.
+   * Removed key. A configuration that still sets it, including to `null`, fails
+   * at load with a message that names `userGlobalMaxBytes` and `projectMaxBytes`.
    */
   maxBytes?: never
   /**
@@ -53,16 +53,22 @@ export interface Config {
 // ValidationError prefixes the message with the `$.maxBytes` path.
 const REMOVED_MAX_BYTES_MESSAGE = 'was removed; set userGlobalMaxBytes and projectMaxBytes instead'
 
-const RemovedMaxBytes: z<never> = z.transform(z.any(), (): never => {
+function removedMaxBytes(): never {
   throw new z.ValidationError(REMOVED_MAX_BYTES_MESSAGE, { path: ['maxBytes'] })
-})
+}
+
+// Schemastery resolves an absent or null property without calling its schema,
+// so this per-key schema rejects only a non-null value; the object-level check
+// below rejects the null left by an empty `maxBytes:` YAML entry.
+const RemovedMaxBytes: z<never> = z.transform(z.any(), removedMaxBytes)
 // A schema that nests this one in a union reports the union's field listing
 // instead of the message above; the listing then shows the key as `never`.
 RemovedMaxBytes.toString = () => 'never'
 
-export const Config: z<Config> = z.object({
+const ConfigObject: z<Config> = z.object({
   // Listed first: object keys validate in order, so a configuration that still
-  // sets the removed key fails with the removal message before the required-key checks.
+  // sets the removed key to a value fails with the removal message before the
+  // required-key checks.
   maxBytes: RemovedMaxBytes,
   arxHome: z.string(),
   projectRootMarkers: z.array(z.string()).default([...DEFAULT_PROJECT_ROOT_MARKERS]),
@@ -71,6 +77,17 @@ export const Config: z<Config> = z.object({
   maxSourceBytes: z.number().step(1).min(1).default(DEFAULT_MAX_SOURCE_BYTES),
   instructionFileCandidates: z.array(z.string()).default([...DEFAULT_INSTRUCTION_FILE_CANDIDATES]),
   localInstructionFileCandidates: z.array(z.string()).default([...DEFAULT_LOCAL_INSTRUCTION_FILE_CANDIDATES]),
+})
+
+/**
+ * Plugin configuration schema. The resolved object keeps a key the input set
+ * to null, so a `maxBytes` key that reaches the callback was set without a
+ * value. The string form is the inner object's, so a nesting union still lists
+ * `maxBytes?: never`.
+ */
+export const Config: z<Config> = z.transform(ConfigObject, (config: Config): Config => {
+  if (Object.hasOwn(config, 'maxBytes')) removedMaxBytes()
+  return config
 })
 
 /** Normalized instruction discovery configuration. */

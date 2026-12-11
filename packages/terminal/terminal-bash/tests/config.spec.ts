@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Config } from '@arx-ai/arx-terminal-bash/src/config.ts'
-import { resolveConfig, validateConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
+import { Config as ConfigSchema, resolveConfig, validateConfig } from '@arx-ai/arx-terminal-bash/src/config.ts'
+import { MIN_MAX_READ_BYTES } from '@arx-ai/arx-terminal-bash/src/pwsh-setup.ts'
 
 function config(overrides: Partial<Config> = {}): Config {
   return {
@@ -28,6 +29,15 @@ describe('terminal-bash config', () => {
   it('rejects a handoff grace shorter than one readiness poll', () => {
     expect(() => { validateConfig(config({ handoffGraceMs: 9, pollIntervalMs: 10 })) }).toThrow('handoffGraceMs must be at least pollIntervalMs')
     expect(() => { validateConfig(config({ handoffGraceMs: 10, pollIntervalMs: 10 })) }).not.toThrow()
+  })
+})
+
+describe('terminal-bash maxReadBytes minimum', () => {
+  it('rejects a read cap below the minimum at load and keeps the exact minimum and the default', () => {
+    expect(() => ConfigSchema({ maxReadBytes: 64 })).toThrow(`$.maxReadBytes expected number >= ${MIN_MAX_READ_BYTES} but got 64`)
+    expect(() => ConfigSchema({ maxReadBytes: MIN_MAX_READ_BYTES - 1 })).toThrow(`>= ${MIN_MAX_READ_BYTES}`)
+    expect(ConfigSchema({ maxReadBytes: MIN_MAX_READ_BYTES }).maxReadBytes).toBe(MIN_MAX_READ_BYTES)
+    expect(ConfigSchema({}).maxReadBytes).toBe(256 * 1024)
   })
 })
 
