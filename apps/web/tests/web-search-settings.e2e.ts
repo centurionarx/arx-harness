@@ -2,7 +2,8 @@
 // providers, and browser. Only the reference-free opt-out scenario uses an
 // overlay; the onboarding path must obtain its references from the bundle.
 // Fake keys exercise local availability without a search or model request.
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright'
@@ -203,10 +204,49 @@ describe('web e2e: shipped Web search credential onboarding', () => {
     }
   }, 120_000)
 
+  it('ignores a stored section whose key reference is a credential and keeps the shipped reference', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const home = await mkdtemp(join(tmpdir(), 'arx-web-e2e-search-home-'))
+    // The document an edit of the settings file leaves when the key is typed
+    // where its reference name belongs.
+    await writeFile(join(home, 'settings.yaml'), `web-search-exa:\n  apiKeyEnv: ${pasted}\n  searchType: keyword\n`)
+    const stored = await launchWebScaffold({ harnessHome: home })
+    const storedPage = await newEnglishPage(browser)
+    const storedTripwire = watchConsole(storedPage)
+    onTestFailed(() => saveFailureShot(storedPage, 'web-e2e-web-search-stored-reference'))
+    try {
+      await storedPage.goto(stored.baseUrl, { waitUntil: 'load' })
+      await storedPage.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+      const dialog = await openWebSearch(storedPage)
+      const exaRow = dialog.locator('li').filter({ hasText: 'API key for Exa' })
+      // The provider runs over its composition entry, so the key input names
+      // the shipped reference and a key saved there makes the provider usable.
+      await expect.poll(() => dialog.getByLabel('API key for Exa').getAttribute('placeholder'), { timeout: 10_000 })
+        .toBe('EXA_API_KEY')
+      const aria = await captureStableAria(storedPage, '[role="dialog"]', stored.workspaceCwd)
+      expect(aria).not.toContain(pasted)
+      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'stored-reference-refused.expected.md'), aria, MODE)
+      await dialog.getByLabel('API key for Exa').fill('exa-e2e-key')
+      await exaRow.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect.poll(() => readFile(join(home, '.credentials.yaml'), 'utf8').catch(() => ''), { timeout: 10_000 })
+        .toContain('EXA_API_KEY: exa-e2e-key')
+      await expect.poll(() => dialog.getByRole('status').textContent(), { timeout: 10_000 })
+        .toBe('Searches run through Exa.')
+      expect(await storedPage.content()).not.toContain(pasted)
+      expect(storedTripwire.pageErrors).toEqual([])
+    } finally {
+      await storedPage.close()
+      await stored.close()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     expect(tripwire.warnings).toEqual([])
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'shipped.expected.md', 'usable.expected.md', 'ambiguous.expected.md', 'selected.expected.md',
+      'stored-reference-refused.expected.md',
     ])
   })
 })

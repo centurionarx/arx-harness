@@ -475,6 +475,9 @@ export class LlmRuntime extends Service {
         if (entry.settingsPath.some(segment => segment.length === 0)) {
           throw new LlmError(`configurable provider "${entry.provider}" has an empty settingsPath segment`, 'INVALID_DIRECTORY')
         }
+        if (entry.unserviceableReason?.length === 0) {
+          throw new LlmError(`configurable provider "${entry.provider}" has an empty unserviceableReason`, 'INVALID_DIRECTORY')
+        }
         if ((this.directory.has(entry.provider) && !own.has(entry.provider))
           || detached.some(seen => seen.provider === entry.provider)) {
           throw new LlmError(`configurable provider "${entry.provider}" is already declared`, 'DUPLICATE_DIRECTORY')
@@ -868,10 +871,22 @@ export class LlmRuntime extends Service {
     })
   }
 
+  /**
+   * The adapter registration serving a route.
+   * @param provider - the requested provider route.
+   * @returns the route's registration.
+   * @throws LlmError `NO_ADAPTER`, carrying the directory entry's
+   * `unserviceableReason` when the route's configuration is why no adapter
+   * serves it.
+   */
   private registration(provider: string): AdapterRegistration {
     const registration = this.adapters.get(provider)
-    if (!registration) throw new LlmError(`no adapter registered for provider "${provider}"`, 'NO_ADAPTER')
-    return registration
+    if (registration) return registration
+    const entry = this.directory.get(provider)
+    const reason = entry?.unserviceableReason === undefined
+      ? ''
+      : `: the adapter refused its "${entry.settingsNs}" settings: ${entry.unserviceableReason}`
+    throw new LlmError(`no adapter registered for provider "${provider}"${reason}`, 'NO_ADAPTER')
   }
 
   /** Remove replay state whose historical route is owned by another adapter. */

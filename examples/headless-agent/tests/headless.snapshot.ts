@@ -700,10 +700,11 @@ describe('headless stream-json snapshots', () => {
     const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(streamExpected, normalized)
     expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
-    // The route is not registered, so the request finds no adapter; a route
-    // registered under the value would answer MISSING_CREDENTIAL and name the
-    // value as the reference to store.
+    // The route is not registered, so the request finds no adapter and names
+    // the field to correct; a route registered under the value would answer
+    // MISSING_CREDENTIAL and name the value as the reference to store.
     expect(normalized).toContain('NO_ADAPTER')
+    expect(normalized).toContain('apiKeyEnv must be a credential reference name')
     expect(normalized).not.toContain('MISSING_CREDENTIAL')
     expect(normalized).not.toContain(pasted)
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
