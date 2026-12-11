@@ -454,15 +454,17 @@ jobs:
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
           /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"
 
-      # The hosted image ships Defender definitions as old as the image. About
-      # six to eleven minutes after boot, Windows Update installs the current
-      # definitions: MpSigStub unpacks them and MsMpEng reloads them, which
-      # saturates the system disk for one to three minutes. Every test process
-      # blocks on that disk at once, so whichever case has the shortest budget
-      # times out. Installing the definitions here moves that burst ahead of
-      # the gates and leaves Windows Update nothing to install during them.
-      # A failed update only restores the earlier timing, so it warns.
-      - name: Install current Defender definitions before the gates
+      # Two background tasks of the hosted image saturate the system disk
+      # about nine minutes after boot, during the coverage gate: Windows
+      # Update installs Defender definitions as old as the image (MpSigStub,
+      # then MsMpEng reloads them), and the Storage Service (StorSvc) runs its
+      # maintenance. For 25 seconds to three minutes the disk queue stays near
+      # 10 while CPU falls below 30 percent, every test process waits on the
+      # disk at once, and whichever case has the shortest budget times out.
+      # This step installs the definitions before the gates and stops the
+      # Storage Service, which nothing in the gate inventory uses. A failure
+      # only restores the earlier timing, so it warns.
+      - name: Quiet background disk maintenance before the gates
         shell: pwsh
         run: |
           $before = (Get-MpComputerStatus).AntivirusSignatureVersion
@@ -472,6 +474,13 @@ jobs:
           $after = (Get-MpComputerStatus).AntivirusSignatureVersion
           Write-Output "Defender definitions $before -> $after in $([math]::Round($watch.Elapsed.TotalSeconds))s (MpCmdRun exit $exit)"
           if ($exit -ne 0) { Write-Output "::warning::Defender definition update exited $exit; Windows Update may install them during the gates." }
+          try {
+            Set-Service -Name StorSvc -StartupType Disabled -ErrorAction Stop
+            Stop-Service -Name StorSvc -Force -ErrorAction Stop
+            Write-Output "StorSvc: $((Get-Service StorSvc).Status), start type $((Get-Service StorSvc).StartType)"
+          } catch {
+            Write-Output "::warning::Could not stop StorSvc: $($_.Exception.Message)"
+          }
 
       - uses: pnpm/action-setup@v6
         with:

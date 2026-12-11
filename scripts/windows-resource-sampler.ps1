@@ -47,6 +47,10 @@ while (-not (Test-Path $StopFile)) {
       $now.ToString('HH:mm:ss'), $v['% processor time'], $v['processor queue length'], $v['available mbytes'],
       ($v['committed bytes'] / 1MB), ($v['commit limit'] / 1MB), $v['pages/sec'], $v['page faults/sec'],
       $v['% disk time'], $v['avg. disk queue length'], "$($procs.Count)/node=$nodeCount", $top
+    if ($v['avg. disk queue length'] -ge 4) {
+      $tasks = @(Get-ScheduledTask | Where-Object State -eq 'Running' | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" }) -join ' '
+      $line += ",""tasks: $tasks"""
+    }
     $line | Out-File -FilePath $OutFile -Append -Encoding utf8
   } catch {
     "$(Get-Date -Format 'HH:mm:ss'),error,$($_.Exception.Message)" | Out-File -FilePath $OutFile -Append -Encoding utf8
