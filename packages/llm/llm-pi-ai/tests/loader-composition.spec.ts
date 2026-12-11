@@ -58,8 +58,12 @@ async function replaceDocument(path: string, lines: readonly string[]): Promise<
 /**
  * Boot the dormant composition: a bare `llm-pi-ai` row with no config at all.
  * @param settings - the settings document on disk before the composition loads.
+ * @param entryConfig - the lines of the `llm-pi-ai` row's `config`, when the test gives it one.
  */
-async function loadComposition(settings = '# personal settings\n'): Promise<{ ctx: Context; settingsPath: string }> {
+async function loadComposition(
+  settings = '# personal settings\n',
+  entryConfig: readonly string[] = [],
+): Promise<{ ctx: Context; settingsPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'arx-pi-composition-'))
   const settingsPath = join(root, 'settings.yaml')
   await writeFile(settingsPath, settings)
@@ -81,6 +85,7 @@ async function loadComposition(settings = '# personal settings\n'): Promise<{ ct
     '    debounceMs: 10',
     '- id: llm-pi-ai',
     "  name: '@arx-ai/arx-llm-pi-ai'",
+    ...entryConfig,
     '',
   ].join('\n'))
 
@@ -215,7 +220,23 @@ describe('llm-pi-ai real dormant composition', () => {
       '            off: null',
       '            high: high',
     ]
-    const { ctx, settingsPath } = await loadComposition(['llm-pi-ai:', '  providers:', ...servingRoute, ''].join('\n'))
+    // A route cannot hold both `modelOverrides` and `models`, so the dict
+    // inside a union under a `models` row sits on a second route.
+    const declaredRoute = [
+      '    fixture-declared:',
+      '      api: openai-completions',
+      `      baseURL: ${server.url}`,
+      '      defaultContextWindow: 1000',
+      '      defaultMaxTokens: 100',
+      '      models:',
+      '        - id: fixture-model',
+      '          reasoningEfforts:',
+      '            off: null',
+      '            high: high',
+    ]
+    const { ctx, settingsPath } = await loadComposition(
+      ['llm-pi-ai:', '  providers:', ...servingRoute, ...declaredRoute, ''].join('\n'),
+    )
     const errors: string[] = []
     vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args.join(' '))
@@ -223,13 +244,15 @@ describe('llm-pi-ai real dormant composition', () => {
     const first = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(first.message.content).toEqual([{ type: 'text', text: 'hello' }])
 
-    // An external edit that types one field of the serving route wrong, adds a
-    // valid route, and adds a route that never resolved. The section schema
-    // refuses the two wrong-typed routes; the rest of the edit applies.
+    // An external edit that types one field of each stored route wrong, adds
+    // a valid route, and adds a route that never resolved. The section schema
+    // refuses the three wrong-typed routes; the rest of the edit applies.
     await replaceDocument(settingsPath, [
       'llm-pi-ai:',
       '  providers:',
       ...servingRoute,
+      '      timeoutMs: soon',
+      ...declaredRoute,
       '      timeoutMs: soon',
       '    openai: {}',
       '    groq:',
@@ -237,7 +260,7 @@ describe('llm-pi-ai real dormant composition', () => {
       '',
     ])
     await vi.waitFor(() => {
-      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'fixture-declared', 'openai'])
     }, { timeout: 5000 })
     const second = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(second.message.content).toEqual([{ type: 'text', text: 'hello' }])
@@ -246,9 +269,11 @@ describe('llm-pi-ai real dormant composition', () => {
     // The watcher may publish one document more than once, and each
     // publication reports again, so the distinct diagnostics are compared.
     const reported = (): string[] => [...new Set(errors)]
-    expect(reported()).toHaveLength(2)
+    expect(reported()).toHaveLength(3)
     expect(reported()[0]).toContain('$.providers.deepseek $.providers.deepseek.timeoutMs keeps its last good value')
-    expect(reported()[1]).toContain('$.providers.groq $.providers.groq.defaultMaxTokens is left out')
+    expect(reported()[1])
+      .toContain('$.providers.fixture-declared $.providers.fixture-declared.timeoutMs keeps its last good value')
+    expect(reported()[2]).toContain('$.providers.groq $.providers.groq.defaultMaxTokens is left out')
     expect(errors.join(' ')).not.toMatch(/soon|many/)
 
     // The corrected document applies as stored.
@@ -256,7 +281,73 @@ describe('llm-pi-ai real dormant composition', () => {
     await vi.waitFor(() => {
       expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'groq'])
     }, { timeout: 5000 })
-    expect(reported()).toHaveLength(2)
+    expect(reported()).toHaveLength(3)
+  })
+
+  // Assembled at run time so that no literal here has the form of a real
+  // token: one format with digits and one of letters only.
+  const credentialForms: [string, string][] = [
+    ['with digits', `gsk_${'fixtureValue0'.repeat(4)}`],
+    ['of letters only', `hf_${'fixtureValue'.repeat(3).slice(0, 34)}`],
+  ]
+
+  it.each(credentialForms)('leaves out a stored route whose apiKeyEnv holds a credential %s, and never quotes it', async (_form, pasted) => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    const server = await mockServer([{ events: textEvents }])
+    const { ctx, settingsPath } = await loadComposition()
+    const logged: string[] = []
+    for (const level of ['error', 'warn', 'info', 'debug'] as const) {
+      vi.spyOn(ctx.logger, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.join(' '))
+      })
+    }
+
+    // The document a paste into the wrong field leaves on disk, beside a
+    // route that names its reference.
+    await replaceDocument(settingsPath, [
+      'llm-pi-ai:',
+      '  providers:',
+      '    deepseek:',
+      '      apiKeyEnv: PI_COMPOSITION_KEY',
+      `      baseURL: ${server.url}`,
+      '    openai:',
+      `      apiKeyEnv: ${pasted}`,
+      '',
+    ])
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek'])
+    }, { timeout: 5000 })
+    await vi.waitFor(() => {
+      expect(logged.join('\n')).toContain('provider "openai" apiKeyEnv must be a credential reference name')
+    }, { timeout: 5000 })
+
+    // The other route serves, a request to the refused route finds no route
+    // instead of a missing credential named after the value, and the redacted
+    // read a configuration surface receives omits the field.
+    const served = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
+    expect(served.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    const refused = await assemble(ctx, { provider: 'openai', model: 'gpt-5', messages: [] })
+      .then(result => JSON.stringify(result), (error: unknown) => String(error))
+    expect(refused).not.toContain(pasted)
+    const described = ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === 'llm-pi-ai')
+    expect(described?.user).toEqual({
+      providers: { deepseek: { apiKeyEnv: 'PI_COMPOSITION_KEY', baseURL: server.url }, openai: {} },
+    })
+    expect(JSON.stringify(described)).not.toContain(pasted)
+    expect(logged.join('\n')).not.toContain(pasted)
+  })
+
+  it.each(credentialForms)('fails to load a composition entry whose apiKeyEnv holds a credential %s, and never quotes it', async (_form, pasted) => {
+    const failure = await loadComposition(undefined, [
+      '  config:',
+      '    providers:',
+      '      openai:',
+      `        apiKeyEnv: ${pasted}`,
+    ]).then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const text = `${(failure as Error).message}\n${(failure as Error).stack}`
+    expect(text).toContain('provider "openai" apiKeyEnv must be a credential reference name')
+    expect(text).not.toContain(pasted)
   })
 
   it('continues natively after max-token assembly drops a tool call, with pruned replay metadata', async () => {

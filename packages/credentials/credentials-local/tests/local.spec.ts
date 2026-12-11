@@ -246,7 +246,8 @@ describe('document validation', () => {
     ['a future version', 'version: 2\nrefs: {}\n', /this build reads version 1/],
     ['an unknown top-level key', 'version: 1\nsecrets: {}\n', /unknown top-level key "secrets"/],
     ['a non-mapping refs section', 'version: 1\nrefs: nope\n', /"refs" .* must be a mapping/],
-    ['a key that is not a POSIX identifier', 'version: 1\nrefs:\n  not-a-ref: value\n', /credential ref/],
+    ['a key that is not a POSIX identifier', 'version: 1\nrefs:\n  not-a-ref: value\n',
+      /^(?!.*not-a-ref).*a key of the "refs" section in .* is not a credential reference name/s],
     ['a non-string value', 'version: 1\nrefs:\n  ARX_CRED_TEST: 123\n', /must be a string/],
     ['an empty value', 'version: 1\nrefs:\n  ARX_CRED_TEST: ""\n', /is empty/],
     ['a record key that is not scoped', 'version: 1\nrecords:\n  codex:\n    kind: grant\n    payload: 1\n',
@@ -271,6 +272,10 @@ describe('document validation', () => {
       + '    env: nope\n', /non-mapping env/],
     ['an api-key record env value that is empty', 'version: 1\nrecords:\n  llm-pi-ai/acme:\n    kind: api-key\n'
       + '    env:\n      AWS_PROFILE: ""\n', /env "AWS_PROFILE" .* must be a non-empty string/],
+    // The message names the record and the file and omits the name, which can
+    // be a credential typed where the name belongs.
+    ['an api-key record env name that is not a POSIX identifier', 'version: 1\nrecords:\n  llm-pi-ai/acme:\n    kind: api-key\n'
+      + '    env:\n      not-a-name: value\n', /^(?!.*not-a-name).*env name of record "llm-pi-ai\/acme" in .* is not a credential reference name/s],
     ['duplicate keys', 'version: 1\nrefs:\n  ARX_CRED_TEST: one\n  ARX_CRED_TEST: two\n', /invalid document/],
     ['malformed yaml', 'ARX_CRED_TEST: "unterminated\n', /invalid document/],
   ])('fails boot on %s', async (_case, text, message) => {
@@ -279,6 +284,26 @@ describe('document validation', () => {
     await writeCredentials(path, text)
     const ctx = new Context()
     await expect(ctx.plugin(LocalCredentialProvider, { path, watch: false })).rejects.toThrow(message)
+  })
+
+  it.each([
+    ['a refs key over a non-string value', (name: string) => `version: 1\nrefs:\n  ${name}: 123\n`, /must be a string/],
+    ['a refs key over an empty value', (name: string) => `version: 1\nrefs:\n  ${name}: ""\n`, /is empty/],
+    ['an api-key record env name over an empty value', (name: string) => 'version: 1\nrecords:\n  llm-pi-ai/acme:\n'
+      + `    kind: api-key\n    env:\n      ${name}: ""\n`, /must be a non-empty string/],
+  ])('describes instead of quoting a name with the form of a credential: %s', async (_case, document, message) => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, document(pasted))
+    const failure = await new Context().plugin(LocalCredentialProvider, { path, watch: false })
+      .then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const text = (failure as Error).message
+    expect(text).toMatch(message)
+    expect(text).toContain('a name omitted because it has the form of a credential')
+    expect(text).not.toContain(pasted)
   })
 
   it('never puts a credential value in a diagnostic', async () => {
@@ -431,6 +456,33 @@ describe('document writes', () => {
     const service = ctx.credentials
     await fiber.dispose()
     await expect(service.set(KEY, 'late')).rejects.toThrow(/disposed/)
+  })
+
+  it('describes instead of quoting a reference with the form of a credential when set or unset fails', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const ref = credentialRef(pasted)
+    const dir = await tempDir()
+    const ctx = new Context()
+    const fiber = ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+    await fiber
+    const service = ctx.credentials
+    const failures: string[] = []
+    const record = (error: unknown): void => { failures.push((error as Error).message) }
+    await service.set(ref, '').catch(record)
+    vi.stubEnv(pasted, 'shadowing')
+    await service.unset(ref).catch(record)
+    vi.unstubAllEnvs()
+    await fiber.dispose()
+    await service.set(ref, 'late').catch(record)
+    expect(failures).toHaveLength(3)
+    expect(failures[0]).toContain('an empty value cannot be stored')
+    expect(failures[1]).toContain('supplied read-only by the launching environment')
+    expect(failures[2]).toContain('is disposed: cannot set')
+    for (const message of failures) {
+      expect(message).toContain('a name omitted because it has the form of a credential')
+      expect(message).not.toContain(pasted)
+    }
   })
 })
 

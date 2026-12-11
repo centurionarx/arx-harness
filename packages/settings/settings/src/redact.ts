@@ -6,11 +6,13 @@
  * A string with `role('credential-ref')` holds the name a credential is stored
  * under, which is not secret, so a well-formed name is returned. A value
  * outside the reference-name grammar cannot name a credential and may be the
- * credential itself, typed where its name belongs, so it is omitted.
+ * credential itself, typed where its name belongs, so it is omitted. A value
+ * inside the grammar that has the form of a credential (`hasCredentialForm`)
+ * is omitted for the same reason.
  * @module @arx-ai/arx-settings/redact
  */
 
-import { isCredentialRefName } from '@arx-ai/arx-credentials'
+import { hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
 import type z from '@arx-ai/schemastery'
 
 /** One schema-declared secret position inside a redacted value. */
@@ -212,7 +214,7 @@ function walk(plan: Plan, value: unknown, path: string[], secrets: RedactedSecre
         return value
       case 'credential-ref':
         if (typeof value !== 'string') return invalidValue()
-        return isCredentialRefName(value) ? value : undefined
+        return isCredentialRefName(value) && !hasCredentialForm(value) ? value : undefined
       case 'string':
       case 'number':
       case 'boolean':
@@ -235,8 +237,9 @@ function walk(plan: Plan, value: unknown, path: string[], secrets: RedactedSecre
  * Unsupported or recursive schemas and incompatible values throw value-free
  * errors, even when the unsupported branch has no current value. A secret-role
  * node is opaque and may wrap any schema. A `credential-ref` string outside the
- * reference-name grammar is omitted like an undeclared key and is not listed
- * among the secret positions. Inputs are never mutated.
+ * reference-name grammar, or inside it with the form of a credential, is
+ * omitted like an undeclared key and is not listed among the secret
+ * positions. Inputs are never mutated.
  * @param schema - live schema describing the value.
  * @param value - resolved value or an unresolved composition/user layer.
  * @returns detached projected data and ordered secret positions.

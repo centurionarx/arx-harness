@@ -47,6 +47,53 @@ export function isCredentialRefName(value: string): boolean {
   return REF_PATTERN.test(value)
 }
 
+/** Shortest unbroken run of letters and digits that is refused unless it is letters in one case. */
+const CREDENTIAL_RUN_LENGTH = 32
+
+/** Shortest unbroken run of letters and digits that is refused when it holds a digit and both letter cases. */
+const CREDENTIAL_MIXED_RUN_LENGTH = 20
+
+function mixesLetterCase(text: string): boolean {
+  return /[a-z]/.test(text) && /[A-Z]/.test(text)
+}
+
+/**
+ * Whether a string has the form of a credential rather than of a reference
+ * name. Common key formats use only letters, digits, and underscores, so a
+ * credential typed where its reference name belongs can pass
+ * {@link isCredentialRefName}; a consumer that would display, log, or resolve
+ * such a field asks this as well and treats a match as the credential itself.
+ *
+ * A string matches under any of three rules, where a run is the letters and
+ * digits between two underscores:
+ *
+ * - a run of 32 characters or more holds a digit or both letter cases;
+ * - a run of 20 characters or more holds a digit and both letter cases;
+ * - the whole string is 32 characters or more and holds a digit and both
+ *   letter cases, which covers a token whose alphabet includes the underscore.
+ *
+ * The check is a heuristic that produces false matches and false misses. A
+ * reference name that meets a rule matches as well, for example a camel-case name of 32 letters
+ * or more with no underscore, or a name of 32 characters or more with a digit
+ * and both letter cases; a name in one letter case with underscores between
+ * words shorter than 32 characters never matches. A string that meets no rule
+ * reads as a name, including these credential forms: a run of letters in one
+ * case, of any length; a run shorter than 32 characters that holds no digit
+ * or one letter case; and a run shorter than 20 characters that holds a digit
+ * and both letter cases, inside a string shorter than 32 characters.
+ * @param value - candidate reference.
+ * @returns true when the string has the form of a credential.
+ */
+export function hasCredentialForm(value: string): boolean {
+  if (value.length >= CREDENTIAL_RUN_LENGTH && /[0-9]/.test(value) && mixesLetterCase(value)) return true
+  return value.split('_').some((run) => {
+    const holdsDigit = /[0-9]/.test(run)
+    const mixed = mixesLetterCase(run)
+    return (run.length >= CREDENTIAL_RUN_LENGTH && (holdsDigit || mixed))
+      || (run.length >= CREDENTIAL_MIXED_RUN_LENGTH && holdsDigit && mixed)
+  })
+}
+
 /**
  * Whether a raw string could be a {@link credentialKey} segment at all.
  * Consumers whose addressing units come from somewhere else — a settings dict
