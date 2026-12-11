@@ -295,7 +295,7 @@ describe('web-search-perplexity settings section', () => {
     await ctx.plugin(plugin, {}).await()
     await settle()
 
-    // The whole section is set aside, so the provider runs over its
+    // The whole section is ignored, so the provider runs over its
     // composition entry and resolves the key under the default reference.
     expect(ctx.settings.get(NS)).toEqual({})
     const calls = captureSearches()

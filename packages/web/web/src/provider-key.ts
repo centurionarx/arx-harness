@@ -54,7 +54,7 @@ export interface ProviderKeyRefSection {
  * credential typed where its name belongs. A provider calls the check on its
  * composition entry at load and passes it as its settings section's
  * `validate`, so a write is refused, a composition entry fails to load, and a
- * stored section is set aside. The message omits the value, because it may be
+ * stored section is ignored. The message omits the value, because it may be
  * the credential.
  * @param plugin - the provider plugin's registered name, which prefixes the message.
  * @returns a check that throws an Error when `apiKeyEnv` is set and `isUsableCredentialRefName` refuses it.

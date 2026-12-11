@@ -45,8 +45,8 @@ export interface Config {
    * A value outside the credential reference grammar or with the form of a
    * credential (`hasCredentialForm`) is refused (`providerKeyRefCheck`): a
    * settings write fails, a composition entry fails to load, and a stored
-   * section is set aside: at startup for the composition entry, after an
-   * external edit for the last good section.
+   * section is ignored: at startup the composition entry applies, after an
+   * external edit the last good section.
    */
   apiKeyEnv?: string
   /** Endpoint base; `/chat/completions` is appended. Defaults to the public API. */
