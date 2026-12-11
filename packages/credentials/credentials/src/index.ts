@@ -72,8 +72,8 @@ function mixesLetterCase(text: string): boolean {
  * - the whole string is 32 characters or more and holds a digit and both
  *   letter cases, which covers a token whose alphabet includes the underscore.
  *
- * The check is a heuristic and errs in both directions. A reference name that
- * meets a rule matches as well, for example a camel-case name of 32 letters
+ * The check is a heuristic that produces false matches and false misses. A
+ * reference name that meets a rule matches as well, for example a camel-case name of 32 letters
  * or more with no underscore, or a name of 32 characters or more with a digit
  * and both letter cases; a name in one letter case with underscores between
  * words shorter than 32 characters never matches. A string that meets no rule

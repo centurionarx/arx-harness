@@ -669,7 +669,7 @@ export class LocalCredentialProvider extends CredentialProvider {
 
   override async set(ref: CredentialRef, value: string): Promise<void> {
     if (value.length === 0) {
-      throw new Error(`credentials-local: an empty value cannot be stored for "${ref}"; use unset`)
+      throw new Error(`credentials-local: an empty value cannot be stored for ${quotedName(ref)}; use unset`)
     }
     await this.write(ref, value)
   }
@@ -782,12 +782,12 @@ export class LocalCredentialProvider extends CredentialProvider {
   private async write(ref: CredentialRef, value: string | undefined): Promise<void> {
     const verb = value === undefined ? 'unset' : 'set'
     if (this.isClosed()) {
-      throw new Error(`credentials-local is disposed: cannot ${verb} "${ref}"`)
+      throw new Error(`credentials-local is disposed: cannot ${verb} ${quotedName(ref)}`)
     }
     this.assertUnshadowed(ref, verb)
     return this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${ref}" ${verb} ran`)
+        throw new Error(`credentials-local was disposed before the queued ${quotedName(ref)} ${verb} ran`)
       }
       // Re-judged at run time: the environment may have changed while queued.
       this.assertUnshadowed(ref, verb)
@@ -823,7 +823,7 @@ export class LocalCredentialProvider extends CredentialProvider {
   private assertUnshadowed(ref: CredentialRef, verb: 'set' | 'unset'): void {
     if (this.inherited(ref) !== undefined) {
       throw new Error(
-        `credentials-local: "${ref}" is supplied read-only by the launching environment, so ${verb} would be`
+        `credentials-local: ${quotedName(ref)} is supplied read-only by the launching environment, so ${verb} would be`
         + ' shadowed; unset it in the shell you start arx from instead',
       )
     }

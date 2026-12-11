@@ -441,7 +441,8 @@ function resolveProfile(provider: string, source: PiAiProviderProfile): Resolved
     throw new Error(
       `llm-pi-ai: provider "${provider}" apiKeyEnv must be a credential reference name, not the credential`
       + ' itself: letters, digits, and underscores, not starting with a digit, and without the form of a'
-      + ' credential, which a name in one letter case with underscores between its words never has',
+      + ' credential, which a name in one letter case with underscores between words shorter than 32 characters'
+      + ' never has',
     )
   }
   return {

@@ -65,6 +65,7 @@ const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0
 const original = process.env[ENV]
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   if (original === undefined) Reflect.deleteProperty(process.env, ENV)
   else process.env[ENV] = original
 })
@@ -140,17 +141,23 @@ describe('providerKeySource', () => {
     expect(key.current()).toBe('')
   })
 
-  it('never asks the store about a reference with the form of a credential', async () => {
+  it('does not use a reference with the form of a credential, and warns without it', async () => {
     // Assembled at run time so that no literal here has the form of a real token.
     const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
-    const { ctx, credentials } = await bench({})
+    vi.stubEnv(pasted, 'from-env')
+    const { ctx, credentials } = await bench({ [pasted]: 'from-store' })
     credentials!.failWith = new Error('store offline')
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => pasted })
     await settle()
+    // Neither the store nor the launch environment is read under the value.
     expect(credentials!.resolves).toBe(0)
-    expect(warn).not.toHaveBeenCalled()
     expect(key.current()).toBe('')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toContain('probe: the configured credential reference has the form of a credential and is not used')
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(pasted)
+    key.refresh()
+    expect(warn).toHaveBeenCalledTimes(2)
   })
 
   it('warns and lets the environment answer while the store fails', async () => {

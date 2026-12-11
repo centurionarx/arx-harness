@@ -457,6 +457,33 @@ describe('document writes', () => {
     await fiber.dispose()
     await expect(service.set(KEY, 'late')).rejects.toThrow(/disposed/)
   })
+
+  it('describes instead of quoting a reference with the form of a credential when set or unset fails', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const ref = credentialRef(pasted)
+    const dir = await tempDir()
+    const ctx = new Context()
+    const fiber = ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+    await fiber
+    const service = ctx.credentials
+    const failures: string[] = []
+    const record = (error: unknown): void => { failures.push((error as Error).message) }
+    await service.set(ref, '').catch(record)
+    vi.stubEnv(pasted, 'shadowing')
+    await service.unset(ref).catch(record)
+    vi.unstubAllEnvs()
+    await fiber.dispose()
+    await service.set(ref, 'late').catch(record)
+    expect(failures).toHaveLength(3)
+    expect(failures[0]).toContain('an empty value cannot be stored')
+    expect(failures[1]).toContain('supplied read-only by the launching environment')
+    expect(failures[2]).toContain('is disposed: cannot set')
+    for (const message of failures) {
+      expect(message).toContain('a name omitted because it has the form of a credential')
+      expect(message).not.toContain(pasted)
+    }
+  })
 })
 
 describe('real hot reload', () => {

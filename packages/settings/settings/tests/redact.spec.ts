@@ -356,8 +356,12 @@ describe('describe() layers and redaction', () => {
     warn.mockRestore()
   })
 
-  it('keeps a credential typed into a reference field out of every redacted layer and of the schema default', async () => {
-    const pasted = 'sk-fixture-private-value'
+  it.each([
+    ['outside the reference-name grammar', 'sk-fixture-private-value'],
+    // Assembled at run time so that no literal here has the form of a real token.
+    ['inside the grammar with digits', `gsk_${'fixtureValue0'.repeat(4)}`],
+    ['inside the grammar and of letters only', `hf_${'fixtureValue'.repeat(3).slice(0, 34)}`],
+  ])('keeps a credential typed into a reference field, %s, out of every redacted layer and of the schema default', async (_label, pasted) => {
     const schema = z.object({
       apiKeyEnv: z.string().role('credential-ref').default(pasted),
       providers: z.dict(Profile),
