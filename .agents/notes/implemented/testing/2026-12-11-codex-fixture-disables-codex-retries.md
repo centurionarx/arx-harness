@@ -10,7 +10,7 @@ The case scripted one HTTP 503 response. Codex 0.147.0 retries a failed Response
 
 ## Decision
 
-The Codex configuration that the fixture writes sets `request_max_retries = 0` and `stream_max_retries = 0` on the fixture provider, for every case in the file. Every fixture response is scripted, so a retry consumes the next scripted behavior, or the exhausted-script response after the last one, instead of repeating the failure. The service-failure case scripts HTTP 500, which Codex reports as `internalServerError`, and asserts that the fixture received exactly one request, so the asserted category comes from the scripted response, which also carries the secret that the sanitization assertions look for.
+The Codex configuration that the fixture writes sets `request_max_retries = 0` and `stream_max_retries = 0` on the fixture provider, for every case in the file. The fixture answers each request with its next scripted behavior, or with the exhausted-script HTTP 500 after the last one, so a retry consumes that answer instead of repeating the failure. The service-failure case scripts HTTP 500, which Codex reports as `internalServerError`, and asserts that the fixture received exactly one request, so the asserted category comes from the scripted response, which also carries the secret that the sanitization assertions look for.
 
 The case keeps its 60 s budget. Re-enabling the retries fails the request-count assertion (`got 30`). The other six cases in the file consume the same scripted behaviors with and without retries, because none of them reaches the end of its script.
 
@@ -22,7 +22,7 @@ The case keeps its 60 s budget. Re-enabling the retries fails the request-count 
 
 ## Consequences
 
-The service-failure case takes about 0.3 s on an idle 4-core Linux host, 0.9–1.6 s with 48 busy loops on the same host, and 1.8 s on the native Windows lane, against 27.4–29.1 s on that lane before. The real-product tier no longer exercises Codex's retry loop. Codex owns that behavior, and the Provider only reads the failed turn's `codexErrorInfo`, which the package tests pin for every variant. With Codex's default retries, a persistent HTTP 503 from a real service reaches the diagnostic as `other`. A case that needs a retry would have to script the retried responses and set its own retry count. A future case whose Codex sends more requests than it scripts still receives the fixture's HTTP 500 fallback, which Codex reports as `internalServerError`; that case needs its own request-count assertion.
+The service-failure case takes about 0.3 s on an idle 4-core Linux host, 0.9–1.6 s with 48 busy loops on the same host, and 1.8 s on the native Windows lane, against 27.4–29.1 s on that lane before. The real-product tier no longer exercises Codex's retry loop. Codex owns that behavior, and the Provider only reads the failed turn's `codexErrorInfo`, which the package tests pin for every variant. With Codex's default retries, a script of 40 HTTP 503 responses, standing in for a persistent service failure, produced 30 requests over 24.9 s and the category `other`. A case that needs a retry would have to script the retried responses and set its own retry count. A future case whose Codex sends more requests than it scripts still receives the fixture's HTTP 500 fallback, which Codex reports as `internalServerError`; that case needs its own request-count assertion.
 
 ## Related
 
