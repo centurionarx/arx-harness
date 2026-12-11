@@ -192,8 +192,9 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
   // `prettyErrors` is on only for `linePos`; `error.message` is never used,
   // because the parser quotes the offending source line and in this document
   // that line is a secret. Only the code and position leave this function, and
-  // the same rule governs every other diagnostic here — a key name is safe to
-  // print, a value is not.
+  // the same rule governs every other diagnostic here: a value is never
+  // printed, and a key or name is printed only when it is a usable reference
+  // name or a record key inside its grammar.
   const document = parseDocument(text, { prettyErrors: true, uniqueKeys: true })
   if (document.errors.length > 0) {
     throw new Error(`credentials-local: invalid document at ${filename}: ${
@@ -216,11 +217,11 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
     )
   }
   if (fields['version'] !== DOCUMENT_VERSION) {
-    // Only a number is printed: any other value may be a credential typed
-    // after the wrong key.
-    const declared = typeof fields['version'] === 'number'
+    // Only a safe integer is printed: any other value may be a credential
+    // typed after the wrong key.
+    const declared = Number.isSafeInteger(fields['version'])
       ? `version ${String(fields['version'])}`
-      : 'a version that is not a number'
+      : 'a version that is not an integer'
     throw new Error(`credentials-local: ${filename} declares ${declared}; this build reads version ${DOCUMENT_VERSION}`)
   }
   for (const key of keys) {
@@ -230,7 +231,7 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
       const shown = isUsableCredentialRefName(key) ? `"${key}"` : 'omitted because it may be a credential'
       throw new Error(
         `credentials-local: ${filename} has an unknown top-level key, ${shown}; its top-level keys are version,`
-        + ' refs, and records',
+        + ' refs, records',
       )
     }
   }
@@ -336,8 +337,9 @@ function assertRecordKey(key: string, filename: string): void {
   const segments = key.split('/')
   if (segments.length === 2 && segments.every(isCredentialKeySegment)) return
   throw new TypeError(
-    `credentials-local: a key of the "records" section in ${filename} is not "<scope>/<id>" with two lowercase`
-    + ' hyphenated segments; the key is omitted because it may be a credential',
+    `credentials-local: a key of the "records" section in ${filename} is not "<scope>/<id>", where each segment`
+    + ' is a lowercase letter followed by lowercase letters, digits, and hyphens; the key is omitted because it may'
+    + ' be a credential',
   )
 }
 
@@ -409,7 +411,8 @@ function parseRecord(key: string, value: unknown, filename: string): CredentialR
     return { kind: 'grant', payload: fields['payload'] }
   }
   if (kind === undefined) throw new Error(`credentials-local: record "${key}" in ${filename} has no kind`)
-  // The value is not printed: `kind` and `key` differ by two letters.
+  // The value is not printed: a credential meant for the `key` field can be
+  // typed after `kind`.
   throw new Error(`credentials-local: record "${key}" in ${filename} has an unknown kind; the kinds are api-key and grant`)
 }
 

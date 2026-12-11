@@ -25,17 +25,18 @@ export interface ProviderKeyOptions {
 /** The live key answer of one provider. */
 export interface ProviderKeySource {
   /**
-   * The key as of the last refresh: the inlined value, else the store value
-   * cached under the reference configured now, else the launch environment;
-   * empty when none answers.
+   * The key to send now: the inlined value, else the store value cached
+   * under the reference configured now, else the launch environment; empty
+   * when none answers.
    * @returns the key to send, possibly empty.
    */
   current(): string
   /**
    * Re-read the store under the current reference. A failure of the latest
-   * read drops the cached value, warns, and leaves the launch environment
-   * answering until a later refresh succeeds; the provider plugin calls this
-   * when its settings section commits.
+   * read drops the cached value and warns, so the launch environment answers
+   * when no key is inlined, until a later refresh succeeds. Nothing retries
+   * the read; the provider plugin calls this when its settings section
+   * commits.
    */
   refresh(): void
 }
@@ -100,7 +101,7 @@ export function providerKeySource(ctx: Context, options: ProviderKeyOptions): Pr
     }, (error: unknown) => {
       if (read !== reads) return
       stored = undefined
-      ctx.logger.warn(`${options.plugin}: resolving credential "${ref}" failed; the launch environment answers until it succeeds`)
+      ctx.logger.warn(`${options.plugin}: resolving credential "${ref}" failed; its stored value is not used until a later read succeeds`)
       ctx.logger.warn(error)
     })
   }

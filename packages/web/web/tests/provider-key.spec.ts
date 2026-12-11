@@ -236,7 +236,7 @@ describe('providerKeySource', () => {
     expect(key.current()).toBe('')
     await settle()
     expect(key.current()).toBe('')
-    expect(warn).toHaveBeenCalledWith('probe: resolving credential "ALT_KEY" failed; the launch environment answers until it succeeds')
+    expect(warn).toHaveBeenCalledWith('probe: resolving credential "ALT_KEY" failed; its stored value is not used until a later read succeeds')
   })
 
   it('warns and lets the environment answer while the store fails', async () => {
@@ -246,7 +246,7 @@ describe('providerKeySource', () => {
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ENV })
     await settle()
-    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
+    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; its stored value is not used until a later read succeeds`)
     expect(key.current()).toBe('from-env')
   })
 
@@ -261,7 +261,7 @@ describe('providerKeySource', () => {
     // A settings commit replaces the reference before the store read rejects.
     ref = pasted
     await settle()
-    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
+    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; its stored value is not used until a later read succeeds`)
     expect(warn.mock.calls.flat().join(' ')).not.toContain(pasted)
   })
 
@@ -305,7 +305,7 @@ describe('providerKeySource', () => {
     key.refresh()
     await settle()
     expect(key.current()).toBe('from-env')
-    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
+    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; its stored value is not used until a later read succeeds`)
   })
 
   it('lets the failure of the latest read stand when an earlier read settles later with a value', async () => {
