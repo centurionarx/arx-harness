@@ -14,11 +14,15 @@ class MemoryCredentials extends CredentialProvider {
   resolves = 0
   failWith: Error | undefined
 
-  override resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
+  /** Reads of a reference listed here settle only after its promise does. */
+  readonly hold = new Map<string, Promise<void>>()
+
+  override async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
     this.resolves += 1
-    if (this.failWith !== undefined) return Promise.reject(this.failWith)
+    if (this.failWith !== undefined) throw this.failWith
     const value = this.store.get(ref)
-    return Promise.resolve(value === undefined ? undefined : { value, source: 'memory' })
+    await this.hold.get(ref)
+    return value === undefined ? undefined : { value, source: 'memory' }
   }
 
   override describe(ref: CredentialRef): Promise<CredentialInfo> {
@@ -157,7 +161,80 @@ describe('providerKeySource', () => {
     expect(warn.mock.calls[0]?.[0]).toContain('probe: the configured credential reference has the form of a credential and is not used')
     expect(warn.mock.calls.flat().join(' ')).not.toContain(pasted)
     key.refresh()
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns once for each reference with the form of a credential, and again after the reference changes', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const other = `gsk_${'fixtureValue1'.repeat(4)}`
+    const { ctx } = await bench({})
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let ref = pasted
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ref })
+    key.refresh()
+    expect(warn).toHaveBeenCalledTimes(1)
+    ref = other
+    key.refresh()
     expect(warn).toHaveBeenCalledTimes(2)
+    ref = ENV
+    key.refresh()
+    ref = other
+    key.refresh()
+    expect(warn).toHaveBeenCalledTimes(3)
+    await settle()
+    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/fixtureValue/)
+  })
+
+  it('keeps the answer of the latest read when store reads settle out of order', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx, credentials } = await bench({ [ENV]: 'first', ALT_KEY: 'alt' })
+    let release!: () => void
+    credentials!.hold.set(ENV, new Promise<void>((resolve) => { release = resolve }))
+    let ref = ENV
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ref })
+    // The reference changes while the first read is pending; the second read settles first.
+    ref = 'ALT_KEY'
+    key.refresh()
+    await settle()
+    expect(key.current()).toBe('alt')
+    release()
+    await settle()
+    expect(key.current()).toBe('alt')
+  })
+
+  it('keeps the answer of the latest read under one reference when reads settle out of order', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx, credentials } = await bench({ [ENV]: 'first' })
+    let release!: () => void
+    credentials!.hold.set(ENV, new Promise<void>((resolve) => { release = resolve }))
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ENV })
+    // The value is removed while the first read is pending; the read that follows the removal settles first.
+    credentials!.hold.delete(ENV)
+    await credentials!.unset(credentialRef(ENV))
+    await settle()
+    expect(key.current()).toBe('')
+    release()
+    await settle()
+    expect(key.current()).toBe('')
+  })
+
+  it('stops answering with the previous reference\'s key when the read under a new reference fails', async () => {
+    Reflect.deleteProperty(process.env, ENV)
+    const { ctx, credentials } = await bench({ [ENV]: 'previous' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let ref = ENV
+    const key = providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ref })
+    await settle()
+    expect(key.current()).toBe('previous')
+    credentials!.failWith = new Error('store offline')
+    ref = 'ALT_KEY'
+    key.refresh()
+    // The previous key is dropped before the read settles, and stays dropped after it fails.
+    expect(key.current()).toBe('')
+    await settle()
+    expect(key.current()).toBe('')
+    expect(warn).toHaveBeenCalledWith('probe: resolving credential "ALT_KEY" failed; the launch environment answers until it succeeds')
   })
 
   it('warns and lets the environment answer while the store fails', async () => {

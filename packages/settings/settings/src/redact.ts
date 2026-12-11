@@ -12,7 +12,7 @@
  * @module @arx-ai/arx-settings/redact
  */
 
-import { hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
+import { isUsableCredentialRefName } from '@arx-ai/arx-credentials'
 import type z from '@arx-ai/schemastery'
 
 /** One schema-declared secret position inside a redacted value. */
@@ -214,7 +214,7 @@ function walk(plan: Plan, value: unknown, path: string[], secrets: RedactedSecre
         return value
       case 'credential-ref':
         if (typeof value !== 'string') return invalidValue()
-        return isCredentialRefName(value) && !hasCredentialForm(value) ? value : undefined
+        return isUsableCredentialRefName(value) ? value : undefined
       case 'string':
       case 'number':
       case 'boolean':

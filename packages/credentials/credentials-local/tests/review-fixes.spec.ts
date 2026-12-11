@@ -127,6 +127,29 @@ describe('contained update fan-out', () => {
     expect(await ctx.credentials.resolve(ALPHA)).toEqual({ value: 'one', source: 'file' })
   })
 
+  it('quotes the reference in the listener-failure warning unless it has the form of a credential', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = credentialRef(`gsk_${'fixtureValue0'.repeat(4)}`)
+    const dir = await tempDir()
+    const ctx = await boot({ path: join(dir, '.credentials.yaml'), watch: false })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    ctx.on('credentials/reference-updated', () => {
+      throw new Error('observer boom')
+    })
+    await ctx.credentials.set(ALPHA, 'one')
+    await ctx.credentials.set(pasted, 'two')
+    const failures = warn.mock.calls.filter(call => call[0] === 'credentials: a %s listener for %s failed')
+    expect(failures).toEqual([
+      ['credentials: a %s listener for %s failed', 'credentials/reference-updated', `"${ALPHA}"`],
+      [
+        'credentials: a %s listener for %s failed',
+        'credentials/reference-updated',
+        'a subject omitted because it has the form of a credential',
+      ],
+    ])
+    expect(warn.mock.calls.flat().map(String).join(' ')).not.toContain(pasted)
+  })
+
   it('contains an async listener rejection', async () => {
     const dir = await tempDir()
     const ctx = await boot({ path: join(dir, '.credentials.yaml'), watch: false })

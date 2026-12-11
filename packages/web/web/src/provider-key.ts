@@ -9,7 +9,7 @@
  */
 
 import type { Context } from '@arx-ai/cordis'
-import { credentialRef, hasCredentialForm, isCredentialRefName } from '@arx-ai/arx-credentials'
+import { credentialRef, hasCredentialForm, isUsableCredentialRefName } from '@arx-ai/arx-credentials'
 import { launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
 
 /** What a provider plugin hands {@link providerKeySource}. */
@@ -44,28 +44,47 @@ export interface ProviderKeySource {
  * credential is written under the watched reference; a reference outside the
  * seam's grammar can never have been stored, so it skips the store. A
  * reference with the form of a credential (`hasCredentialForm`) is not used
- * at all: it skips the store and the launch environment, and each refresh
- * logs a warning that omits it. The store-failure warning quotes the
+ * at all: it skips the store and the launch environment, and a warning that
+ * omits it is logged once for each such reference, again only after the
+ * configured reference has changed. The store-failure warning quotes the
  * reference the store was asked about, so it never quotes a reference that
- * skipped the store. Subscribed through the plugin's own context, so it is
- * disposed with the plugin.
+ * skipped the store.
+ *
+ * The cached store value belongs to one reference and one read. A refresh
+ * under another reference drops the cached value before reading, so a failed
+ * or pending read never leaves the previous reference's key answering, and
+ * only the latest read writes the cache, so reads that settle out of order
+ * cannot restore an older answer. Subscribed through the plugin's own
+ * context, so it is disposed with the plugin.
  * @param ctx - the provider plugin's context.
  * @param options - where the inlined key and the reference come from.
  * @returns the source the provider reads its key from at each call.
  */
 export function providerKeySource(ctx: Context, options: ProviderKeyOptions): ProviderKeySource {
   let stored: string | undefined
+  let storedUnder: string | undefined
+  let reads = 0
+  let warnedUnusable: string | undefined
   const readStore = async (ref: string): Promise<void> => {
+    const read = ++reads
+    if (ref !== storedUnder) {
+      stored = undefined
+      storedUnder = ref
+    }
     const credentials = ctx.get('credentials')
-    stored = credentials !== undefined && isCredentialRefName(ref) && !hasCredentialForm(ref)
+    const value = credentials !== undefined && isUsableCredentialRefName(ref)
       ? (await credentials.resolve(credentialRef(ref)))?.value
       : undefined
+    if (read === reads) stored = value
   }
   const refresh = (): void => {
     // The warnings name the reference the store was asked about, which passed
     // both checks, or nothing; the configured reference may have changed since.
     const ref = options.ref()
-    if (hasCredentialForm(ref)) {
+    if (!hasCredentialForm(ref)) {
+      warnedUnusable = undefined
+    } else if (ref !== warnedUnusable) {
+      warnedUnusable = ref
       ctx.logger.warn(
         `${options.plugin}: the configured credential reference has the form of a credential and is not used;`
         + ' it is omitted here. A name in one letter case with underscores between words shorter than 32'

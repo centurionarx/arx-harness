@@ -45,7 +45,8 @@ import { withFileLock, writeFileAtomic } from '@arx-ai/arx-atomic-write'
 import { canonicalizeWatchPath, resolveArxHome } from '@arx-ai/arx-home-paths'
 import { launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
 import {
-  CredentialProvider, credentialRef, hasCredentialForm, isCredentialRefName, parseCredentialKey,
+  CredentialProvider, credentialRef, hasCredentialForm, isCredentialRefName, isUsableCredentialRefName,
+  parseCredentialKey,
 } from '@arx-ai/arx-credentials'
 import type {
   ApiKeyRecord,
@@ -222,7 +223,14 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
   }
   for (const key of keys) {
     if (key !== 'version' && key !== 'refs' && key !== 'records') {
-      throw new Error(`credentials-local: unknown top-level key "${key}" in ${filename}`)
+      // A key outside the reference grammar, or inside it with the form of a
+      // credential, may be a credential typed at the wrong indentation.
+      const where = isUsableCredentialRefName(key)
+        ? `"${key}" in ${filename}`
+        : `in ${filename}, omitted because it may be a credential`
+      throw new Error(
+        `credentials-local: unknown top-level key ${where}; the top-level keys are version, refs, and records`,
+      )
     }
   }
   return { refs: parseRefs(fields['refs'], filename), records: parseRecords(fields['records'], filename) }
@@ -283,10 +291,10 @@ function assertRefName(name: string, where: string): void {
 }
 
 /**
- * Name a stored reference or environment name in a failure message. A name
- * with the form of a credential is described instead of quoted, for the
- * reason {@link assertRefName} omits a name outside the grammar.
- * @param name - a stored name inside the reference grammar.
+ * Name a reference or environment name in a failure message. A name with the
+ * form of a credential is described instead of quoted, for the reason
+ * {@link assertRefName} omits a name outside the grammar.
+ * @param name - a name inside the reference grammar, read from the document or passed by a caller.
  * @returns the quoted name, or a description that does not contain it.
  */
 function quotedName(name: string): string {
@@ -707,7 +715,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     if (this.isClosed()) throw new Error(`credentials-local is disposed: cannot modify "${key}"`)
     return this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${key}" modify ran`)
+        throw new Error(`credentials-local was disposed before the queued modify of "${key}" ran`)
       }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       return withFileLock(this.spec.filename, async () => {
@@ -739,7 +747,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     if (this.isClosed()) throw new Error(`credentials-local is disposed: cannot delete "${key}"`)
     await this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued "${key}" delete ran`)
+        throw new Error(`credentials-local was disposed before the queued delete of "${key}" ran`)
       }
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       await withFileLock(this.spec.filename, async () => {
@@ -787,7 +795,7 @@ export class LocalCredentialProvider extends CredentialProvider {
     this.assertUnshadowed(ref, verb)
     return this.enqueue(async () => {
       if (this.isClosed()) {
-        throw new Error(`credentials-local was disposed before the queued ${quotedName(ref)} ${verb} ran`)
+        throw new Error(`credentials-local was disposed before the queued ${verb} of ${quotedName(ref)} ran`)
       }
       // Re-judged at run time: the environment may have changed while queued.
       this.assertUnshadowed(ref, verb)

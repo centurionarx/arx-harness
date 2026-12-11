@@ -306,6 +306,23 @@ describe('document validation', () => {
     expect(text).not.toContain(pasted)
   })
 
+  it.each([
+    // Assembled at run time so that no literal here has the form of a real token.
+    ['inside the reference grammar with the form of a credential', `gsk_${'fixtureValue0'.repeat(4)}`],
+    ['outside the reference grammar and without that form', 'sk-fixture-private-value'],
+  ])('omits an unknown top-level key %s', async (_case, pasted) => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, `version: 1\n${pasted}: value\n`)
+    const failure = await new Context().plugin(LocalCredentialProvider, { path, watch: false })
+      .then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const text = (failure as Error).message
+    expect(text).toContain('unknown top-level key in ')
+    expect(text).toContain('omitted because it may be a credential; the top-level keys are version, refs, and records')
+    expect(text).not.toContain(pasted)
+  })
+
   it('never puts a credential value in a diagnostic', async () => {
     const dir = await tempDir()
     const path = join(dir, '.credentials.yaml')
