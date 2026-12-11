@@ -50,6 +50,7 @@ const credentialsConfigPath = fileURLToPath(new URL('../credentials.cordis.snaps
 // resolution exactly where an absent one does.
 const invalidCredentialScenarioDir = join(snapshotsDir, 'invalid-credential')
 const storedRouteScenarioDir = join(snapshotsDir, 'stored-route-failure')
+const storedRouteCredentialScenarioDir = join(snapshotsDir, 'stored-route-credential')
 const storedRouteConfigPath = fileURLToPath(new URL('../stored-route.cordis.snapshot.yml', import.meta.url))
 const ralphScenarioDir = join(snapshotsDir, 'ralph-loop')
 const ralphConfigPath = fileURLToPath(new URL('../ralph.cordis.snapshot.yml', import.meta.url))
@@ -591,7 +592,7 @@ describe('headless stream-json snapshots', () => {
     // a real token.
     ['holds a credential as its apiKeyEnv', [`      apiKeyEnv: gsk_${'fixtureValue0'.repeat(4)}`]],
   ])('answers through a valid stored route while another stored route %s', async (_defect, openaiProfile) => {
-    // One expected transcript serves both defects: the route the prompt is
+    // One expected transcript serves every defect: the route the prompt is
     // sent to answers the same way whichever way the other stored route fails.
     const streamExpected = join(storedRouteScenarioDir, 'stream-json.expected.jsonl')
     let runCwd = ''
@@ -645,6 +646,66 @@ describe('headless stream-json snapshots', () => {
     // NO_ADAPTER before any credential is looked up.
     expect(normalized).toContain('MISSING_CREDENTIAL')
     expect(normalized).not.toContain('NO_ADAPTER')
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it.each([
+    // Assembled at run time so that no literal here has the form of a real
+    // token: one format with digits and one of letters only.
+    ['with digits', `gsk_${'fixtureValue0'.repeat(4)}`],
+    ['of letters only', `hf_${'fixtureValue'.repeat(3).slice(0, 34)}`],
+  ])('does not serve or quote a stored route whose apiKeyEnv holds a credential %s', async (_form, pasted) => {
+    // One expected transcript serves both forms: the value appears nowhere in it.
+    const streamExpected = join(storedRouteCredentialScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'stored-route-credential headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-stored-route-credential-',
+      binScript,
+      libBinScript: binScript,
+      configPath: storedRouteConfigPath,
+      binArgs: [storedRouteConfigPath, 'say pong'],
+      tsconfigPath,
+      env: {
+        DEEPSEEK_API_KEY: '',
+        DEEPSEEK_BASE_URL: '',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: async (cwd) => {
+        runCwd = cwd
+        // The route the prompt is sent to holds the credential where its
+        // reference name belongs.
+        await mkdir(join(cwd, '.arx'), { recursive: true })
+        await writeFile(join(cwd, '.arx', 'settings.yaml'), [
+          'llm-pi-ai:',
+          '  providers:',
+          '    deepseek-official:',
+          '      displayName: DeepSeek',
+          `      apiKeyEnv: ${pasted}`,
+          '      api: openai-completions',
+          "      baseURL: 'http://127.0.0.1:9'",
+          '      defaultContextWindow: 1000000',
+          '      defaultMaxTokens: 256000',
+          '      reasoning: high',
+          '      models:',
+          '        - id: deepseek-v4-flash',
+          '          reasoningEfforts:',
+          '            off:',
+          '            high: high',
+          '',
+        ].join('\n'))
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+    // The route is not registered, so the request finds no adapter; a route
+    // registered under the value would answer MISSING_CREDENTIAL and name the
+    // value as the reference to store.
+    expect(normalized).toContain('NO_ADAPTER')
+    expect(normalized).not.toContain('MISSING_CREDENTIAL')
+    expect(normalized).not.toContain(pasted)
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('logs the model default and a dynamic next-step reasoning effort', async () => {

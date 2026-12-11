@@ -140,7 +140,7 @@ describe('providerKeySource', () => {
     expect(key.current()).toBe('')
   })
 
-  it('never asks the store about a reference with the form of a credential, so a store failure cannot log it', async () => {
+  it('never asks the store about a reference with the form of a credential', async () => {
     // Assembled at run time so that no literal here has the form of a real token.
     const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
     const { ctx, credentials } = await bench({})
@@ -162,6 +162,21 @@ describe('providerKeySource', () => {
     await settle()
     expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
     expect(key.current()).toBe('from-env')
+  })
+
+  it('quotes the reference the store was asked about when the configured one changes during the read', async () => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const { ctx, credentials } = await bench({})
+    credentials!.failWith = new Error('store offline')
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let ref = ENV
+    providerKeySource(ctx, { plugin: 'probe', inline: () => undefined, ref: () => ref })
+    // A settings commit replaces the reference before the store read rejects.
+    ref = pasted
+    await settle()
+    expect(warn).toHaveBeenCalledWith(`probe: resolving credential "${ENV}" failed; the launch environment answers until it succeeds`)
+    expect(warn.mock.calls.flat().join(' ')).not.toContain(pasted)
   })
 
   it('stops listening when the plugin context is disposed', async () => {

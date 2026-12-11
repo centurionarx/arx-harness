@@ -44,7 +44,9 @@ import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@arx-ai/arx-atomic-write'
 import { canonicalizeWatchPath, resolveArxHome } from '@arx-ai/arx-home-paths'
 import { launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
-import { CredentialProvider, credentialRef, isCredentialRefName, parseCredentialKey } from '@arx-ai/arx-credentials'
+import {
+  CredentialProvider, credentialRef, hasCredentialForm, isCredentialRefName, parseCredentialKey,
+} from '@arx-ai/arx-credentials'
 import type {
   ApiKeyRecord,
   CredentialInfo,
@@ -280,6 +282,17 @@ function assertRefName(name: string, where: string): void {
   )
 }
 
+/**
+ * Name a stored reference or environment name in a failure message. A name
+ * with the form of a credential is described instead of quoted, for the
+ * reason {@link assertRefName} omits a name outside the grammar.
+ * @param name - a stored name inside the reference grammar.
+ * @returns the quoted name, or a description that does not contain it.
+ */
+function quotedName(name: string): string {
+  return hasCredentialForm(name) ? 'a name omitted because it has the form of a credential' : `"${name}"`
+}
+
 /** Admit a `refs` section: POSIX-identifier keys over non-empty string values. */
 function parseRefs(section: unknown, filename: string): Map<string, string> {
   const entries = new Map<string, string>()
@@ -287,13 +300,15 @@ function parseRefs(section: unknown, filename: string): Map<string, string> {
     // A stored reference must be a POSIX identifier to be addressable through
     // the seam.
     assertRefName(key, `a key of the "refs" section in ${filename}`)
-    // The key name is quoted, never the value: a wrong-typed entry is still a
-    // secret the user meant to store.
+    // The message names the key, never the value: a wrong-typed entry is
+    // still a secret the user meant to store.
     if (typeof value !== 'string') {
-      throw new TypeError(`credentials-local: the value for "${key}" in ${filename} must be a string`)
+      throw new TypeError(`credentials-local: the value for ${quotedName(key)} in ${filename} must be a string`)
     }
     if (value.length === 0) {
-      throw new Error(`credentials-local: the value for "${key}" in ${filename} is empty; remove the key instead`)
+      throw new Error(
+        `credentials-local: the value for ${quotedName(key)} in ${filename} is empty; remove the key instead`,
+      )
     }
     entries.set(key, value)
   }
@@ -325,7 +340,7 @@ function assertStorableApiKey(key: CredentialKey, record: ApiKeyRecord): void {
   for (const [name, value] of Object.entries(record.env ?? {})) {
     assertRefName(name, `an env name of record "${key}"`)
     if (value.length === 0) {
-      throw new TypeError(`credentials-local: record "${key}" env "${name}" must be a non-empty string`)
+      throw new TypeError(`credentials-local: record "${key}" env ${quotedName(name)} must be a non-empty string`)
     }
   }
 }
@@ -391,7 +406,7 @@ function parseRecordEnv(key: string, env: unknown, filename: string): Record<str
     assertRefName(name, `an env name of record "${key}" in ${filename}`)
     if (typeof value !== 'string' || value.length === 0) {
       throw new TypeError(
-        `credentials-local: record "${key}" env "${name}" in ${filename} must be a non-empty string`,
+        `credentials-local: record "${key}" env ${quotedName(name)} in ${filename} must be a non-empty string`,
       )
     }
     parsed[name] = value

@@ -43,25 +43,28 @@ export interface ProviderKeySource {
  * The store is re-read at once, on every `refresh()`, and whenever a
  * credential is written under the watched reference; a reference outside the
  * seam's grammar can never have been stored, so it skips the store, and so
- * does one with the form of a credential, which keeps a credential typed as
- * the reference out of the failure warning. Subscribed
- * through the plugin's own context, so it is disposed with the plugin.
+ * does one with the form of a credential. The failure warning quotes the
+ * reference the store was asked about, so it never quotes a reference that
+ * skipped the store. Subscribed through the plugin's own context, so it is
+ * disposed with the plugin.
  * @param ctx - the provider plugin's context.
  * @param options - where the inlined key and the reference come from.
  * @returns the source the provider reads its key from at each call.
  */
 export function providerKeySource(ctx: Context, options: ProviderKeyOptions): ProviderKeySource {
   let stored: string | undefined
-  const readStore = async (): Promise<void> => {
-    const ref = options.ref()
+  const readStore = async (ref: string): Promise<void> => {
     const credentials = ctx.get('credentials')
     stored = credentials !== undefined && isCredentialRefName(ref) && !hasCredentialForm(ref)
       ? (await credentials.resolve(credentialRef(ref)))?.value
       : undefined
   }
   const refresh = (): void => {
-    readStore().catch((error: unknown) => {
-      ctx.logger.warn(`${options.plugin}: resolving credential "${options.ref()}" failed; the launch environment answers until it succeeds`)
+    // The warning names the reference the store was asked about, which passed
+    // both checks; the configured reference may have changed since.
+    const ref = options.ref()
+    readStore(ref).catch((error: unknown) => {
+      ctx.logger.warn(`${options.plugin}: resolving credential "${ref}" failed; the launch environment answers until it succeeds`)
       ctx.logger.warn(error)
     })
   }

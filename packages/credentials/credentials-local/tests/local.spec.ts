@@ -247,7 +247,7 @@ describe('document validation', () => {
     ['an unknown top-level key', 'version: 1\nsecrets: {}\n', /unknown top-level key "secrets"/],
     ['a non-mapping refs section', 'version: 1\nrefs: nope\n', /"refs" .* must be a mapping/],
     ['a key that is not a POSIX identifier', 'version: 1\nrefs:\n  not-a-ref: value\n',
-      /a key of the "refs" section in .* is not a credential reference name/],
+      /^(?!.*not-a-ref).*a key of the "refs" section in .* is not a credential reference name/s],
     ['a non-string value', 'version: 1\nrefs:\n  ARX_CRED_TEST: 123\n', /must be a string/],
     ['an empty value', 'version: 1\nrefs:\n  ARX_CRED_TEST: ""\n', /is empty/],
     ['a record key that is not scoped', 'version: 1\nrecords:\n  codex:\n    kind: grant\n    payload: 1\n',
@@ -284,6 +284,26 @@ describe('document validation', () => {
     await writeCredentials(path, text)
     const ctx = new Context()
     await expect(ctx.plugin(LocalCredentialProvider, { path, watch: false })).rejects.toThrow(message)
+  })
+
+  it.each([
+    ['a refs key over a non-string value', (name: string) => `version: 1\nrefs:\n  ${name}: 123\n`, /must be a string/],
+    ['a refs key over an empty value', (name: string) => `version: 1\nrefs:\n  ${name}: ""\n`, /is empty/],
+    ['an api-key record env name over an empty value', (name: string) => 'version: 1\nrecords:\n  llm-pi-ai/acme:\n'
+      + `    kind: api-key\n    env:\n      ${name}: ""\n`, /must be a non-empty string/],
+  ])('describes instead of quoting a name with the form of a credential: %s', async (_case, document, message) => {
+    // Assembled at run time so that no literal here has the form of a real token.
+    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    await writeCredentials(path, document(pasted))
+    const failure = await new Context().plugin(LocalCredentialProvider, { path, watch: false })
+      .then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    const text = (failure as Error).message
+    expect(text).toMatch(message)
+    expect(text).toContain('a name omitted because it has the form of a credential')
+    expect(text).not.toContain(pasted)
   })
 
   it('never puts a credential value in a diagnostic', async () => {

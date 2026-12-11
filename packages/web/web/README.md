@@ -46,7 +46,7 @@ The failure branches throw `WebError`, whose structured code (plus message detai
 
 ## Provider helpers
 
-`providerKeySource(ctx, { plugin, inline, ref })` is the one key-resolution policy a search provider binds to: an inlined key wins, then the managed credential store, then every launch-environment layer. The store's answer is cached and re-read at once, on every `refresh()` the provider's settings section triggers, and whenever a credential is written under the watched reference, so `available()` stays a cheap synchronous check. A reference outside the seam's grammar, or inside it with the form of a credential (`hasCredentialForm`), skips the store; a store failure warns and leaves the environment answering.
+`providerKeySource(ctx, { plugin, inline, ref })` is the one key-resolution policy a search provider binds to: an inlined key wins, then the managed credential store, then every launch-environment layer. The store's answer is cached and re-read at once, on every `refresh()` the provider's settings section triggers, and whenever a credential is written under the watched reference, so `available()` stays a cheap synchronous check. A reference outside the seam's grammar, or inside it with the form of a credential (`hasCredentialForm`), skips the store; a store failure warns with the reference the store was asked about and leaves the environment answering. A search provider does not refuse such a reference: its settings write is stored, its provider resolves no key through it, and the Web settings page shows no key input for it, so the reference is corrected in the settings document.
 
 ## Vocabulary
 

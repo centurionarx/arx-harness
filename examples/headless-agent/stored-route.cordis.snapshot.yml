@@ -4,7 +4,10 @@
 # catalog route that fails, once through an override naming a model the
 # installed catalog does not describe, once through a field of the wrong type,
 # and once through a credential typed as the route's reference name, and pins
-# that the declared route still answers the prompt.
+# that the declared route still answers the prompt. A second scenario stores
+# the credential as the reference name of the route the prompt is sent to, and
+# pins that the route is not served and that the transcript never holds the
+# value.
 - id: base
   name: '@arx-ai/cordis-plugin-include'
   config:

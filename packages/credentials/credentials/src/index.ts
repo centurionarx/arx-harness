@@ -47,10 +47,10 @@ export function isCredentialRefName(value: string): boolean {
   return REF_PATTERN.test(value)
 }
 
-/** Shortest unbroken run of letters and digits that is refused whatever its letter case. */
+/** Shortest unbroken run of letters and digits that is refused unless it is letters in one case. */
 const CREDENTIAL_RUN_LENGTH = 32
 
-/** Shortest unbroken run of letters and digits that is refused when it mixes upper and lower case. */
+/** Shortest unbroken run of letters and digits that is refused when it holds a digit and both letter cases. */
 const CREDENTIAL_MIXED_RUN_LENGTH = 20
 
 function mixesLetterCase(text: string): boolean {
@@ -64,23 +64,34 @@ function mixesLetterCase(text: string): boolean {
  * {@link isCredentialRefName}; a consumer that would display, log, or resolve
  * such a field asks this as well and treats a match as the credential itself.
  *
- * A string matches when a run of letters and digits between underscores
- * contains a digit and is either 32 characters or longer, or 20 characters or
- * longer with both letter cases; or when the whole string is 32 characters or
- * longer and contains a digit and both letter cases, which covers a token
- * whose alphabet includes the underscore. Environment-variable names are made
- * of short words, so they do not match. The check is a heuristic with known
- * misses: a token shorter than 32 characters with no digit, and an identifier
- * in one letter case shorter than 32 characters, read as names.
+ * A string matches under any of three rules, where a run is the letters and
+ * digits between two underscores:
+ *
+ * - a run of 32 characters or more holds a digit or both letter cases;
+ * - a run of 20 characters or more holds a digit and both letter cases;
+ * - the whole string is 32 characters or more and holds a digit and both
+ *   letter cases, which covers a token whose alphabet includes the underscore.
+ *
+ * The check is a heuristic and errs in both directions. A reference name that
+ * meets a rule matches as well, for example a camel-case name of 32 letters
+ * or more with no underscore, or a name of 32 characters or more with a digit
+ * and both letter cases; a name in one letter case with underscores between
+ * words shorter than 32 characters never matches. A string that meets no rule
+ * reads as a name, including these credential forms: a run of letters in one
+ * case, of any length; a run shorter than 32 characters that holds no digit
+ * or one letter case; and a run shorter than 20 characters that holds a digit
+ * and both letter cases, inside a string shorter than 32 characters.
  * @param value - candidate reference.
  * @returns true when the string has the form of a credential.
  */
 export function hasCredentialForm(value: string): boolean {
   if (value.length >= CREDENTIAL_RUN_LENGTH && /[0-9]/.test(value) && mixesLetterCase(value)) return true
-  return value.split('_').some(run => /[0-9]/.test(run) && (
-    run.length >= CREDENTIAL_RUN_LENGTH
-    || (run.length >= CREDENTIAL_MIXED_RUN_LENGTH && mixesLetterCase(run))
-  ))
+  return value.split('_').some((run) => {
+    const holdsDigit = /[0-9]/.test(run)
+    const mixed = mixesLetterCase(run)
+    return (run.length >= CREDENTIAL_RUN_LENGTH && (holdsDigit || mixed))
+      || (run.length >= CREDENTIAL_MIXED_RUN_LENGTH && holdsDigit && mixed)
+  })
 }
 
 /**

@@ -329,7 +329,10 @@ describe('record mutation', () => {
     await expect(put(ctx, CODEX, { kind: 'api-key', env: { 'not a name': 'value' } }))
       .rejects.toThrow('an env name of record "llm-pi-ai/openai-codex" is not a credential reference name')
     await expect(put(ctx, CODEX, { kind: 'api-key', env: { AWS_REGION: '' } }))
-      .rejects.toThrow(/non-empty string/)
+      .rejects.toThrow('env "AWS_REGION" must be a non-empty string')
+    // An env name with the form of a credential is described, not quoted.
+    await expect(put(ctx, CODEX, { kind: 'api-key', env: { [`gsk_${'fixtureValue0'.repeat(4)}`]: '' } }))
+      .rejects.toThrow('env a name omitted because it has the form of a credential must be a non-empty string')
     expect(await ctx.credentials.readRecord(CODEX)).toBeUndefined()
     await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })

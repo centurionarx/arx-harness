@@ -879,11 +879,13 @@ describe('provider profile lifecycle', () => {
       .toThrow('provider "openai" apiKeyEnv must be a credential reference name')
     expect(() => resolveProfiles({ openai: { apiKeyEnv: 'not-a-var!' } })).not.toThrow(/not-a-var/)
     // A value inside the grammar with the form of a credential is refused the
-    // same way; a name made of short words, in either letter case, resolves.
-    const pasted = `gsk_${'fixtureValue0'.repeat(4)}`
-    expect(() => resolveProfiles({ openai: { apiKeyEnv: pasted } }))
-      .toThrow('provider "openai" apiKeyEnv must be a credential reference name')
-    expect(() => resolveProfiles({ openai: { apiKeyEnv: pasted } })).not.toThrow(/fixtureValue0/)
+    // same way, with or without a digit; a name in one letter case with
+    // underscores between its words resolves.
+    for (const pasted of [`gsk_${'fixtureValue0'.repeat(4)}`, `hf_${'fixtureValue'.repeat(3).slice(0, 34)}`]) {
+      expect(() => resolveProfiles({ openai: { apiKeyEnv: pasted } }))
+        .toThrow('provider "openai" apiKeyEnv must be a credential reference name')
+      expect(() => resolveProfiles({ openai: { apiKeyEnv: pasted } })).not.toThrow(/fixtureValue/)
+    }
     for (const name of ['OPENAI_API_KEY', 'openai_api_key', 'MYCOMPANYINTERNALGATEWAY2_API_KEY']) {
       expect(resolveProfiles({ openai: { apiKeyEnv: name } }).get('openai')?.apiKeyEnv).toBe(name)
     }

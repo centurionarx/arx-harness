@@ -12,7 +12,7 @@ A stored route with a field of the wrong type, such as `defaultContextWindow: bi
 
 ## Decision
 
-- The redactor returns a `credential-ref` string only when it fits the reference-name grammar (`isCredentialRefName` from `@arx-ai/arx-credentials`). Any other value is omitted from every data layer and from schema defaults. The serialized schema node keeps its type and role. A `credential-ref` role on a node that is not a string, inside a union, or on a dict key schema rejects the redacted read, as a secret in those positions does.
+- The redactor returns a `credential-ref` string only when it fits the reference-name grammar (`isCredentialRefName` from `@arx-ai/arx-credentials`); [a later change](2026-12-11-credential-form-in-a-reference-field.md) also omits a string inside the grammar with the form of a credential. Any other value is omitted from every data layer and from schema defaults. The serialized schema node keeps its type and role. A `credential-ref` role on a node that is not a string, inside a union, or on a dict key schema rejects the redacted read, as a secret in those positions does.
 - `web-search-exa` and `web-search-perplexity` mark `apiKeyEnv` with `role('credential-ref')`.
 - `web-search-exa` and `web-search-perplexity` mark `apiKey` with `role('secret')`. A redacted read omits its value from every layer and lists the slot under `secrets`. The provider reads the section in-process, where nothing is redacted, so key resolution is unchanged.
 - `credentialRef` states the grammar in its `TypeError` and omits the rejected string.
