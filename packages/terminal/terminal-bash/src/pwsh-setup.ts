@@ -1,5 +1,5 @@
 /**
- * pwsh startup setup source and the read size its readiness checks need.
+ * pwsh startup setup source and the retained size its readiness checks need.
  * @module @arx-ai/arx-terminal-bash/pwsh-setup
  */
 
@@ -41,3 +41,20 @@ export const MIN_MAX_READ_BYTES = Math.max(
   Buffer.byteLength(PWSH_PROMPT_SETUP),
   Buffer.byteLength(PROMPT_LITERAL_LEAD) + Buffer.byteLength('\n') + Buffer.byteLength(CONTROLLED_PROMPT),
 )
+
+/**
+ * Newest retained lines that each pwsh startup check reads. The echoed setup
+ * source can span several of them when the terminal breaks it into rows.
+ */
+export const STARTUP_READ_LINES = 20
+
+/**
+ * Smallest `scrollbackLines` the pwsh startup checks can work with: the lines
+ * they read. The proof without a prompt marker needs the retained scrollback to
+ * hold every row of {@link PROMPT_LITERAL_LEAD} before the controlled prompt
+ * line. With fewer lines a row of that source can drop out, or with one line
+ * only the prompt line remains, and the proof would accept the echoed prompt
+ * literal as the shell's prompt. The value assumes the echoed source before the
+ * prompt literal and the prompt line fit in {@link STARTUP_READ_LINES} rows.
+ */
+export const MIN_SCROLLBACK_LINES = STARTUP_READ_LINES

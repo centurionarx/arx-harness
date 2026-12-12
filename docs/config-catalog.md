@@ -2918,13 +2918,16 @@ export interface Config {
   rows?: number
   /** Terminal columns. */
   cols?: number
-  /** Maximum retained logical lines. */
+  /**
+   * Maximum retained logical lines; at least 20, the line count the pwsh
+   * startup checks read.
+   */
   scrollbackLines?: number
   /** Maximum retained UTF-8 bytes. */
   scrollbackMaxBytes?: number
   /**
-   * Maximum bytes returned by one read or settled viewport; at least
-   * {@link MIN_MAX_READ_BYTES}, the tail the pwsh startup checks read.
+   * Maximum bytes returned by one read or settled viewport; at least 98, the
+   * byte length the pwsh startup checks need.
    */
   maxReadBytes?: number
   /** Readiness polling interval. */
