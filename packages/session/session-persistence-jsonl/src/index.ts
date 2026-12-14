@@ -336,6 +336,22 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   }
 
   /**
+   * Observe the file identity in the one project directory the header's cwd selects.
+   * The cost is constant in the number of other stored sessions; a log for the same id
+   * in another project directory is not observed, so it returns undefined.
+   * @param meta - Persisted header whose `id` and `cwd` select the log path.
+   * @param signal - Optional cancellation for the layout checks and stat.
+   * @returns The same revision {@link readRevision} returns, or undefined for an absent log.
+   */
+  override async readRevisionAt(meta: SessionHeader, signal?: AbortSignal): Promise<PersistenceRevision | undefined> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal?.throwIfAborted()
+    const path = await this.probeLog(projectDir(this.root, meta.cwd), meta.id, signal)
+    return path === undefined ? undefined : this.statRevision(path, signal)
+  }
+
+  /**
    * Read one log's stat-derived revision without loading its event bytes.
    * Resolving an id with unknown cwd still scans the project directories.
    */
@@ -345,6 +361,11 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     const path = await this.findLog(id, signal)
     if (path === undefined) return undefined
+    return this.statRevision(path, signal)
+  }
+
+  /** Read a discovered log's stat-derived revision; a log removed after discovery is absent. */
+  private async statRevision(path: string, signal?: AbortSignal): Promise<PersistenceRevision | undefined> {
     try {
       const identity = await stat(path, { bigint: true })
       signal?.throwIfAborted()
@@ -1054,23 +1075,32 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const matches: string[] = []
     for (const project of await this.listProjectDirs(signal)) {
       signal?.throwIfAborted()
-      await this.rejectLegacyFlatArtifact(project, id, signal)
-      signal?.throwIfAborted()
-      const dir = join(project, encodeSegment(id))
-      const path = join(dir, `session${logSuffix(this.compression)}`)
-      const opposite = join(dir, `session${logSuffix(this.oppositeCompression())}`)
-      const oppositeExists = await this.exists(opposite)
-      signal?.throwIfAborted()
-      if (oppositeExists) throw this.encodingMismatch(opposite)
-      const pathExists = await this.exists(path)
-      signal?.throwIfAborted()
-      if (pathExists) matches.push(path)
+      const path = await this.probeLog(project, id, signal)
+      if (path !== undefined) matches.push(path)
     }
     if (matches.length > 1) {
       throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
     }
     signal?.throwIfAborted()
     return matches[0]
+  }
+
+  /**
+   * Find one session's log in one project directory, rejecting the legacy flat layout
+   * and a log in the other compression encoding.
+   */
+  private async probeLog(project: string, id: SessionId, signal?: AbortSignal): Promise<string | undefined> {
+    await this.rejectLegacyFlatArtifact(project, id, signal)
+    signal?.throwIfAborted()
+    const dir = join(project, encodeSegment(id))
+    const path = join(dir, `session${logSuffix(this.compression)}`)
+    const opposite = join(dir, `session${logSuffix(this.oppositeCompression())}`)
+    const oppositeExists = await this.exists(opposite)
+    signal?.throwIfAborted()
+    if (oppositeExists) throw this.encodingMismatch(opposite)
+    const pathExists = await this.exists(path)
+    signal?.throwIfAborted()
+    return pathExists ? path : undefined
   }
 
   /** Require an existing configured root to be a readable directory. */

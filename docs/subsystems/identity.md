@@ -498,9 +498,10 @@ async executionRevision(authority: RequestAuthority, id: SessionId, signal?: Abo
 async executionHeaders(authority: RequestAuthority, workspaceId: WorkspaceId, signal?: AbortSignal): Promise<SessionHeader[]>
 
 /**
- * Pair owned execution headers with revisions from one authoritative provider scan.
+ * Pair owned execution headers with revisions read at each indexed header's location.
  * The index supplies membership candidates; each owner and materialized source
- * is checked independently before any metadata is returned to the worker.
+ * is checked independently before any metadata is returned to the worker. The
+ * provider work grows with the workspace's indexed sessions, not with the control's.
  * @param authority - Current sealed USER authority.
  * @param workspaceId - Operator-assigned workspace bound to the requesting lease.
  * @param signal - Optional cancellation throughout metadata and ownership observation.

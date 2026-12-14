@@ -683,9 +683,10 @@ export class ProjectStorage extends Service {
   }
 
   /**
-   * Pair owned execution headers with revisions from one authoritative provider scan.
+   * Pair owned execution headers with revisions read at each indexed header's location.
    * The index supplies membership candidates; each owner and materialized source
-   * is checked independently before any metadata is returned to the worker.
+   * is checked independently before any metadata is returned to the worker. The
+   * provider work grows with the workspace's indexed sessions, not with the control's.
    * @param authority - Current sealed USER authority.
    * @param workspaceId - Operator-assigned workspace bound to the requesting lease.
    * @param signal - Optional cancellation throughout metadata and ownership observation.
@@ -698,19 +699,18 @@ export class ProjectStorage extends Service {
     signal?.throwIfAborted()
     const values = this.database().prepare('SELECT * FROM history WHERE user=? AND workspace=? ORDER BY session').all(scope.userId,
       workspaceId).map(row)
-    const materialized = new Map((await this.ctx.sessionPersistence.listSnapshots(signal)).map(snapshot =>
-      [snapshot.header.id, snapshot.revision] as const))
-    signal?.throwIfAborted()
     const snapshots: SessionPersistenceSnapshot[] = []
     for (const value of values) {
       signal?.throwIfAborted()
       const id = SessionId(value.session)
-      const revision = materialized.get(id)
+      const header = JSON.parse(value.header) as SessionHeader
+      const revision = await this.ctx.sessionPersistence.readRevisionAt(header, signal)
+      signal?.throwIfAborted()
       if (revision === undefined) continue
       try {
         await this.ctx.webIdentity.authorizeOwner(authority, { kind: 'session', sessionId: id })
         signal?.throwIfAborted()
-        snapshots.push({ header: JSON.parse(value.header) as SessionHeader, revision })
+        snapshots.push({ header, revision })
       } catch (error) {
         if (!(error instanceof WebIdentityError) || error.status !== 403) throw error
       }

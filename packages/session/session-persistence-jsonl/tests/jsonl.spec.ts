@@ -1265,6 +1265,51 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await expect(ctx.sessionPersistence.load(m.id)).rejects.toThrow(/unsupported flat-file layout/)
   })
 
+  it('reads a header-located revision without listing other project directories', async () => {
+    const m = meta('revision-at', '/located')
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    for (let index = 0; index < 3; index++) {
+      const other = meta(`revision-at-other-${index}`, `/other-${index}`)
+      await ctx.sessionPersistence.create(other)
+      await ctx.sessionPersistence.append(other.id, oneTurnLog())
+    }
+    const persistence = ctx.sessionPersistence as JsonlSessionPersistence
+    const revision = await persistence.readRevision(m.id)
+    expect(revision).toBeDefined()
+    const internals = persistence as unknown as { listProjectDirs(signal?: AbortSignal): Promise<string[]> }
+    const listing = vi.spyOn(internals, 'listProjectDirs')
+
+    expect(await persistence.readRevisionAt(m)).toBe(revision)
+    expect(await persistence.readRevisionAt({ ...m, cwd: '/elsewhere' })).toBeUndefined()
+    expect(await persistence.readRevisionAt(meta('revision-at-absent', '/located'))).toBeUndefined()
+    expect(listing).not.toHaveBeenCalled()
+    await persistence.append(m.id, [{ type: 'turn/start', seq: oneTurnLog().length, time: 10, data: { turn: 2 } }])
+    expect(await persistence.readRevisionAt(m)).not.toBe(revision)
+    expect(await persistence.readRevisionAt(m)).toBe(await persistence.readRevision(m.id))
+    const reason = new Error('located revision cancelled')
+    await expect(persistence.readRevisionAt(m, AbortSignal.abort(reason))).rejects.toBe(reason)
+  })
+
+  it('rejects a legacy flat artifact at the header location', async () => {
+    const flat = meta('revision-at-flat', '/legacy')
+    await ctx.sessionPersistence.create(flat)
+    await ctx.sessionPersistence.append(flat.id, oneTurnLog())
+    expect(await ctx.sessionPersistence.readRevisionAt(flat)).toBeDefined()
+    const project = projectDir(root, flat.cwd)
+    await writeFile(join(project, `${encodeSegment(flat.id)}.jsonl`), 'legacy')
+    await expect(ctx.sessionPersistence.readRevisionAt(flat)).rejects.toThrow(/unsupported flat-file layout/)
+  })
+
+  it('rejects the other encoding at the header location', async () => {
+    const zstd = meta('revision-at-zstd', '/encoded')
+    await ctx.sessionPersistence.create(zstd)
+    await ctx.sessionPersistence.append(zstd.id, oneTurnLog())
+    expect(await ctx.sessionPersistence.readRevisionAt(zstd)).toBeDefined()
+    await writeFile(logPath(root, zstd.cwd, zstd.id, 'zstd'), 'compressed')
+    await expect(ctx.sessionPersistence.readRevisionAt(zstd)).rejects.toThrow(/configured for compression "none"/)
+  })
+
   it('list skips empty and non-header session logs (metadata-only read)', async () => {
     // A real session…
     await ctx.sessionPersistence.create(meta('real', '/p'))

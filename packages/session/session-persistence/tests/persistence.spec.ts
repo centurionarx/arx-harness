@@ -289,6 +289,23 @@ describe('the inherited readRawPage and materialize defaults', () => {
   })
 })
 
+describe('the inherited readRevisionAt default', () => {
+  it('observes the same revision as readRevision for a header, honoring an aborted signal', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(MemoryPersistence)
+    const header = meta('revision-at-default')
+    await ctx.sessionPersistence.create(header)
+    await ctx.sessionPersistence.append(header.id, oneTurnLog())
+    const revision = await ctx.sessionPersistence.readRevision(header.id)
+    expect(revision).toBeDefined()
+    expect(await ctx.sessionPersistence.readRevisionAt(header)).toBe(revision)
+    expect(await ctx.sessionPersistence.readRevisionAt(meta('revision-at-absent'))).toBeUndefined()
+    const reason = new Error('revision cancelled')
+    await expect(ctx.sessionPersistence.readRevisionAt(header, AbortSignal.abort(reason))).rejects.toBe(reason)
+  })
+})
+
 // Each fixture shares one map across mounts. No `corruptTail` is supplied because map writes are
 // atomic; the suite asserts that skip while JSONL and SQLite cover the repair branch.
 runCoordinatorContract('memory', async (): Promise<CoordinatorFixture> => {
