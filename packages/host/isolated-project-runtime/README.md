@@ -36,7 +36,7 @@ Unscoped `session.list`, `session.search` and `workspace.list` are answered by c
 
 The existing SSE carrier parses mux and host frames. Owner references are verified before emission against the sub-stream's workspace, so a frame naming another workspace is dropped; foreign aggregate rows are filtered, and generic remote host events are refused. Logout, security revision changes and disposal abort transports and cancel retained supervisor leases.
 
-The private worker-history RPC has a closed `list-snapshots` operation. Control observes one actual provider metadata scan, filters every session through current owner/workspace membership and revalidates authority before returning headers and source-qualified revisions. Worker `list` and `listSnapshots` consume that receipt without per-session global scans. Individual snapshot reads retain complete event validation and before/after `readRevision` checks. Index rows never supply revision tokens.
+The private worker-history RPC has a closed `list-snapshots` operation. Control reads one provider revision per session indexed in the requested workspace through `readRevisionAt`, at the log location the indexed header selects, filters every session through current owner/workspace membership and revalidates authority before returning headers and source-qualified revisions. Worker `list` and `listSnapshots` consume that receipt without per-session global scans. Individual snapshot reads retain complete event validation and before/after `readRevision` checks. Index rows select which log is observed but never supply revision tokens.
 
 ## Model Experience
 

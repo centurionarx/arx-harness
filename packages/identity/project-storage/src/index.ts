@@ -704,7 +704,7 @@ export class ProjectStorage extends Service {
       signal?.throwIfAborted()
       const id = SessionId(value.session)
       const header = JSON.parse(value.header) as SessionHeader
-      const revision = await this.ctx.sessionPersistence.readRevisionAt(header, signal)
+      const revision = await this.ctx.sessionPersistence.readRevisionAt({ ...header, id }, signal)
       signal?.throwIfAborted()
       if (revision === undefined) continue
       try {

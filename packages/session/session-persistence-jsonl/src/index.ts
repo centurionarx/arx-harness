@@ -337,8 +337,10 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   /**
    * Observe the file identity in the one project directory the header's cwd selects.
-   * The cost is constant in the number of other stored sessions; a log for the same id
-   * in another project directory is not observed, so it returns undefined.
+   * After the process's one-time root encoding check, it makes four existence checks and
+   * one stat, independent of other stored sessions. A log for the same id in another
+   * project directory is not observed, so it returns undefined, and a duplicate id there
+   * is not detected.
    * @param meta - Persisted header whose `id` and `cwd` select the log path.
    * @param signal - Optional cancellation for the layout checks and stat.
    * @returns The same revision {@link readRevision} returns, or undefined for an absent log.

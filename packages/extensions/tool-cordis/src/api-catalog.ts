@@ -1833,7 +1833,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'readRevisionAt(meta: SessionHeader, signal?: AbortSignal): Promise<SessionPersistenceRevision | undefined>',
-        description: 'Observe one materialized log\'s revision at the location its persisted header selects. Providers that place logs by header fields override this to probe that location alone, so the cost does not grow with the number of other stored sessions; such a provider returns undefined for a log stored under different header fields. The default delegates to readRevision. Both return the same revision for one log.',
+        description: 'Observe one materialized log\'s revision at the location its persisted header selects. Providers that place logs by header fields override this to probe that location alone, so the cost does not grow with the number of other stored sessions; such a provider returns undefined for a log stored under different header fields. The default delegates to readRevision. Both return the same revision for a log whose id is stored in one location; such an override does not detect a duplicate id elsewhere.',
         parameters: [{ name: 'meta', description: 'Persisted header whose identity and location fields select the log.' }, { name: 'signal', description: 'Optional cancellation for the provider\'s observation.' }],
         returns: 'The provider\'s current revision, or undefined for an absent log.',
       },
