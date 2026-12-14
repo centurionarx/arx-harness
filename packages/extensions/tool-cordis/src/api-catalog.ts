@@ -1653,7 +1653,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async executionSnapshots(authority: RequestAuthority, workspaceId: WorkspaceId, signal?: AbortSignal): Promise<SessionPersistenceSnapshot[]>',
-        description: 'Pair owned execution headers with revisions from one authoritative provider scan. The index supplies membership candidates; each owner and materialized source is checked independently before any metadata is returned to the worker.',
+        description: 'Pair owned execution headers with revisions read at each indexed header\'s location. The index supplies membership candidates; each owner and materialized source is checked independently before any metadata is returned to the worker. The provider work grows with the workspace\'s indexed sessions, not with the control\'s.',
         parameters: [{ name: 'authority', description: 'Current sealed USER authority.' }, { name: 'workspaceId', description: 'Operator-assigned workspace bound to the requesting lease.' }, { name: 'signal', description: 'Optional cancellation throughout metadata and ownership observation.' }],
         returns: 'Original owned headers and actual source-qualified revisions.',
       },
@@ -1829,6 +1829,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async readRevision(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceRevision | undefined>',
         description: 'Observe one materialized log\'s source-qualified revision without mutation. Providers with direct identity lookup override this metadata-list fallback. An unchanged source keeps its revision; an absent lazy log returns undefined.',
         parameters: [{ name: 'id', description: 'Persisted session identity, independent of any index projection.' }, { name: 'signal', description: 'Optional cancellation for the provider\'s observation.' }],
+        returns: 'The provider\'s current revision, or undefined for an absent log.',
+      },
+      {
+        signature: 'readRevisionAt(meta: SessionHeader, signal?: AbortSignal): Promise<SessionPersistenceRevision | undefined>',
+        description: 'Observe one materialized log\'s revision at the location its persisted header selects. Providers that place logs by header fields override this to probe that location alone, so the cost does not grow with the number of other stored sessions; such a provider returns undefined for a log stored under different header fields. The default delegates to readRevision. Both return the same revision for a log whose id is stored in one location; such an override does not detect a duplicate id elsewhere.',
+        parameters: [{ name: 'meta', description: 'Persisted header whose identity and location fields select the log.' }, { name: 'signal', description: 'Optional cancellation for the provider\'s observation.' }],
         returns: 'The provider\'s current revision, or undefined for an absent log.',
       },
     ],

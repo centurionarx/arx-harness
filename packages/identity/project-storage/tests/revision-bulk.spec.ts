@@ -1,4 +1,4 @@
-/** Source-qualified per-id observations and one-scan metadata over real providers. */
+/** Source-qualified per-id observations and header-located workspace metadata over real providers. */
 import { afterEach, expect, it, vi, afterAll, beforeAll } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,7 +100,7 @@ it('reads the original SQLite source revision directly through the real provider
     .rejects.toThrow('SQLite cancelled')
   expect(global).not.toHaveBeenCalled()
 })
-it('pairs only materialized current owner rows with one actual provider snapshot scan', async () => {
+it('pairs only materialized current owner rows with header-located revisions and no global scan', async () => {
   const h = await fixture(), a = await owned(h), b = await owned(h, 1)
   await h.ctx.projectStorage.append(a.authority, a.meta.id, oneTurnLog())
   await h.ctx.projectStorage.append(b.authority, b.meta.id, oneTurnLog())
@@ -112,26 +112,30 @@ it('pairs only materialized current owner rows with one actual provider snapshot
   await h.ctx.webIdentity.deleteSession(a.authority, deleted.id)
   const original = (await h.ctx.sessionPersistence.listSnapshots()).find(value => value.header.id === a.meta.id)
   const global = vi.spyOn(h.ctx.sessionPersistence, 'listSnapshots')
+  const located = vi.spyOn(h.ctx.sessionPersistence, 'readRevisionAt')
   const result = await h.ctx.projectStorage.executionSnapshots(a.authority, a.workspace.workspaceId)
   expect(result).toEqual([{ header: a.meta, revision: original!.revision }])
-  expect(global).toHaveBeenCalledTimes(1)
+  expect(global).not.toHaveBeenCalled()
+  // One observation per row indexed in the requested workspace; the other user's session is never probed.
+  expect(located.mock.calls.map(([header]) => header.id).sort()).toEqual([a.meta.id, lazy.id, deleted.id].sort())
   expect(result.map(value => value.header.id)).not.toContain(lazy.id)
   expect(result.map(value => value.header.id)).not.toContain(b.meta.id)
   expect(result.map(value => value.header.id)).not.toContain(deleted.id)
-  global.mockClear()
+  located.mockClear()
   await expect(h.ctx.projectStorage.executionSnapshots(b.authority, a.workspace.workspaceId)).rejects.toMatchObject({ status: 403 })
   const master = h.master
   if (master === undefined) throw new Error('Real MASTER authority fixture missing')
   await expect(h.ctx.projectStorage.executionSnapshots(master, a.workspace.workspaceId)).rejects.toMatchObject({ status: 403 })
+  expect(located).not.toHaveBeenCalled()
   expect(global).not.toHaveBeenCalled()
 })
-it('withholds metadata when cancellation arrives after the real provider scan', async () => {
+it('withholds metadata when cancellation arrives after a real provider observation', async () => {
   const h = await fixture(), own = await owned(h)
   await h.ctx.projectStorage.append(own.authority, own.meta.id, oneTurnLog())
   const controller = new AbortController()
-  const actual = h.ctx.sessionPersistence.listSnapshots.bind(h.ctx.sessionPersistence)
-  vi.spyOn(h.ctx.sessionPersistence, 'listSnapshots').mockImplementationOnce(async (signal) => {
-    const result = await actual(signal)
+  const actual = h.ctx.sessionPersistence.readRevisionAt.bind(h.ctx.sessionPersistence)
+  vi.spyOn(h.ctx.sessionPersistence, 'readRevisionAt').mockImplementationOnce(async (header, signal) => {
+    const result = await actual(header, signal)
     controller.abort(new Error('metadata cancelled'))
     return result
   })

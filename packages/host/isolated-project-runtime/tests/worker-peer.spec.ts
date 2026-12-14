@@ -244,7 +244,7 @@ describe('native worker provider over a real private broker transport', () => {
       expect((await h.ctx.sessionPersistence.readRaw(own.meta.id))!.content).toBe(before)
     } finally { release.resolve(undefined); append.mockRestore(); onOperation = undefined }
   })
-  it('omits a snapshot physically removed after the authorized header scan and before physical revision qualification', async () => {
+  it('omits a snapshot physically removed after the indexed log check and before physical revision qualification', async () => {
     const persistence = await worker()
     persistence.bind(capability, own.scope)
     const snapshots = await h.ctx.sessionPersistence.listSnapshots()
@@ -254,8 +254,8 @@ describe('native worker provider over a real private broker transport', () => {
     }))
     const originalStat = fsPromises.stat
     let removed = false
-    // The original JSONL listSnapshots awaits its real header/identity scan before
-    // this bigint stat. Delegate the actual stat after real deletion: ENOENT is genuine.
+    // The control's JSONL readRevisionAt awaits its real existence checks of the indexed
+    // log before this bigint stat. Delegate the actual stat after real deletion: ENOENT is genuine.
     const qualification = vi.spyOn(fsPromises, 'stat').mockImplementation(async (path, options) => {
       if (!removed && options?.bigint === true && paths.has(String(path))) {
         removed = true
