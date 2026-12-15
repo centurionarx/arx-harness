@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-code-runtime-python",
   "description": "CPython subprocess implementation of the arx Harness code-execution seam",
-  "version": "1.0.137",
+  "version": "1.0.138",
   "publishConfig": {
     "access": "public"
   },
