@@ -1,6 +1,6 @@
 {
   "name": "@arx-ai/arx-web-identity",
-  "version": "1.0.136",
+  "version": "1.0.137",
   "description": "Native web identity web-identity",
   "type": "module",
   "main": "lib/index.js",

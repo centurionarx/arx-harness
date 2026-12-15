@@ -1,7 +1,8 @@
 import { createUserMessage } from '@arx-ai/arx-llm'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Socket } from 'node:net'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
 import type { Agent } from '@arx-ai/arx-agent'
 import AgentLoop from '@arx-ai/arx-agent-loop'
@@ -86,17 +87,58 @@ function finalAssistantText(agent: Agent): string | undefined {
     .join('')
 }
 
-async function unusedPort(): Promise<number> {
+// Ports a parallel test process can draw from `listen(0)` are the kernel's
+// ephemeral range: 32768-60999 on Linux, 49152-65535 on macOS and Windows. A
+// port taken from `listen(0)` and released returns to that pool, where another
+// fork can bind it before the refused request and accept that request, which
+// then hangs until the stream idle timeout (issue #289). Ports below every
+// ephemeral range are never assigned by `listen(0)`.
+const REFUSED_PORT_MIN = 20_000
+const REFUSED_PORT_MAX = 32_767
+const REFUSED_PORT_ATTEMPTS = 20
+
+function listenOnce(port: number): Promise<boolean> {
   const server = createServer()
-  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
-  const port = (server.address() as AddressInfo).port
-  await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
-  return port
+  return new Promise((resolve) => {
+    server.once('error', () => { resolve(false) })
+    server.listen(port, '127.0.0.1', () => {
+      server.close(() => { resolve(true) })
+    })
+  })
+}
+
+async function refusedPort(): Promise<number> {
+  for (let attempt = 0; attempt < REFUSED_PORT_ATTEMPTS; attempt++) {
+    const port = REFUSED_PORT_MIN + Math.floor(Math.random() * (REFUSED_PORT_MAX - REFUSED_PORT_MIN + 1))
+    if (await listenOnce(port)) return port
+  }
+  throw new Error(`no bindable port in ${String(REFUSED_PORT_MIN)}-${String(REFUSED_PORT_MAX)} after ${String(REFUSED_PORT_ATTEMPTS)} attempts`)
+}
+
+/**
+ * Record how each outbound TCP connection to `port` ends: `connected` when a
+ * listener accepted it, otherwise the socket error code.
+ */
+function watchConnections(port: number): { outcomes: string[]; stop: () => void } {
+  const outcomes: string[] = []
+  const onSocket = (message: unknown): void => {
+    const { socket } = message as { socket: Socket }
+    socket.once('connect', () => {
+      if (socket.remotePort === port) outcomes.push('connected')
+    })
+    socket.once('error', (error: NodeJS.ErrnoException & { port?: number }) => {
+      if (error.port === port) outcomes.push(error.code ?? error.message)
+    })
+  }
+  subscribe('net.client.socket', onSocket)
+  return { outcomes, stop: () => { unsubscribe('net.client.socket', onSocket) } }
 }
 
 describe('bounded retry through the real HTTP/SSE adapter', () => {
   it('recovers from a true refused connection after the endpoint starts during backoff', async () => {
-    const port = await unusedPort()
+    const port = await refusedPort()
+    const connections = watchConnections(port)
+    onTestFinished(connections.stop)
     context = await harness(`http://127.0.0.1:${port}`, { initialDelayMs: 100 })
     const agent = context.agentLoop.create(SessionId('wire-refused'), {
       provider: 'deepseek',
@@ -111,6 +153,9 @@ describe('bounded retry through the real HTTP/SSE adapter', () => {
     await sendAndWait(context, agent)
     const server = await recoveryServer
 
+    // The first attempt must reach no listener; `connected` here means another
+    // process held the port, not that refusal was misclassified.
+    expect(connections.outcomes).toEqual(['ECONNREFUSED', 'connected'])
     expect(server).toBeDefined()
     expect(server?.requests).toHaveLength(1)
     expect(agent.session.events.filter(event => event.type === 'step/start')
