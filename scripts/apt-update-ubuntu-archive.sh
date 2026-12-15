@@ -19,4 +19,4 @@ fi
 
 sudo apt-get update -q \
   -o Dir::Etc::sourcelist="$UBUNTU_SOURCES" \
-  -o Dir::Etc::sourceparts=-
+  -o Dir::Etc::sourceparts=/dev/null

@@ -1,7 +1,36 @@
-/** Publish failure classification and the run's rate-limit deadline. */
+/** Publish failure classification, the run's rate-limit deadline, and the per-tarball retry loop. */
 
-import { describe, expect, it } from 'vitest'
-import { classifyPublishFailure, RateLimitDeadline, rateLimitPolicy } from './publish.ts'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CommandResult } from './process.ts'
+import { classifyPublishFailure, publishTarball, RateLimitDeadline, rateLimitPolicy } from './publish.ts'
+
+const commands = vi.hoisted(() => ({
+  publishes: [] as CommandResult[],
+  views: [] as CommandResult[],
+  published: 0,
+  sleeps: [] as number[],
+}))
+
+vi.mock('./process.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('./process.ts')>(),
+  attemptEchoed: () => {
+    commands.published += 1
+    return commands.publishes.shift() ?? failed('npm error code E500')
+  },
+  attempt: () => commands.views.shift() ?? failed('npm error code E404'),
+}))
+
+vi.mock('node:timers/promises', async importOriginal => ({
+  ...await importOriginal<typeof import('node:timers/promises')>(),
+  setTimeout: (ms: number) => {
+    commands.sleeps.push(ms)
+    return Promise.resolve()
+  },
+}))
 
 describe('classifyPublishFailure', () => {
   it('treats E429 as rate limiting, not a short transient failure', () => {
@@ -46,3 +75,61 @@ describe('RateLimitDeadline', () => {
     expect(deadline.nextWait(start + 25 * 60_000 + 1)).toBeUndefined()
   })
 })
+
+describe('publishTarball', () => {
+  const tarball = join(mkdtempSync(join(tmpdir(), 'arx-publish-spec-')), 'pkg-1.0.0.tgz')
+  writeFileSync(tarball, 'tarball bytes')
+  const integrity = `sha512-${createHash('sha512').update('tarball bytes').digest('base64')}`
+  const open = () => new RateLimitDeadline(rateLimitPolicy('15', '240'), Date.now())
+
+  beforeEach(() => {
+    commands.publishes = []
+    commands.views = []
+    commands.published = 0
+    commands.sleeps = []
+  })
+
+  it('waits out rate limiting without spending the transient attempts', async () => {
+    commands.publishes = [...Array.from({ length: 5 }, () => failed('npm error code E429')), succeeded('')]
+    await publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')
+    expect(commands.published).toBe(6)
+    expect(commands.sleeps).toEqual(Array.from({ length: 5 }, () => 900_000))
+  })
+
+  it('fails with the progress once the next rate-limit wait passes the deadline', async () => {
+    commands.publishes = [failed('npm error code E429')]
+    const spent = new RateLimitDeadline(rateLimitPolicy('15', '15'), Date.now() - 1)
+    await expect(publishTarball(tarball, 'pkg', '1.0.0', spent, '3 published and 1 already present before it'))
+      .rejects.toThrow(/still rate limited at the run's deadline; 3 published and 1 already present before it\./)
+    expect(commands.sleeps).toEqual([])
+  })
+
+  it('counts a reported failure as published when the registry holds the same integrity', async () => {
+    commands.publishes = [failed('npm error code E409')]
+    commands.views = [succeeded(JSON.stringify(integrity))]
+    await publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')
+    expect(commands.published).toBe(1)
+  })
+
+  it('backs off a transient failure and stops after four attempts', async () => {
+    commands.publishes = Array.from({ length: 4 }, () => failed('npm error code E409'))
+    await expect(publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')).rejects.toThrow(/npm publish pkg@1\.0\.0 failed/)
+    expect(commands.published).toBe(4)
+    expect(commands.sleeps).toEqual([2_000, 4_000, 8_000])
+  })
+
+  it('surfaces a rejected payload without a retry', async () => {
+    commands.publishes = [failed('npm error code E403')]
+    await expect(publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')).rejects.toThrow(/E403/)
+    expect(commands.published).toBe(1)
+    expect(commands.sleeps).toEqual([])
+  })
+})
+
+function failed(stderr: string): CommandResult {
+  return { status: 1, stdout: '', stderr }
+}
+
+function succeeded(stdout: string): CommandResult {
+  return { status: 0, stdout, stderr: '' }
+}
