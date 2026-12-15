@@ -67,6 +67,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The confirmation lists every entry; a long list scrolls inside the dialog
+   so its actions stay on screen. */
+.setAsideDialogList {
+  max-height: min(240px, 40vh);
+  overflow-y: auto;
+}
+
 .rows {
   list-style: none;
   /* Extra air between the title/intro block and the first provider card. */
