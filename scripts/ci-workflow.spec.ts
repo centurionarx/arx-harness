@@ -737,7 +737,7 @@ function pathFilterMatches(patterns: string[], file: string): boolean {
  */
 function checkoutContainsScript(checkoutWith: Record<string, unknown>): boolean | undefined {
   const path = checkoutWith.path
-  if (path !== undefined && !['', '.', './', '${{ github.workspace }}'].includes(String(path))) return undefined
+  if (path !== undefined && (typeof path !== 'string' || !['', '.', './', '${{ github.workspace }}'].includes(path))) return undefined
   const repository = checkoutWith.repository
   if (repository !== undefined && repository !== '${{ github.repository }}') return false
   const sparse = checkoutWith['sparse-checkout']
