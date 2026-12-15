@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-storage-json",
   "description": "JSON file KV storage backend for the arx Harness storage hub",
-  "version": "1.0.136",
+  "version": "1.0.137",
   "publishConfig": {
     "access": "public"
   },
