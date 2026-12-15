@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-command-feedback",
   "description": "Log-only session feedback producer and human-facing slash command",
-  "version": "1.0.137",
+  "version": "1.0.138",
   "publishConfig": {
     "access": "public"
   },

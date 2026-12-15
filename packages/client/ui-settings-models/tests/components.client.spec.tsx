@@ -1080,6 +1080,29 @@ describe('stored entries the Host set aside', () => {
       .toEqual(['llm-pi-ai.providers.later'])
     expect(screen.queryByRole('dialog', { name: en.setAsideConfirmTitle })).toBeNull()
     expect(screen.queryByText(en.setAsideRejected)).toBeNull()
+
+    // One save corrects the listed entry and breaks another: the open dialog
+    // lists the new entry, which the next confirmation sends, without the
+    // refusal that answered the earlier list.
+    fireEvent.click(screen.getByRole('button', { name: en.setAsideRemove }))
+    const later = screen.getByRole('dialog', { name: en.setAsideConfirmTitle })
+    fireEvent.click(within(later).getByRole('button', { name: en.setAsideRemove }))
+    await within(later).findByText(en.setAsideRejected)
+    await reread({ 'llm-pi-ai': [['providers', 'other']] })
+    expect(within(screen.getByRole('dialog', { name: en.setAsideConfirmTitle })).getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(['llm-pi-ai.providers.other'])
+    expect(screen.queryByText(en.setAsideRejected)).toBeNull()
+  })
+
+  it('moves focus to the section heading when the removal takes the notice away', async () => {
+    const mutate = vi.fn(() => Promise.resolve(ok(wireNamespaces()[2]!)))
+    await mountWithSetAside(PI_AI, { mutate })
+    const open = screen.getByRole('button', { name: en.setAsideRemove })
+    open.focus()
+    fireEvent.click(open)
+    fireEvent.click(within(screen.getByRole('dialog', { name: en.setAsideConfirmTitle })).getByRole('button', { name: en.setAsideRemove }))
+    await waitFor(() => { expect(screen.queryByRole('group', { name: en.setAsideTitle })).toBeNull() })
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: en.title }))
   })
 
   it('stops at the first refused namespace and keeps naming what is left', async () => {

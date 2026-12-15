@@ -467,16 +467,20 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
+          $updateExit = $null
           try {
             $before = (Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate
             $updateExit = $LASTEXITCODE
-            $after = (Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion
-            Write-Output "Defender definitions $before -> $after in $([math]::Round($watch.Elapsed.TotalSeconds))s (MpCmdRun exit $updateExit)"
-            if ($updateExit -ne 0) { Write-Output "::warning::Defender definition update exited $updateExit; Windows Update may install them during the gates." }
           } catch {
             Write-Output "::warning::Defender definition update failed: $($_.Exception.Message)"
+          }
+          if ($null -ne $updateExit) {
+            $after = (Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusSignatureVersion
+            if ($null -eq $after) { $after = 'unknown' }
+            Write-Output "Defender definitions $before -> $after in $([math]::Round($watch.Elapsed.TotalSeconds))s (MpCmdRun exit $updateExit)"
+            if ($updateExit -ne 0) { Write-Output "::warning::Defender definition update exited $updateExit; Windows Update may install them during the gates." }
           }
           try {
             Set-Service -Name StorSvc -StartupType Disabled -ErrorAction Stop

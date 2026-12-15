@@ -2927,7 +2927,8 @@ export interface Config {
   scrollbackMaxBytes?: number
   /**
    * Maximum bytes returned by one read or settled viewport; at least 98, the
-   * byte length the pwsh startup checks need.
+   * byte length the pwsh startup checks need when the echoed setup has no line
+   * break inside it and no whitespace follows the prompt.
    */
   maxReadBytes?: number
   /** Readiness polling interval. */

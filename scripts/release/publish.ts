@@ -172,8 +172,9 @@ function registryState(name: string, version: string): RegistryState {
  * @param version - package version the tarball declares.
  * @param deadline - the run's rate-limit deadline.
  * @param progress - how many packages the run has published, for the failure message.
+ * @returns Resolves once the registry holds the version with this tarball's integrity.
  */
-async function publishTarball(
+export async function publishTarball(
   tarball: string,
   name: string,
   version: string,

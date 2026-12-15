@@ -14,7 +14,7 @@
  * post-apply reload.
  */
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { IApiClient } from '@arx-ai/arx-api-remotes/client'
 import { Button, IconPlusOutline16, Modal } from '@arx-ai/arx-client-ui-primitives'
@@ -211,6 +211,10 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
   /** Which hand-declaration entry point is open, if any. */
   const [declaring, setDeclaring] = useState<false | 'custom' | 'openai-compatible'>(false)
   const [dismissedSetup, setDismissedSetup] = useState<ReadonlySet<string>>(() => new Set())
+  // A confirmed deletion can remove the control that opened its dialog; focus
+  // then returns to the section heading instead of the document body.
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const focusTitle = (): HTMLElement | null => titleRef.current
 
   const announceSaved = (target: ProviderIdentity): void => {
     // Announced only once the refreshed directory is in the snapshot the
@@ -306,7 +310,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
 
   return (
     <div className={styles['section']}>
-      <h2 className={styles['title']}>{t('title')}</h2>
+      <h2 ref={titleRef} tabIndex={-1} className={styles['title']}>{t('title')}</h2>
       <p className={styles['intro']}>{t('intro')}</p>
       {renderSlot?.('settings.models.chatAuthorization', {})}
       {renderSlot?.('settings.models.nativeAccounts', {})}
@@ -326,6 +330,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
             writable={state.writable}
             t={t}
             onRemove={() => controller.removeSetAside(setAside)}
+            returnFocus={focusTitle}
           />
         )}
       <ul className={styles['rows']}>
@@ -564,6 +569,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
             deleteTarget,
           )}
         className={styles['deleteDialog'] as string}
+        returnFocus={focusTitle}
         footer={(
           <>
             <Button variant="outline" autoFocus disabled={deleting} onClick={closeDelete}>

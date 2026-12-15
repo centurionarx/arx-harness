@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-web-fetch-http",
   "description": "Anonymous public HTTP(S) fetch provider for the arx Harness web capability seam (ctx.web)",
-  "version": "1.0.137",
+  "version": "1.0.138",
   "publishConfig": {
     "access": "public"
   },

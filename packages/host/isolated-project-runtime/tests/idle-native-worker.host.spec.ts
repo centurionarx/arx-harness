@@ -91,7 +91,7 @@ function scheduleQuietClock(authority: RequestAuthority) {
 }
 /**
  * Result of one supervisor cancellation exchange: its HTTP status and parsed receipt (`{ unreadable }` when the body
- * is not JSON), or the error it raised; each with the exchange's duration.
+ * cannot be read or is not JSON), or the error it raised; each with the exchange's duration.
  */
 type CancellationOutcome = { status: number; receipt: unknown; elapsedMs: number } | { error: unknown; elapsedMs: number }
 /**

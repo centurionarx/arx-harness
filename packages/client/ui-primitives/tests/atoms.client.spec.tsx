@@ -406,6 +406,38 @@ describe('Modal', () => {
     fireEvent.click(mask)
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+
+  it('returns lost focus to its opener, or to returnFocus once the opener is gone', () => {
+    function Host({ open, opener }: { open: boolean; opener: boolean }) {
+      return (
+        <>
+          <h2 tabIndex={-1}>Section</h2>
+          {opener ? <button type="button">Open</button> : null}
+          <button type="button">Elsewhere</button>
+          <Modal open={open} onClose={() => {}} title="Confirm" returnFocus={() => screen.getByRole('heading', { name: 'Section' })}>
+            <button type="button" autoFocus>Inside</button>
+          </Modal>
+        </>
+      )
+    }
+    const { rerender } = render(<Host open={false} opener />)
+    screen.getByRole('button', { name: 'Open' }).focus()
+    rerender(<Host open opener />)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Inside' }))
+    rerender(<Host open={false} opener />)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open' }))
+
+    // The confirmed action removes the opener together with the dialog.
+    rerender(<Host open opener />)
+    rerender(<Host open={false} opener={false} />)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Section' }))
+
+    // Focus that something else already took is left where it is.
+    rerender(<Host open opener={false} />)
+    screen.getByRole('button', { name: 'Elsewhere' }).focus()
+    rerender(<Host open={false} opener={false} />)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Elsewhere' }))
+  })
 })
 
 describe('ConnectionBanner', () => {

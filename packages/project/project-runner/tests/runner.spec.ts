@@ -35,11 +35,10 @@ afterEach(async () => {
 })
 
 /**
- * Poll an assertion for half the case budget. The runner launches a child only
- * after the step claim commits, and it records the child session in a second
- * commit; the JSON backend publishes each commit atomically and fsyncs the file
- * (and, on POSIX, its directory), so the wait scales with the host's fsync
- * latency. Ending before the case keeps the assertion diff in the failure report.
+ * Poll an assertion for half the case budget, because durable step commits wait
+ * for the host's fsync
+ * ([why](../../../../.agents/notes/implemented/testing/2026-12-11-project-runner-launch-waits-scale-with-fsync-latency.md)).
+ * Ending before the case keeps the assertion diff in the failure report.
  * @param assertion - throws until the awaited durable step state holds.
  */
 async function settled(assertion: () => void | Promise<void>): Promise<void> {
@@ -514,15 +513,15 @@ it('leaves another live driver running when its durable claim wins', async () =>
   h.hook(async () => ++childCount === 1 ? await firstResult.promise : { stopReason: 'completed', output: [] })
   const running = h.ctx.projectRunner.execute(h.parent, ids.projectId, ids.runId, signal())
   const completion = expect(running).resolves.toMatchObject({ run: { state: 'completed' } })
-  await settled(async () => {
-    expect((await h.ctx.projects.get(ids.projectId))?.runs[0]?.steps[0]?.sessionId).toBe('child-1')
-  })
-  const contender = new Context()
-  contexts.push(contender)
-  contender.provide('projects', h.ctx.projects)
-  contender.provide('subagents', h.ctx.subagents)
-  await contender.plugin(Runner)
   try {
+    await settled(async () => {
+      expect((await h.ctx.projects.get(ids.projectId))?.runs[0]?.steps[0]?.sessionId).toBe('child-1')
+    })
+    const contender = new Context()
+    contexts.push(contender)
+    contender.provide('projects', h.ctx.projects)
+    contender.provide('subagents', h.ctx.subagents)
+    await contender.plugin(Runner)
     await expect(contender.projectRunner.execute(h.parent, ids.projectId, ids.runId, signal()))
       .rejects.toThrow('already has a running step')
     expect((await h.ctx.projects.get(ids.projectId))?.runs[0]?.state).toBe('running')

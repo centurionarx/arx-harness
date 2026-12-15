@@ -7,7 +7,8 @@
  * validates the stored section whole, so removing one of several is refused
  * like any other write. The confirmation dialog lists the same entries the
  * confirmed write removes. The owner mounts the notice only while there is an
- * entry, so the dialog state ends with the entries it was opened for.
+ * entry, so the dialog ends with the entries; while it stays mounted, a change
+ * of the listed entries clears the failure text, which answered the earlier list.
  */
 
 import { useState } from 'react'
@@ -27,6 +28,8 @@ export interface SetAsideNoticeProps {
   t: (key: keyof typeof en) => string
   /** Remove every listed entry; resolves to the failure, or undefined once removed. */
   onRemove: () => Promise<SetAsideRemovalFailure | undefined>
+  /** The element that takes focus when the dialog closes after the notice is gone. */
+  returnFocus: () => HTMLElement | null
 }
 
 /**
@@ -39,6 +42,12 @@ export function SetAsideNotice(props: SetAsideNoticeProps): ReactNode {
   const [confirming, setConfirming] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [failure, setFailure] = useState<SetAsideRemovalFailure | undefined>(undefined)
+  const addresses = entries.flatMap(({ ns, paths }) => paths.map(path => [ns, ...path].join('.')))
+  const [listed, setListed] = useState(addresses.join('\n'))
+  if (listed !== addresses.join('\n')) {
+    setListed(addresses.join('\n'))
+    setFailure(undefined)
+  }
 
   const close = (): void => {
     if (removing) return
@@ -59,10 +68,7 @@ export function SetAsideNotice(props: SetAsideNoticeProps): ReactNode {
 
   const list = (
     <ul className={styles['setAsideList']}>
-      {entries.flatMap(({ ns, paths }) => paths.map((path) => {
-        const address = [ns, ...path].join('.')
-        return <li key={address}><code>{address}</code></li>
-      }))}
+      {addresses.map(address => <li key={address}><code>{address}</code></li>)}
     </ul>
   )
 
@@ -86,6 +92,7 @@ export function SetAsideNotice(props: SetAsideNoticeProps): ReactNode {
         closeLabel={t('close')}
         description={t('setAsideConfirmDescription')}
         className={styles['deleteDialog'] as string}
+        returnFocus={props.returnFocus}
         footer={(
           <>
             <Button variant="outline" autoFocus disabled={removing} onClick={close}>
@@ -102,7 +109,7 @@ export function SetAsideNotice(props: SetAsideNoticeProps): ReactNode {
           </>
         )}
       >
-        {list}
+        <div className={styles['setAsideDialogList']}>{list}</div>
         {failure === undefined
           ? null
           : <p className={styles['error']} role="alert">{failureText(failure, t)}</p>}

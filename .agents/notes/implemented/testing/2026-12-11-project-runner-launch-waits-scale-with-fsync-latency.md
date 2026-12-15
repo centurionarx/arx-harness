@@ -10,7 +10,7 @@ The Windows native coverage lane failed [runner.spec.ts](../../../../packages/pr
 
 ## Decision
 
-The three waits that follow a durable commit go through one `settled` helper whose deadline is half the case budget, which is `ARX_COVERAGE_TEST_TIMEOUT_MS` when the lane sets it and Vitest's 5-second default otherwise. Ending before the case keeps the assertion diff in the failure report. This follows [one lane budget covers a case, its polling, and its hooks](2026-09-05-one-budget-covers-a-case-its-polling-and-its-hooks.md), the [Agent Teams persistence waits](2026-12-07-agent-team-persistence-waits-scale-with-fsync-latency.md) and the [webhook ledger waits](2026-12-08-webhook-ledger-waits-scale-with-fsync-latency.md).
+The three waits that follow a durable commit go through one `settled` helper whose deadline is half the case budget, which is `ARX_COVERAGE_TEST_TIMEOUT_MS` when the lane sets it and Vitest's 5-second default otherwise. Ending before the case keeps the assertion diff in the failure report. In the concurrent-driver case, the wait runs inside the `try` whose `finally` completes the first child, so an expired wait reports its own failure without a hook timeout from a child that never finishes. This follows [one lane budget covers a case, its polling, and its hooks](2026-09-05-one-budget-covers-a-case-its-polling-and-its-hooks.md), the [Agent Teams persistence waits](2026-12-07-agent-team-persistence-waits-scale-with-fsync-latency.md) and the [webhook ledger waits](2026-12-08-webhook-ledger-waits-scale-with-fsync-latency.md).
 
 ## Alternatives considered
 

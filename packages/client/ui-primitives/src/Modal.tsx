@@ -3,7 +3,7 @@
 // cannot leave sticky page controls above the mask. This is still an in-page
 // WebUI dialog; it never creates or targets another browser/native window.
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
@@ -11,7 +11,11 @@ import { IconCloseOutline16 } from './icons/index.tsx'
 import css from './Modal.module.css'
 
 /**
- * Render a centered modal over a blurred page mask.
+ * Render a centered modal over a blurred page mask. When the dialog closes or
+ * unmounts while focus is lost (on the body or on a removed element), focus
+ * returns to the element that had it when the dialog opened, or else to
+ * `returnFocus`. A dialog taller than the viewport scrolls its header and
+ * body and keeps its footer on screen.
  * @param props.open - whether the dialog is showing.
  * @param props.onClose - Escape or mask click.
  * @param props.title - dialog heading (aria-label in every mode).
@@ -25,10 +29,14 @@ import css from './Modal.module.css'
  * header structure; mask, card, Escape, and aria-label remain.
  * @param props.closeLabel - close-button aria label; the owner passes
  * localized copy (this package is cordis-free, so copy arrives via props).
+ * @param props.returnFocus - the element to focus when the dialog closes and
+ * the element that had focus when it opened is no longer in the document,
+ * such as a delete button whose row the confirmed action removed.
  * @returns null when closed; otherwise the overlay tree.
  */
 export function Modal({
   open, onClose, title, closeLabel = 'Close', description, children, footer, className, contentClassName, headless = false,
+  returnFocus,
 }: {
   open: boolean
   onClose: () => void
@@ -40,7 +48,28 @@ export function Modal({
   className?: string
   contentClassName?: string
   headless?: boolean
+  returnFocus?: () => HTMLElement | null
 }) {
+  const returnFocusRef = useRef(returnFocus)
+  returnFocusRef.current = returnFocus
+  // Read while rendering the opening, before an autoFocus child takes focus in the commit.
+  const openerRef = useRef<Element | null>(null)
+  const renderedOpen = useRef(false)
+  if (open && !renderedOpen.current) openerRef.current = document.activeElement
+  renderedOpen.current = open
+
+  useEffect(() => {
+    if (!open) return
+    return () => {
+      const opener = openerRef.current
+      const active = document.activeElement
+      if (active !== null && active !== document.body && active.isConnected) return
+      // A focused element is an HTML or SVG element, and both take focus().
+      const target = (opener?.isConnected === true ? opener : returnFocusRef.current?.()) as HTMLOrSVGElement | null | undefined
+      target?.focus()
+    }
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {

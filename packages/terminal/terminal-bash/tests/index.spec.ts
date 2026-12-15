@@ -45,15 +45,15 @@ class RecordingSandbox extends SandboxProvider {
  * its prompt marker count starts at `markersBeforeSetup` and grows for each
  * step that reports a marker. `retain.lines` keeps only that many trailing
  * lines, as `scrollbackLines` does; a read then keeps its requested line
- * count, and `retain.chars` keeps only that many trailing characters, as the
- * read cap does for ASCII output.
+ * count, and `retain.bytes` keeps only that many trailing UTF-8 bytes, as the
+ * `maxReadBytes` read cap does.
  */
 function scriptedStartupSession(
   sends: TerminalSendRequest[],
   step: (index: number) => { viewport: string; waitReason: TerminalWaitReason; marker?: boolean },
   settleMs = 0,
   markersBeforeSetup = 0,
-  retain: { lines?: number; chars?: number } = {},
+  retain: { lines?: number; bytes?: number } = {},
 ): LocalPtySession {
   let scrollback = ''
   let promptMarkers = markersBeforeSetup
@@ -77,12 +77,22 @@ function scriptedStartupSession(
     read: (request: { count?: number }) => {
       const retained = scrollback.split('\n').slice(-(retain.lines ?? Infinity)).slice(-(request.count ?? Infinity)).join('\n')
       return {
-        text: retained.slice(-(retain.chars ?? Infinity)),
+        text: utf8Tail(retained, retain.bytes),
         totalLines: scrollback.split('\n').length, lineBegin: 0, lineEnd: 0, truncated: false,
       }
     },
     close: () => Promise.resolve(),
   } as unknown as LocalPtySession
+}
+
+/**
+ * The newest `bytes` UTF-8 bytes of `text`, as a read capped by `maxReadBytes` returns them.
+ * A cut inside a multibyte character decodes to a replacement character; the fixtures are ASCII.
+ */
+function utf8Tail(text: string, bytes: number | undefined): string {
+  if (bytes === undefined) return text
+  const encoded = Buffer.from(text)
+  return encoded.subarray(Math.max(0, encoded.length - bytes)).toString()
 }
 
 function config(): ResolvedConfig {
@@ -474,22 +484,25 @@ describe('BashTerminalBackend startup rollback', () => {
   })
 
   it.each([
-    { label: 'keeps waiting at the minimum read cap', retain: { chars: MIN_MAX_READ_BYTES }, sendCount: 2 },
-    { label: 'accepts the echo when the read cap cuts the echoed lead', retain: { chars: `${PROMPT_LITERAL_LEAD}\narx> `.length - 1 }, sendCount: 1 },
-    { label: 'accepts the echo when only the prompt line is retained', retain: { lines: 1 }, sendCount: 1 },
-  ])('$label for a marker-less whole-line prompt after the echoed literal', async ({ retain, sendCount }) => {
+    { label: 'keeps waiting at the minimum read cap', maxReadBytes: MIN_MAX_READ_BYTES, sendCount: 2 },
+    { label: 'accepts the echo when the read cap cuts the echoed lead', maxReadBytes: Buffer.byteLength(`${PROMPT_LITERAL_LEAD}\narx> `) - 1, sendCount: 1 },
+    { label: 'accepts the echo when only the prompt line is retained', scrollbackLines: 1, sendCount: 1 },
+  ])('$label for a marker-less whole-line prompt after the echoed literal', async ({ maxReadBytes, scrollbackLines, sendCount }) => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
     const sends: TerminalSendRequest[] = []
-    const session = scriptedStartupSession(sends, index => ({
-      viewport: index > 0 ? " ' }\narx> " : `PS> ${PROMPT_LITERAL_LEAD}\narx> `, waitReason: 'inferred_idle',
-    }), 0, 0, retain)
+    const defaults = config()
     const backend = new BashTerminalBackend(
       ctx,
-      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      {
+        ...defaults, shellDialect: 'pwsh', shellPath: 'pwsh',
+        maxReadBytes: maxReadBytes ?? defaults.maxReadBytes, scrollbackLines: scrollbackLines ?? defaults.scrollbackLines,
+      },
       async () => terminalHandle(),
-      () => session,
+      (_terminal, resolved) => scriptedStartupSession(sends, index => ({
+        viewport: index > 0 ? " ' }\narx> " : `PS> ${PROMPT_LITERAL_LEAD}\narx> `, waitReason: 'inferred_idle',
+      }), 0, 0, { lines: resolved.scrollbackLines, bytes: resolved.maxReadBytes }),
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(sendCount)
@@ -515,7 +528,7 @@ describe('BashTerminalBackend startup rollback', () => {
       async () => terminalHandle(),
       (_terminal, resolved) => scriptedStartupSession(sends, index => ({
         viewport: index > 0 ? " ' }\narx> " : echo, waitReason: 'inferred_idle',
-      }), 0, 0, { lines: resolved.scrollbackLines, chars: resolved.maxReadBytes }),
+      }), 0, 0, { lines: resolved.scrollbackLines, bytes: resolved.maxReadBytes }),
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends).toHaveLength(sendCount)
@@ -600,9 +613,9 @@ describe('BashTerminalBackend startup rollback', () => {
   })
 
   it.each([
-    { label: 'presses Enter on the stalled echo at the minimum read cap', chars: MIN_MAX_READ_BYTES, submit: true },
-    { label: 'misses the stalled echo when the read cap cuts the setup source', chars: PWSH_PROMPT_SETUP.length - 1, submit: false },
-  ])('$label', async ({ chars, submit }) => {
+    { label: 'presses Enter on the stalled echo at the minimum read cap', maxReadBytes: MIN_MAX_READ_BYTES, submit: true },
+    { label: 'misses the stalled echo when the read cap cuts the setup source', maxReadBytes: Buffer.byteLength(PWSH_PROMPT_SETUP) - 1, submit: false },
+  ])('$label', async ({ maxReadBytes, submit }) => {
     const ctx = new Context()
     await ctx.plugin(EmptySandbox)
     await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access', workspaceRoot: '/workspace' })
@@ -612,12 +625,11 @@ describe('BashTerminalBackend startup rollback', () => {
       { viewport: '\narx> ', waitReason: 'stdin_read', marker: true },
     ]
     const sends: TerminalSendRequest[] = []
-    const session = scriptedStartupSession(sends, index => steps[index] ?? steps[1]!, 0, 0, { chars })
     const backend = new BashTerminalBackend(
       ctx,
-      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh' },
+      { ...config(), shellDialect: 'pwsh', shellPath: 'pwsh', maxReadBytes },
       async () => terminalHandle(),
-      () => session,
+      (_terminal, resolved) => scriptedStartupSession(sends, index => steps[index] ?? steps[1]!, 0, 0, { bytes: resolved.maxReadBytes }),
     )
     await backend.spawn(spec(agent(ctx)))
     expect(sends.map(send => send.submit)).toEqual([true, submit])

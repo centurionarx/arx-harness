@@ -60,7 +60,10 @@ describe('web e2e: workspace management (create / rename / flat view / hover aff
 
   /**
    * Create a folder inside `parent` through the dialog and adopt it — the
-   * product's only route to a brand-new workspace directory.
+   * product's only route to a brand-new workspace directory. Adoption opens
+   * the Workspace's blank Session after the registration lands, so the helper
+   * also waits for the persisted selection to name a Session of the new
+   * Workspace; a reload before that point restores the previous selection.
    */
   async function addNewFolderWorkspace(parent: string, name: string): Promise<void> {
     const dialog = await browseTo(parent)
@@ -79,6 +82,13 @@ describe('web e2e: workspace management (create / rename / flat view / hover aff
       () => scaffold.ctx.workspaceRegistry.resolveByPath(join(parent, name)),
       { timeout: 10_000 },
     ).not.toBeUndefined()
+    const workspace = await scaffold.ctx.workspaceRegistry.resolveByPath(join(parent, name))
+    if (workspace === undefined) throw new Error(`adopted folder ${name} has no Workspace registration`)
+    await expect.poll(async () => {
+      const stored = await page.evaluate(() => localStorage.getItem('arx.sessions.current'))
+      const selected = stored === null ? undefined : (JSON.parse(stored) as { sessionId?: string }).sessionId
+      return selected !== undefined && workspace.sessionIds.some(id => id === selected)
+    }, { timeout: 10_000 }).toBe(true)
   }
 
   /**

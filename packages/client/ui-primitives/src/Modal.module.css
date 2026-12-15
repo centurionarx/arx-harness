@@ -26,6 +26,7 @@
   flex-direction: column;
   gap: 20px;
   width: min(380px, 100%);
+  max-height: 100%;
   padding: 0 0 24px;
   overflow: hidden;
   border: 1px solid var(--arx-alias-border-inverted);
@@ -38,6 +39,11 @@
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  /* The card is an elevated surface, so its scrollbar takes the l2 thumb. */
+  --arx-scrollbar-thumb: var(--arx-alias-scrollbar-bg-l2);
+  --arx-scrollbar-thumb-hover: var(--arx-alias-scrollbar-hover-l2);
 }
 
 /* Header row (figma Title row): pad l24/t22/r14/b12, SPACE_BETWEEN —
