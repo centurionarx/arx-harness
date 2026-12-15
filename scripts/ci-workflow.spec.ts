@@ -620,6 +620,7 @@ describe('Workflow apt index refresh', () => {
       'sudo apt-get update -q', 'sudo apt-get -qq update', 'apt -y update', 'apt-get -o Acquire::Retries=3 update',
       'true && apt update', 'sudo -E apt-get update', 'DEBIAN_FRONTEND=noninteractive apt-get update',
       'if apt-get update; then :; fi', 'timeout 60 apt-get update', '/usr/bin/apt-get update',
+      "# Don't touch the cache\napt-get update\n# it's ok", 'x="$(apt-get update)"', "sudo sh -c 'apt-get update && apt-get install -y wine'",
     ]) {
       expect(aptRefreshViolations({ steps: [{ run }] }, []), run)
         .toEqual(['runs apt-get update outside scripts/apt-update-ubuntu-archive.sh'])
@@ -646,6 +647,9 @@ describe('Workflow apt index refresh', () => {
     expect(afterCheckout({ path: 'arx' })).toEqual(notCheckedOut)
     expect(afterCheckout({ repository: 'centurionarx/other' })).toEqual(notCheckedOut)
     expect(afterCheckout({ repository: '${{ github.repository }}', path: '.' })).toEqual([])
+    expect(aptRefreshViolations({
+      steps: [{ uses: 'actions/checkout@v6' }, { uses: 'actions/checkout@v6', with: { repository: 'centurionarx/other', path: '${{ github.workspace }}' } }, { run: aptUpdateCommand }],
+    }, [])).toEqual(notCheckedOut)
     // A later checkout into the workspace root replaces the one that held the script.
     expect(aptRefreshViolations({
       steps: [
@@ -724,17 +728,16 @@ function pathFilterMatches(patterns: string[], file: string): boolean {
  * Tells what one `actions/checkout` step leaves at the script's workspace path. A step with a
  * `path` other than the workspace root leaves the root as it was. A step into the root replaces
  * it, and holds the script only when it checks out the workflow's own repository and its sparse
- * checkout, when present, selects the script: in cone mode, where every entry is a directory, a
- * listed directory that contains the script or one of its subdirectories, which brings the files
- * directly in the script's directory;
- * with cone mode off, the last entry that names the script or a directory above it, where a
- * leading `!` excludes.
+ * checkout, when present, selects the script. In cone mode every entry is a directory; a listed
+ * directory that contains the script, or one of its subdirectories, brings the script. With cone
+ * mode off, the last entry that names the script or a directory above it decides, and a leading
+ * `!` excludes.
  * @param checkoutWith The step's `with` inputs.
  * @returns Whether the script exists after the step, or undefined when the step does not write the workspace root.
  */
 function checkoutContainsScript(checkoutWith: Record<string, unknown>): boolean | undefined {
   const path = checkoutWith.path
-  if (path !== undefined && path !== '' && path !== '.') return undefined
+  if (path !== undefined && !['', '.', './', '${{ github.workspace }}'].includes(String(path))) return undefined
   const repository = checkoutWith.repository
   if (repository !== undefined && repository !== '${{ github.repository }}') return false
   const sparse = checkoutWith['sparse-checkout']
@@ -772,9 +775,10 @@ function aptRefreshViolations(job: Record<string, unknown>, filters: PathFilter[
       checkedOut = checkoutContainsScript(isRecord(step.with) ? step.with : {}) ?? checkedOut
     }
     if (typeof step.run !== 'string') continue
-    // Quoted text is an argument, such as an echo, not a command.
-    const unquoted = step.run.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""')
-    if (/(?:^|[\s;&|(/])apt(?:-get)?(?:\s+(?:-o\s+\S+|-\S+))*\s+update\b/m.test(unquoted)) {
+    // The text an echo or printf prints is not a command; a command inside quotes, such as
+    // `sh -c '...'` or `"$(...)"`, still counts.
+    const printed = step.run.replace(/\b(?:echo|printf)\b[^\n;&|]*/g, 'echo')
+    if (/(?:^|[\s;&|(/'"])apt(?:-get)?(?:\s+(?:-o\s+\S+|-\S+))*\s+update\b/m.test(printed)) {
       violations.push(`runs apt-get update outside ${aptUpdateScript}`)
     }
     if (step.run.includes(aptUpdateCommand)) {

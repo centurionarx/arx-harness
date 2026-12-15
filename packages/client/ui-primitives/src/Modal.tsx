@@ -11,7 +11,11 @@ import { IconCloseOutline16 } from './icons/index.tsx'
 import css from './Modal.module.css'
 
 /**
- * Render a centered modal over a blurred page mask.
+ * Render a centered modal over a blurred page mask. When the dialog closes or
+ * unmounts while focus is lost (on the body or on a removed element), focus
+ * returns to the element that had it when the dialog opened, or else to
+ * `returnFocus`. A dialog taller than the viewport scrolls its header and
+ * body and keeps its footer on screen.
  * @param props.open - whether the dialog is showing.
  * @param props.onClose - Escape or mask click.
  * @param props.title - dialog heading (aria-label in every mode).
@@ -28,10 +32,7 @@ import css from './Modal.module.css'
  * @param props.returnFocus - the element to focus when the dialog closes and
  * the element that had focus when it opened is no longer in the document,
  * such as a delete button whose row the confirmed action removed.
- * @returns null when closed; otherwise the overlay tree. When the dialog
- * closes or unmounts while focus is lost (on the body or on a removed
- * element), focus returns to the element that had it when the dialog opened,
- * or else to `returnFocus`.
+ * @returns null when closed; otherwise the overlay tree.
  */
 export function Modal({
   open, onClose, title, closeLabel = 'Close', description, children, footer, className, contentClassName, headless = false,
