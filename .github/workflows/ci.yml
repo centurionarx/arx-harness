@@ -478,7 +478,7 @@ jobs:
           }
           if ($null -ne $updateExit) {
             $after = (Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusSignatureVersion
-            if ($null -eq $after) { $after = 'unknown (Get-MpComputerStatus failed)' }
+            if ($null -eq $after) { $after = 'unknown' }
             Write-Output "Defender definitions $before -> $after in $([math]::Round($watch.Elapsed.TotalSeconds))s (MpCmdRun exit $updateExit)"
             if ($updateExit -ne 0) { Write-Output "::warning::Defender definition update exited $updateExit; Windows Update may install them during the gates." }
           }

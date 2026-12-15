@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { matchesGlob, resolve } from 'node:path'
+import { dirname, matchesGlob, resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
@@ -616,11 +616,16 @@ describe('Workflow apt index refresh', () => {
   })
 
   it('rejects a direct refresh in any apt spelling and ignores the command inside a string', () => {
-    for (const run of ['sudo apt-get update -q', 'sudo apt-get -qq update', 'apt -y update', 'apt-get -o Acquire::Retries=3 update', 'true && apt update']) {
+    for (const run of [
+      'sudo apt-get update -q', 'sudo apt-get -qq update', 'apt -y update', 'apt-get -o Acquire::Retries=3 update',
+      'true && apt update', 'sudo -E apt-get update', 'DEBIAN_FRONTEND=noninteractive apt-get update',
+      'if apt-get update; then :; fi', 'timeout 60 apt-get update', '/usr/bin/apt-get update',
+    ]) {
       expect(aptRefreshViolations({ steps: [{ run }] }, []), run)
         .toEqual(['runs apt-get update outside scripts/apt-update-ubuntu-archive.sh'])
     }
     expect(aptRefreshViolations({ steps: [{ run: 'echo "apt-get update"' }] }, [])).toEqual([])
+    expect(aptRefreshViolations({ steps: [{ run: "echo 'run apt update first'" }] }, [])).toEqual([])
   })
 
   it('accepts only a default checkout that contains the script', () => {
@@ -636,9 +641,22 @@ describe('Workflow apt index refresh', () => {
     expect(afterCheckout({ 'sparse-checkout': aptUpdateScript, 'sparse-checkout-cone-mode': false })).toEqual([])
     expect(afterCheckout({ 'sparse-checkout': 'scripts/' })).toEqual([])
     expect(afterCheckout({ 'sparse-checkout': 'native\nscripts' })).toEqual([])
+    expect(afterCheckout({ 'sparse-checkout': 'scripts/release' })).toEqual([])
+    expect(afterCheckout({ 'sparse-checkout': `scripts/\n!${aptUpdateScript}`, 'sparse-checkout-cone-mode': false })).toEqual(notCheckedOut)
     expect(afterCheckout({ path: 'arx' })).toEqual(notCheckedOut)
     expect(afterCheckout({ repository: 'centurionarx/other' })).toEqual(notCheckedOut)
     expect(afterCheckout({ repository: '${{ github.repository }}', path: '.' })).toEqual([])
+    // A later checkout into the workspace root replaces the one that held the script.
+    expect(aptRefreshViolations({
+      steps: [
+        { uses: 'actions/checkout@v6' },
+        { uses: 'actions/checkout@v6', with: { repository: 'centurionarx/other' } },
+        { run: aptUpdateCommand },
+      ],
+    }, [])).toEqual(notCheckedOut)
+    expect(aptRefreshViolations({
+      steps: [{ uses: 'actions/checkout@v6' }, { uses: 'actions/checkout@v6', with: { repository: 'centurionarx/other', path: 'other' } }, { run: aptUpdateCommand }],
+    }, [])).toEqual([])
   })
 
   it('requires every push or pull_request path filter to select the script', () => {
@@ -703,23 +721,38 @@ function pathFilterMatches(patterns: string[], file: string): boolean {
 }
 
 /**
- * Tells whether one `actions/checkout` step puts the script at its usual workspace path:
- * the step checks out the workflow's own repository into the workspace root, and its sparse
- * checkout, when present, lists the script's directory or, with cone mode off, the script.
+ * Tells what one `actions/checkout` step leaves at the script's workspace path. A step with a
+ * `path` other than the workspace root leaves the root as it was. A step into the root replaces
+ * it, and holds the script only when it checks out the workflow's own repository and its sparse
+ * checkout, when present, selects the script: in cone mode, where every entry is a directory, a
+ * listed directory that contains the script or one of its subdirectories, which brings the files
+ * directly in the script's directory;
+ * with cone mode off, the last entry that names the script or a directory above it, where a
+ * leading `!` excludes.
  * @param checkoutWith The step's `with` inputs.
- * @returns Whether the script exists in the workspace after the step.
+ * @returns Whether the script exists after the step, or undefined when the step does not write the workspace root.
  */
-function checkoutContainsScript(checkoutWith: Record<string, unknown>): boolean {
+function checkoutContainsScript(checkoutWith: Record<string, unknown>): boolean | undefined {
+  const path = checkoutWith.path
+  if (path !== undefined && path !== '' && path !== '.') return undefined
   const repository = checkoutWith.repository
   if (repository !== undefined && repository !== '${{ github.repository }}') return false
-  const path = checkoutWith.path
-  if (path !== undefined && path !== '' && path !== '.') return false
   const sparse = checkoutWith['sparse-checkout']
   if (sparse === undefined) return true
   if (typeof sparse !== 'string') return false
-  const coneMode = checkoutWith['sparse-checkout-cone-mode'] !== false
-  return sparse.split('\n').map(entry => entry.trim()).some(entry =>
-    (!coneMode && entry === aptUpdateScript) || (entry !== '' && aptUpdateScript.startsWith(`${entry.replace(/\/+$/, '')}/`)))
+  const entries = sparse.split('\n').map(entry => entry.trim().replace(/\/+$/, '')).filter(entry => entry !== '')
+  if (checkoutWith['sparse-checkout-cone-mode'] !== false) {
+    // Cone mode takes directories only; `git sparse-checkout set` refuses a file entry.
+    return entries.some(entry => entry !== aptUpdateScript
+      && (aptUpdateScript.startsWith(`${entry}/`) || entry.startsWith(`${dirname(aptUpdateScript)}/`)))
+  }
+  let included = false
+  for (const entry of entries) {
+    const negated = entry.startsWith('!')
+    const pattern = negated ? entry.slice(1) : entry
+    if (pattern === aptUpdateScript || aptUpdateScript.startsWith(`${pattern}/`)) included = !negated
+  }
+  return included
 }
 
 /**
@@ -736,10 +769,12 @@ function aptRefreshViolations(job: Record<string, unknown>, filters: PathFilter[
   let runsScript = false
   for (const step of Array.isArray(job.steps) ? job.steps.filter(isRecord) : []) {
     if (typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')) {
-      checkedOut ||= checkoutContainsScript(isRecord(step.with) ? step.with : {})
+      checkedOut = checkoutContainsScript(isRecord(step.with) ? step.with : {}) ?? checkedOut
     }
     if (typeof step.run !== 'string') continue
-    if (/(?:^|[;&|(]|\bsudo)\s*apt(?:-get)?(?:\s+(?:-o\s+\S+|-\S+))*\s+update\b/m.test(step.run)) {
+    // Quoted text is an argument, such as an echo, not a command.
+    const unquoted = step.run.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""')
+    if (/(?:^|[\s;&|(/])apt(?:-get)?(?:\s+(?:-o\s+\S+|-\S+))*\s+update\b/m.test(unquoted)) {
       violations.push(`runs apt-get update outside ${aptUpdateScript}`)
     }
     if (step.run.includes(aptUpdateCommand)) {

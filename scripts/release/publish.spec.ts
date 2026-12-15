@@ -1,10 +1,10 @@
 /** Publish failure classification, the run's rate-limit deadline, and the per-tarball retry loop. */
 
 import { createHash } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CommandResult } from './process.ts'
 import { classifyPublishFailure, publishTarball, RateLimitDeadline, rateLimitPolicy } from './publish.ts'
 
@@ -77,8 +77,10 @@ describe('RateLimitDeadline', () => {
 })
 
 describe('publishTarball', () => {
-  const tarball = join(mkdtempSync(join(tmpdir(), 'arx-publish-spec-')), 'pkg-1.0.0.tgz')
+  const directory = mkdtempSync(join(tmpdir(), 'arx-publish-spec-'))
+  const tarball = join(directory, 'pkg-1.0.0.tgz')
   writeFileSync(tarball, 'tarball bytes')
+  afterAll(() => { rmSync(directory, { recursive: true, force: true }) })
   const integrity = `sha512-${createHash('sha512').update('tarball bytes').digest('base64')}`
   const open = () => new RateLimitDeadline(rateLimitPolicy('15', '240'), Date.now())
 
