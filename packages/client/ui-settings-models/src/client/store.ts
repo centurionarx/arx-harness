@@ -245,9 +245,9 @@ export class ModelsSettingsStore {
    * answer is folded into the shared settings view, and the page snapshot is
    * rebuilt from that view on either outcome. No credential is removed: the
    * reference such an entry names is not readable. A stored entry that passes
-   * the schema but cannot be served is not set aside, so it is not in
-   * `entries`; `llm-pi-ai` judges only the routes a write changes, so such an
-   * entry does not block the removal.
+   * the schema but fails the namespace owner's check is not set aside, so it
+   * is not in `entries`; it blocks the removal only when that owner judges
+   * entries the write leaves unchanged.
    * @param entries - the entries to remove, by namespace.
    * @returns the first failure, or undefined once every write landed.
    */

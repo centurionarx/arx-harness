@@ -146,7 +146,7 @@ describe('llm-pi-ai real dormant composition', () => {
 
   it('keeps one unserviceable stored route from taking the other stored routes down', async () => {
     vi.stubEnv('PI_COMPOSITION_KEY', '')
-    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }, { events: textEvents }])
     const staleOverride = [
       '      modelOverrides:',
       '        retired-model:',
@@ -195,6 +195,15 @@ describe('llm-pi-ai real dormant composition', () => {
     expect(server.headers[1]?.authorization).toBe('Bearer key-from-store')
     expect(errors.at(-1)).toContain('keeps its last serviceable profile')
     expect(errors.at(-1)).toContain('retired-model')
+
+    // A write that leaves the broken route unchanged is accepted, and the
+    // route keeps serving its last serviceable profile.
+    await ctx.settings.mutate(settingsNamespace('llm-pi-ai'), [
+      { op: 'set', path: ['providers', 'openai', 'displayName'], value: 'OpenAI' },
+    ])
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
+    const third = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
+    expect(third.message.content).toEqual([{ type: 'text', text: 'hello' }])
 
     // The next document is resolved as stored: the route it no longer names
     // loses its last serviceable profile.
