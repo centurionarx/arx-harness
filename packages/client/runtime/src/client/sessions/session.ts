@@ -105,7 +105,10 @@ export class Session implements SessionFace {
   private liveBuffer: { event: SessionEvent; view: ToolEventView | undefined }[] = []
   /** Gap repair in flight; live events detour to the buffer until the tail page lands. */
   private stitching = false
-  /** Highest `model/selection` seq that reached this Session as a live event, appended or dropped as overlap; null before the first. */
+  /**
+   * Highest `model/selection` seq that reached this Session as a live event, appended, stitched or dropped as overlap;
+   * null before the first.
+   */
   private liveSelectionSeq: number | null = null
   /** subscribed.lastSeq baseline (gap detection; null when no subscribed frame arrived — degrade to the liveBuffer dedup path). */
   private subscribedLastSeq: number | null = null
@@ -738,8 +741,8 @@ export class Session implements SessionFace {
     const firstLiveSelection = event.type === 'model/selection' && this.recordLiveSelection(event.seq)
     const tailSeq = this.windowTailSeq()
     if (tailSeq !== null && event.seq <= tailSeq) {
-      // Overlap drops the copy. The first live copy of a selection that an installed window already holds still notifies:
-      // the history answer can reach the client before the live frame, and the consumer's last read predates the pick.
+      // Overlap drops the copy; the first live copy of a selection that the installed window already holds still notifies
+      // (.agents/notes/implemented/bug-fix/2026-12-17-live-selection-after-history-window.md).
       if (notifySelection && firstLiveSelection) this.notifyModelSelection()
       return 'none'
     }
