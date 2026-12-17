@@ -332,6 +332,29 @@ describe('accepted model selections', () => {
     }
   })
 
+  it('notifies once when the live selection reaches the client after the history window that holds it', async () => {
+    const ctx = new Context()
+    const scope = createScope(ctx, SID)
+    const seen: SessionId[] = []
+    scope.ctx.on('session/model-selection', (id) => { seen.push(id) })
+    const { api, session } = makeSession()
+    session.bindScope(scope.ctx)
+    // The history answer already holds the pick; its live frame travels on the downlink and lands after the open.
+    api.onHistory = () => histResponse([modelEvent(0), modelEvent(1)])
+    try {
+      await session.open()
+      expect(seen).toEqual([])
+      session.handleMuxEnvelope('late' as never, { type: 'session/event', sessionId: SID, event: modelEvent(1) })
+      expect(seen).toEqual([SID])
+      session.handleMuxEnvelope('replay' as never, { type: 'session/event', sessionId: SID, event: modelEvent(1) })
+      session.handleMuxEnvelope('older' as never, { type: 'session/event', sessionId: SID, event: modelEvent(0) })
+      expect(seen).toEqual([SID])
+    } finally {
+      session.dispose()
+      await scope.fiber.dispose()
+    }
+  })
+
   it('notifies once when a gap repair absorbs a buffered live selection', async () => {
     const ctx = new Context()
     const scope = createScope(ctx, SID)
