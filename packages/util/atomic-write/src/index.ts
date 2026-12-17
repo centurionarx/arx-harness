@@ -212,7 +212,8 @@ interface LockOwner extends LinuxIdentity {
   /**
    * Windows creation time of the process, which tells a reused pid apart; see
    * {@link processStartWin32}. Null outside Windows, when the process could
-   * not read its own, and in records of releases that did not write it.
+   * not open or query itself, and in records of releases that did not write
+   * it. Bindings that cannot load fail the lock acquisition.
    */
   windowsStart: string | null
   /** Makes every record unique, so a removed record never reappears. */
@@ -279,8 +280,9 @@ function sharesProcessSpace(owner: LockOwner, local: LockIdentity): boolean {
  * Whether the process that wrote `record` no longer exists. Only a record that
  * shares this process's PID space can prove it: its pid must be absent, on
  * Linux held by a zombie or by a process with a later start, or on Windows
- * held by a process with another creation time. Every other case, including a
- * live process another user owns, counts as a live owner.
+ * held by a process with another creation time, including one this process
+ * may not signal. Every other case, including a live process another user
+ * owns outside Windows, counts as a live owner.
  */
 async function ownerIsGone(record: string): Promise<boolean> {
   const owner = parseOwner(record)
@@ -288,7 +290,10 @@ async function ownerIsGone(record: string): Promise<boolean> {
   try {
     process.kill(owner.pid, 0)
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ESRCH'
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ESRCH') return true
+    // Windows denies the signal check for a SYSTEM or protected process, whose creation time stays readable.
+    if (code !== 'EPERM' || process.platform !== 'win32') return false
   }
   /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
   if (process.platform === 'linux') return linuxOwnerIsGone(owner.pid, owner.start)
@@ -298,9 +303,10 @@ async function ownerIsGone(record: string): Promise<boolean> {
 
 /**
  * Whether the process that now holds `pid` is not the recorded Windows owner.
- * @param pid - the recorded pid, which `process.kill(pid, 0)` found present.
+ * @param pid - the recorded pid, which `process.kill(pid, 0)` found present or refused with `EPERM`.
  * @param recordedStart - the creation time the record carries; null when unknown.
  * @returns whether the owner is gone; false when either creation time is unknown.
+ * @throws when the Windows bindings cannot load or the process handle cannot be closed.
  */
 async function windowsOwnerIsGone(pid: number, recordedStart: string | null): Promise<boolean> {
   if (recordedStart === null) return false

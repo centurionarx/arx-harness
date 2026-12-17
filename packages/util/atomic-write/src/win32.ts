@@ -97,7 +97,8 @@ function currentUserSid(api: Bindings): string {
  * @param pid - the process to query.
  * @returns the creation time in 100-nanosecond intervals since 1601 as a
  *   decimal string; undefined when no process holds the pid or it cannot be
- *   opened or queried, as for a protected process.
+ *   opened with limited query rights or queried.
+ * @throws when the bindings cannot load or the handle cannot be closed.
  */
 export async function processStartWin32(pid: number): Promise<string | undefined> {
   const api = await win32()

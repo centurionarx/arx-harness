@@ -519,6 +519,30 @@ describe('withFileLock', () => {
   })
 
   it.each([
+    ['another creation time', '2', 'taken over'],
+    ['an unreadable creation time', undefined, 'kept'],
+  ])('judges a Windows owner whose pid it may not signal by %s', async (_case, current, outcome) => {
+    platform('win32')
+    const pid = 4328
+    state.windowsStarts.set(pid, current)
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid, windowsStart: '1' })
+    await writeFile(`${target}.lock`, content)
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('EPERM: a SYSTEM process holds the pid'), { code: 'EPERM' })
+    })
+
+    const lock = withFileLock(target, async () => 'acquired', { waitMs: 50 })
+    if (outcome === 'taken over') await expect(lock).resolves.toBe('acquired')
+    else {
+      await expect(lock).rejects.toThrow(/timed out/)
+      expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+    }
+    expect(kill).toHaveBeenCalledWith(pid, 0)
+  })
+
+  it.each([
     ['the same creation time', '2', '2'],
     ['no recorded creation time', null, '2'],
     ['a release that recorded none', undefined, '2'],

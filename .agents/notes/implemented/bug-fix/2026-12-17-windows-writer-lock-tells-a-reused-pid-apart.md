@@ -11,7 +11,7 @@ The [dead writer lock owner decision](2026-11-30-dead-writer-lock-owner-is-taken
 - The lock record gains `windowsStart`: the owner's creation time from `GetProcessTimes`, as a decimal count of 100-nanosecond intervals since 1601, read through `processStartWin32` in [`win32.ts`](../../../../packages/util/atomic-write/src/win32.ts) with `PROCESS_QUERY_LIMITED_INFORMATION`. A pid and its creation time name one process for the life of the system.
 - The field is null outside Windows and when the owner cannot read its own creation time. A record without the field, as from release 1.0.139 and earlier, parses as null, so a mixed-version directory keeps its current behavior instead of turning every record unjudgeable. A non-string, non-null value makes the record unparsable.
 - When `kill(pid, 0)` finds a process at the recorded pid, a Windows contender reads that process's creation time and counts the owner gone only when both times are known and differ. An unknown time on either side keeps the owner live.
-- `kill(pid, 0)` failing with `EPERM` (another user's process) still counts as live; reading the creation time in that case is not done, because no observed failure needs it.
+- A Windows contender also reads the creation time when `kill(pid, 0)` fails with `EPERM`. libuv opens the process with terminate and full query rights for that check, which a SYSTEM-owned or protected process at the reused pid denies, while limited query rights stay granted. The CI failure looks the same in both cases, so both are covered. Outside Windows, `EPERM` still counts as live.
 - Evidence:
   - [atomic-write.spec.ts](../../../../packages/util/atomic-write/tests/atomic-write.spec.ts), with a simulated Windows platform and injected creation times on every lane: the record carries the field only on Windows; a different creation time at a live pid is taken over; the same time, a null or missing recorded time, and an unreadable current time are kept; a non-string field is unparsable.
   - [win32.spec.ts](../../../../packages/util/atomic-write/tests/win32.spec.ts), with mocked bindings: the query rights, the handle close, and the unknown answers when the process cannot be opened or queried.
@@ -25,7 +25,7 @@ The [dead writer lock owner decision](2026-11-30-dead-writer-lock-owner-is-taken
 
 ## Consequences
 
-- Every lock and takeover guard record grows by one field. On Windows, writing a record opens the process's own handle once more to read its creation time.
-- A Windows contender that finds a live process at the recorded pid opens that process once with limited query rights. A protected process cannot be opened, so its pid keeps a dead owner's lock live until the process exits, as before this change.
+- Every lock and takeover guard record grows by one field. On Windows, writing a record opens the process's own handle once more to read its creation time, so `withFileLock` and `acquireFileLease` now load the koffi bindings there; bindings that cannot load fail the acquisition instead of writing a record no contender could judge.
+- A Windows contender that finds a live process at the recorded pid opens that process once with limited query rights. A process that denies even limited query rights keeps a dead owner's lock live until it exits, as before this change.
 - A Windows lock left by release 1.0.139 or earlier still counts as live while another process holds its pid; the first lock taken by a newer release carries the field.
 - macOS still records no start time, so the reused-pid case there still needs the operator.
