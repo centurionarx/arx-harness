@@ -292,7 +292,7 @@ async function ownerIsGone(record: string): Promise<boolean> {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ESRCH') return true
-    // Windows denies the signal check for a SYSTEM or protected process, whose creation time stays readable.
+    // Windows denies the signal check for a SYSTEM or protected process; an administrator can still read its creation time.
     if (code !== 'EPERM' || process.platform !== 'win32') return false
   }
   /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */

@@ -519,15 +519,17 @@ describe('withFileLock', () => {
   })
 
   it.each([
-    ['another creation time', '2', 'taken over'],
-    ['an unreadable creation time', undefined, 'kept'],
-  ])('judges a Windows owner whose pid it may not signal by %s', async (_case, current, outcome) => {
+    ['another creation time', '1', '2', 'taken over'],
+    ['the same creation time', '1', '1', 'kept'],
+    ['no recorded creation time', null, '2', 'kept'],
+    ['an unreadable creation time', '1', undefined, 'kept'],
+  ])('judges a Windows owner whose pid it may not signal by %s', async (_case, recorded, current, outcome) => {
     platform('win32')
     const pid = 4328
     state.windowsStarts.set(pid, current)
     const dir = await scratch()
     const target = join(dir, 'document')
-    const content = await lockRecord({ pid, windowsStart: '1' })
+    const content = await lockRecord({ pid, windowsStart: recorded })
     await writeFile(`${target}.lock`, content)
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
       throw Object.assign(new Error('EPERM: a SYSTEM process holds the pid'), { code: 'EPERM' })
