@@ -330,6 +330,48 @@ describe('llm-pi-ai real dormant composition', () => {
     }, { timeout: 5000 })
   })
 
+  it('accepts a write that leaves a stored unserviceable route unchanged, and refuses one that changes it', async () => {
+    vi.stubEnv('PI_COMPOSITION_KEY', '')
+    // `groq` fails the section schema and is set aside; `mistral` passes the
+    // schema but cannot be served, so it is stored and kept off the route set.
+    const { ctx, settingsPath } = await loadComposition([
+      'llm-pi-ai:',
+      '  providers:',
+      '    openai: {}',
+      '    groq:',
+      '      defaultMaxTokens: many',
+      '    mistral:',
+      '      baseURL: ""',
+      '',
+    ].join('\n'))
+    const errors: string[] = []
+    vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.join(' '))
+    })
+    const ns = settingsNamespace('llm-pi-ai')
+    const described = (): SettingsDescriptor =>
+      ctx.settings.describe({ redactSecrets: true }).find(descriptor => descriptor.ns === ns) as SettingsDescriptor
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expect(described().setAside).toEqual([['providers', 'groq']])
+
+    // Removing the set-aside route does not touch `mistral`, so it is accepted.
+    await ctx.settings.mutate(ns, [{ op: 'unset', path: ['providers', 'groq'] }])
+    expect(described()).not.toHaveProperty('setAside')
+    // An edit of another route is accepted while `mistral` stays unserviceable,
+    // which the resolution of the new section reports again.
+    await ctx.settings.mutate(ns, [{ op: 'set', path: ['providers', 'openai', 'displayName'], value: 'OpenAI' }])
+    expect(ctx.llm.listProviders().map(provider => [provider.id, provider.name])).toEqual([['openai', 'OpenAI']])
+    expect(errors.at(-1)).toContain('"mistral" has an empty baseURL')
+    // A write that changes `mistral` without correcting it is refused with the cause.
+    await expect(ctx.settings.mutate(ns, [{ op: 'set', path: ['providers', 'mistral', 'displayName'], value: 'Mistral' }]))
+      .rejects.toThrow(/provider "mistral" has an empty baseURL/)
+    expect(await readFile(settingsPath, 'utf8')).not.toContain('Mistral')
+    // The write that corrects it registers the route.
+    await ctx.settings.mutate(ns, [{ op: 'unset', path: ['providers', 'mistral', 'baseURL'] }])
+    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'mistral'])
+    expect(ctx.llm.listConfigurableProviders().filter(entry => entry.unserviceableReason !== undefined)).toEqual([])
+  })
+
   // Assembled at run time so that no literal here has the form of a real
   // token: one format with digits and one of letters only.
   const credentialForms: [string, string][] = [
