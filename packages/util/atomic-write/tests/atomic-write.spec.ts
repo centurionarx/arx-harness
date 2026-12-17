@@ -409,13 +409,17 @@ describe('withFileLock', () => {
     await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
   })
 
-  it('keeps a lock whose owner exists but belongs to another user', async () => {
+  it.each([
+    ['belongs to another user outside Windows', 'darwin', 'EPERM'],
+    ['answers the signal check with another error', process.platform, 'EINVAL'],
+  ] as const)('keeps a lock whose owner exists but %s', async (_case, simulated, code) => {
+    platform(simulated)
     const dir = await scratch()
     const target = join(dir, 'document')
     const content = await lockRecord({ pid: NO_SUCH_PID })
     await writeFile(`${target}.lock`, content)
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
-      throw Object.assign(new Error('EPERM: owned by another user'), { code: 'EPERM' })
+      throw Object.assign(new Error(`${code}: injected signal check failure`), { code })
     })
 
     await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
