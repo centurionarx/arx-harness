@@ -1,6 +1,7 @@
 import { createUserMessage } from '@arx-ai/arx-llm'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { createServer } from 'node:http'
+import { connect } from 'node:net'
 import type { Socket } from 'node:net'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
@@ -87,12 +88,9 @@ function finalAssistantText(agent: Agent): string | undefined {
     .join('')
 }
 
-// Ports a parallel test process can draw from `listen(0)` are the kernel's
-// ephemeral range: 32768-60999 on Linux, 49152-65535 on macOS and Windows. A
-// port taken from `listen(0)` and released returns to that pool, where another
-// fork can bind it before the refused request and accept that request, which
-// then hangs until the stream idle timeout (issue #289). Ports below every
-// ephemeral range are never assigned by `listen(0)`.
+// The refused port lies below every default ephemeral range, so no parallel
+// `listen(0)` can receive it; see
+// .agents/notes/implemented/testing/2026-12-15-refused-port-comes-from-outside-the-ephemeral-range.md
 const REFUSED_PORT_MIN = 20_000
 const REFUSED_PORT_MAX = 32_767
 const REFUSED_PORT_ATTEMPTS = 20
@@ -107,12 +105,26 @@ function listenOnce(port: number): Promise<boolean> {
   })
 }
 
+function refusesConnection(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(false)
+    })
+    socket.once('error', (error: NodeJS.ErrnoException) => { resolve(error.code === 'ECONNREFUSED') })
+  })
+}
+
+// `listenOnce` proves the recovery server can bind the port. Only a refused
+// connection proves that no listener holds it: on macOS a `127.0.0.1` bind
+// succeeds beside another process's wildcard listener on the same port.
 async function refusedPort(): Promise<number> {
   for (let attempt = 0; attempt < REFUSED_PORT_ATTEMPTS; attempt++) {
     const port = REFUSED_PORT_MIN + Math.floor(Math.random() * (REFUSED_PORT_MAX - REFUSED_PORT_MIN + 1))
-    if (await listenOnce(port)) return port
+    if (await listenOnce(port) && await refusesConnection(port)) return port
   }
-  throw new Error(`no bindable port in ${String(REFUSED_PORT_MIN)}-${String(REFUSED_PORT_MAX)} after ${String(REFUSED_PORT_ATTEMPTS)} attempts`)
+  throw new Error(`no bindable refused port in ${String(REFUSED_PORT_MIN)}-${String(REFUSED_PORT_MAX)} after ${String(REFUSED_PORT_ATTEMPTS)} attempts`)
 }
 
 /**
@@ -151,11 +163,13 @@ describe('bounded retry through the real HTTP/SSE adapter', () => {
     })
 
     await sendAndWait(context, agent)
-    const server = await recoveryServer
 
-    // The first attempt must reach no listener; `connected` here means another
-    // process held the port, not that refusal was misclassified.
+    // The first attempt must reach no listener. A first `connected` means that
+    // another process accepted it or that TCP connected the socket to itself;
+    // either way refusal was not misclassified. This runs before the recovery
+    // server is awaited, whose bind fails instead when the port is still taken.
     expect(connections.outcomes).toEqual(['ECONNREFUSED', 'connected'])
+    const server = await recoveryServer
     expect(server).toBeDefined()
     expect(server?.requests).toHaveLength(1)
     expect(agent.session.events.filter(event => event.type === 'step/start')
