@@ -11,11 +11,12 @@ Status: implemented
 - The lock, and every takeover guard, holds a one-line JSON record:
   - `pid`, `host` (`os.hostname()`), `platform` (`process.platform`), `bootTime` (the wall clock minus `os.uptime()`, in seconds), and a random `nonce`;
   - on Linux, `bootId` (`/proc/sys/kernel/random/boot_id`), `pidNamespace` and `timeNamespace` (the `/proc/self/ns/*` links), and `start` (the start ticks from `/proc/self/stat`).
+  - on Windows, `windowsStart` (the process creation time; [Windows reused pid note](2026-12-17-windows-writer-lock-tells-a-reused-pid-apart.md)).
 - The Linux fields are null elsewhere, when the boot id, the PID namespace, or the process's own stat cannot be read, and when `NSpid` in `/proc/self/status` does not list exactly this process's pid: then `/proc` belongs to another PID namespace and names other processes under the same pids.
 - A contender that finds the lock taken reads the record and treats its owner as gone only when all of these hold:
   - the record parses;
   - it shares the contender's PID space: the same host and platform and, on Linux, the same boot id and PID and time namespaces, with the boot id and PID namespace known on both sides; outside Linux, a boot time within 60 seconds;
-  - `process.kill(pid, 0)` fails with `ESRCH`, or on Linux the pid is a zombie or its current start differs from the recorded one.
+  - `process.kill(pid, 0)` fails with `ESRCH`, or on Linux the pid is a zombie or its current start differs from the recorded one, or on Windows its current creation time differs from the recorded one.
 - Every other case counts as a live owner, including `EPERM` (a process another user owns), an unknown start, a partially written record, and the bare-pid record of earlier releases. Age never counts.
 - A record is created with `open(path, 'wx')` and written; if the write or the close fails, the path is removed, so a full disk cannot leave an empty record.
 - A takeover that cannot read or remove a record (another user's lock, a busy or stale file) backs off like contention instead of failing the write at once, and the timed-out error carries its last failure as `cause`.

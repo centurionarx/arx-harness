@@ -34,6 +34,7 @@ async function loadBindings() {
     close: kernel.func('int __stdcall CloseHandle(void *handle)') as (handle: Pointer) => number,
     free: kernel.func('void * __stdcall LocalFree(void *memory)') as (memory: Pointer) => Pointer,
     move: kernel.func('int __stdcall MoveFileExW(const char16_t *source, const char16_t *target, uint32_t flags)') as (source: string, target: string, flags: number) => number,
+    getProcessTimes: kernel.func('int __stdcall GetProcessTimes(void *process, void *creation, void *exit, void *kernel, void *user)') as (process: Pointer, creation: Buffer, exit: Buffer, kernel: Buffer, user: Buffer) => number,
     getFileSecurity: security.func('int __stdcall GetFileSecurityW(const char16_t *path, uint32_t flags, void *descriptor, uint32_t size, _Out_ uint32_t *needed)') as (path: string, flags: number, descriptor: Buffer | null, size: number, needed: [number]) => number,
     lastError: kernel.func('uint32_t __stdcall GetLastError()') as () => number,
   }
@@ -86,6 +87,29 @@ function currentUserSid(api: Bindings): string {
     }
   } finally {
     checked(api, api.close(processHandle), 'CloseHandle', 'current process')
+  }
+}
+
+/**
+ * The creation time of the process that holds `pid` now. A pid and its
+ * creation time together name one process for the life of the system, so a
+ * different time at the same pid proves the pid was reused.
+ * @param pid - the process to query.
+ * @returns the creation time in 100-nanosecond intervals since 1601 as a
+ *   decimal string; undefined when no process holds the pid or it cannot be
+ *   opened or queried, as for a protected process.
+ */
+export async function processStartWin32(pid: number): Promise<string | undefined> {
+  const api = await win32()
+  const processHandle = api.openProcess(0x1000, 0, pid) // PROCESS_QUERY_LIMITED_INFORMATION
+  if (processHandle === null || processHandle === 0n) return undefined
+  try {
+    const creation = Buffer.alloc(8)
+    const unused = Buffer.alloc(8)
+    if (api.getProcessTimes(processHandle, creation, unused, unused, unused) === 0) return undefined
+    return creation.readBigUInt64LE(0).toString()
+  } finally {
+    checked(api, api.close(processHandle), 'CloseHandle', 'queried process')
   }
 }
 

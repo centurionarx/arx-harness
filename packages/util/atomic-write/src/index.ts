@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { linuxIdentity, linuxOwnerIsGone } from './linux-identity.ts'
 import { NO_LINUX_IDENTITY, sharesLinuxProcessSpace } from './linux-proc.ts'
 import type { LinuxIdentity } from './linux-proc.ts'
-import { createDirectoryWin32, openPrivateFileWin32, publishWin32 } from './win32.ts'
+import { createDirectoryWin32, openPrivateFileWin32, processStartWin32, publishWin32 } from './win32.ts'
 import type { PrivateFileWin32 } from './win32.ts'
 
 export { privateAccessViolation } from './private-access.ts'
@@ -209,6 +209,12 @@ interface LockOwner extends LinuxIdentity {
   platform: string
   /** Seconds since the epoch at which the host booted, derived from its uptime. */
   bootTime: number
+  /**
+   * Windows creation time of the process, which tells a reused pid apart; see
+   * {@link processStartWin32}. Null outside Windows, when the process could
+   * not read its own, and in records of releases that did not write it.
+   */
+  windowsStart: string | null
   /** Makes every record unique, so a removed record never reappears. */
   nonce: string
 }
@@ -226,9 +232,11 @@ const BOOT_TIME_TOLERANCE_S = 60
 
 /** This process's identity, read fresh so that a test or a platform change cannot leave it stale. */
 async function localIdentity(): Promise<LockIdentity> {
-  const machine = { pid: process.pid, host: hostname(), platform: process.platform, bootTime: Math.round(Date.now() / 1000 - uptime()) }
+  const bootTime = Math.round(Date.now() / 1000 - uptime())
+  const machine = { pid: process.pid, host: hostname(), platform: process.platform, bootTime, windowsStart: null }
   /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
   if (process.platform === 'linux') return { ...machine, ...await linuxIdentity() }
+  if (process.platform === 'win32') return { ...machine, ...NO_LINUX_IDENTITY, windowsStart: await processStartWin32(process.pid) ?? null }
   return { ...machine, ...NO_LINUX_IDENTITY }
 }
 
@@ -249,7 +257,10 @@ function parseOwner(record: string): LockOwner | undefined {
   if (typeof owner.bootTime !== 'number' || !Number.isFinite(owner.bootTime)) return undefined
   const linuxFields = [owner.bootId, owner.pidNamespace, owner.timeNamespace, owner.start]
   if (!linuxFields.every(nullableString)) return undefined
-  return owner as LockOwner
+  // Records of releases before the field existed stay judgeable, as owners whose Windows start is unknown.
+  const windowsStart = owner.windowsStart ?? null
+  if (!nullableString(windowsStart)) return undefined
+  return { ...owner, windowsStart } as LockOwner
 }
 
 /**
@@ -266,9 +277,10 @@ function sharesProcessSpace(owner: LockOwner, local: LockIdentity): boolean {
 
 /**
  * Whether the process that wrote `record` no longer exists. Only a record that
- * shares this process's PID space can prove it: its pid must be absent, or on
- * Linux held by a zombie or by a process with a later start. Every other case,
- * including a live process another user owns, counts as a live owner.
+ * shares this process's PID space can prove it: its pid must be absent, on
+ * Linux held by a zombie or by a process with a later start, or on Windows
+ * held by a process with another creation time. Every other case, including a
+ * live process another user owns, counts as a live owner.
  */
 async function ownerIsGone(record: string): Promise<boolean> {
   const owner = parseOwner(record)
@@ -280,7 +292,20 @@ async function ownerIsGone(record: string): Promise<boolean> {
   }
   /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
   if (process.platform === 'linux') return linuxOwnerIsGone(owner.pid, owner.start)
+  if (process.platform === 'win32') return windowsOwnerIsGone(owner.pid, owner.windowsStart)
   return false
+}
+
+/**
+ * Whether the process that now holds `pid` is not the recorded Windows owner.
+ * @param pid - the recorded pid, which `process.kill(pid, 0)` found present.
+ * @param recordedStart - the creation time the record carries; null when unknown.
+ * @returns whether the owner is gone; false when either creation time is unknown.
+ */
+async function windowsOwnerIsGone(pid: number, recordedStart: string | null): Promise<boolean> {
+  if (recordedStart === null) return false
+  const current = await processStartWin32(pid)
+  return current !== undefined && current !== recordedStart
 }
 
 /**
@@ -538,7 +563,8 @@ async function takeLock(lockPath: string, waitMs: number, failOnLiveOwner: boole
 /**
  * Hold the cross-process writer lock for `filename` around one operation. The
  * lock is a `wx`-created sibling (`<filename>.lock`) holding its owner's pid,
- * host, and boot, and on Linux its PID and time namespaces and start time;
+ * host, and boot, on Linux its PID and time namespaces and start time, and on
+ * Windows its creation time;
  * paired with the rename-based commit of {@link writeFileAtomic}, readers stay
  * lock-free and only writers contend. `EEXIST` is contention directly. An
  * `EPERM` is contention on Windows, which reports a lock pending deletion that

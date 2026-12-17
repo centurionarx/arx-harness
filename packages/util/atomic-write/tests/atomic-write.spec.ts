@@ -28,7 +28,22 @@ const state = vi.hoisted(() => ({
   selfStatFailure: undefined as Error | undefined,
   bootIdFailure: undefined as Error | undefined,
   readlinks: new Map<string, string | Error>(),
+  /** Windows creation times by pid; a pid without an entry reads natively on a Windows host and as unreadable elsewhere. */
+  windowsStarts: new Map<number, string | undefined>(),
+  /** The host's own platform, which a test's simulated platform does not change. */
+  hostPlatform: process.platform,
 }))
+
+vi.mock('../src/win32.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/win32.ts')>()
+  return {
+    ...actual,
+    processStartWin32: async (pid: number) => {
+      if (state.windowsStarts.has(pid)) return state.windowsStarts.get(pid)
+      return state.hostPlatform === 'win32' ? actual.processStartWin32(pid) : undefined
+    },
+  }
+})
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -117,6 +132,7 @@ afterEach(() => {
   state.selfStatFailure = undefined
   state.bootIdFailure = undefined
   state.readlinks.clear()
+  state.windowsStarts.clear()
   Object.defineProperty(process, 'platform', originalPlatform)
   vi.restoreAllMocks()
 })
@@ -338,6 +354,7 @@ describe('withFileLock', () => {
     ['a missing platform', async () => lockRecord({ pid: NO_SUCH_PID, platform: undefined })],
     ['a non-numeric boot time', async () => lockRecord({ pid: NO_SUCH_PID, bootTime: 'boot' })],
     ['a non-string namespace', async () => lockRecord({ pid: NO_SUCH_PID, pidNamespace: 7 })],
+    ['a non-string Windows start', async () => lockRecord({ pid: NO_SUCH_PID, windowsStart: 7 })],
   ])('keeps a lock whose record comes from %s', async (_source, record) => {
     const dir = await scratch()
     const target = join(dir, 'document')
@@ -471,11 +488,47 @@ describe('withFileLock', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
   })
 
-  it('keeps a live owner outside Linux, where a reused pid cannot be told apart', async () => {
+  it('keeps a live owner on macOS, where a reused pid cannot be told apart', async () => {
     platform('darwin')
     const dir = await scratch()
     const target = join(dir, 'document')
     const content = await lockRecord({ pid: process.pid })
+    await writeFile(`${target}.lock`, content)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
+  it('records its own Windows creation time on Windows and none elsewhere', async () => {
+    state.windowsStarts.set(process.pid, '5')
+    platform('darwin')
+    expect(await ownRecord()).toMatchObject({ windowsStart: null })
+    platform('win32')
+    expect(await ownRecord()).toMatchObject({ windowsStart: '5' })
+  })
+
+  it('takes over a Windows lock whose pid a process with another creation time reuses', async () => {
+    platform('win32')
+    // This test process stands in for the unrelated process that received the dead owner's pid.
+    state.windowsStarts.set(process.pid, '2')
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, await lockRecord({ pid: process.pid, windowsStart: '1' }))
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it.each([
+    ['the same creation time', '2', '2'],
+    ['no recorded creation time', null, '2'],
+    ['a release that recorded none', undefined, '2'],
+    ['an unreadable current creation time', '1', undefined],
+  ])('keeps a live Windows owner with %s', async (_case, recorded, current) => {
+    platform('win32')
+    state.windowsStarts.set(process.pid, current)
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: process.pid, windowsStart: recorded })
     await writeFile(`${target}.lock`, content)
 
     await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
