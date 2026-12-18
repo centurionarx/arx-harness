@@ -304,7 +304,7 @@ describe('spawnSubprocess', () => {
     // The subshell writes the sleep's pid then waits on it; terminating the
     // group must take the sleep down with bash.
     const pidFile = join(spillDir, `grandchild-${Date.now()}.pid`)
-    const running = spawnSubprocess(spec(`sleep 60 & echo $! > ${pidFile}; wait`))
+    const running = spawnSubprocess(spec(`sleep 60 & echo $! > '${pidFile}'; wait`))
     const grandchild = await waitForPidFile(pidFile)
     expect(grandchild).toBeGreaterThan(0)
 
@@ -822,7 +822,7 @@ describe('windows tree semantics (injected platform)', () => {
 describe('waitForExit', () => {
   it.skipIf(process.platform === 'win32')('waits for the whole detached tree, not just the shell', async () => {
     const pidFile = join(spillDir, `tree-wait-${Date.now()}.pid`)
-    const running = spawnSubprocess(spec(`sleep 60 & echo $! > ${pidFile}; wait`))
+    const running = spawnSubprocess(spec(`sleep 60 & echo $! > '${pidFile}'; wait`))
     const grandchild = await waitForPidFile(pidFile)
     running.terminate()
     await running.done
@@ -842,12 +842,10 @@ describe('waitForExit', () => {
 
 describe.skipIf(process.platform === 'win32')('synchronous host-exit termination', () => {
   it('force-kills the current process tree without waiting for the normal grace', async () => {
-    // The shell writes the helper's pid only after its fork returns, so the
-    // group holds both members before the one group SIGKILL. macOS signals a
-    // snapshot of the group's members, and a child forked during that signal
-    // misses it and holds the collected pipes for the 60 s drain grace.
+    // Signal only after the helper's fork returned: on macOS a child forked
+    // during the group SIGKILL misses it (.agents/notes/implemented/bug-fix/2026-12-18-host-exit-test-waits-for-a-complete-group.md).
     const pidFile = join(spillDir, `host-exit-${Date.now()}.pid`)
-    const running = spawnSubprocess(spec(`trap "" TERM; sleep 60 & echo $! > ${pidFile}; wait`, { graceMs: 60_000 }))
+    const running = spawnSubprocess(spec(`trap "" TERM; sleep 60 & echo $! > '${pidFile}'; wait`, { graceMs: 60_000 }))
     const helper = await waitForPidFile(pidFile)
     running.terminateForHostExit()
     await expect(running.done).resolves.toMatchObject({ exitCode: null, signal: 'SIGKILL' })
