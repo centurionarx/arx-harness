@@ -1,9 +1,11 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, toNamespacedPath } from 'node:path'
 import { expect, it } from 'vitest'
-import { privateAccessViolation, writeFileAtomic } from '../src/index.ts'
+import { privateAccessViolation, withFileLock, writeFileAtomic } from '../src/index.ts'
+import { processStartWin32 } from '../src/win32.ts'
 
 /** Query owner and DACL independently from the production creation bindings. */
 async function securityDescriptor(path: string): Promise<string> {
@@ -107,6 +109,42 @@ it.runIf(process.platform === 'win32')('accepts entries only the process user, S
     icacls(file, '/remove:d', '*S-1-1-0')
     icacls(directory, '/grant', '*S-1-5-32-545:(OI)(CI)(IO)(R)')
     expect(await violation(directory)).toMatch(/: allow entry for S-1-5-32-545 with access mask 0x[0-9a-f]{8}$/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.runIf(process.platform === 'win32')('reads a stable creation time per process that tells two processes apart', async () => {
+  const own = await processStartWin32(process.pid)
+  expect(own).toMatch(/^\d+$/)
+  expect(await processStartWin32(process.pid)).toBe(own)
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  try {
+    await once(child, 'spawn')
+    const other = await processStartWin32(child.pid!)
+    expect(other).toMatch(/^\d+$/)
+    expect(other).not.toBe(own)
+  } finally {
+    const exited = once(child, 'exit')
+    child.kill('SIGKILL')
+    await exited
+  }
+})
+
+it.runIf(process.platform === 'win32')('takes over a lock whose pid a process with another creation time holds, and keeps its own', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arx-lock-reuse-'))
+  try {
+    const target = join(root, 'document')
+    const lockPath = `${target}.lock`
+    const own = await withFileLock(target, async () => JSON.parse(await readFile(lockPath, 'utf8')) as Record<string, unknown>)
+    expect(own.windowsStart).toBe(await processStartWin32(process.pid))
+    // This test process stands in for the unrelated process that received the dead owner's pid.
+    await writeFile(lockPath, `${JSON.stringify({ ...own, nonce: 'reused', windowsStart: '1' })}\n`)
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    const live = `${JSON.stringify({ ...own, nonce: 'live' })}\n`
+    await writeFile(lockPath, live)
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(lockPath, 'utf8')).toBe(live)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

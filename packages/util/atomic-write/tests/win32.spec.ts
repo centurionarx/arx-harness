@@ -51,6 +51,7 @@ vi.mock('koffi', () => ({
               if (args[2] === null || native.fail.has('security-data')) return 0
               ;(args[2] as Buffer).fill(7)
               return 1
+            case 'GetProcessTimes': (args[1] as Buffer).writeBigUInt64LE(134_000_000_000_000_001n); return 1
             case 'LocalFree': return null
             case 'GetLastError': return native.error
             default: return 1
@@ -228,5 +229,31 @@ describe('Windows security descriptor read', () => {
     native.error = 122
     await expect(fileSecurityWin32('grown.key')).rejects.toMatchObject({ code: 'EIO', syscall: 'GetFileSecurityW', win32Code: 122 })
     expect(calls('OpenProcess')).toHaveLength(0)
+  })
+})
+
+describe('Windows process creation time', () => {
+  it('reads the creation time of the process at a pid with limited query rights and closes its handle', async () => {
+    const { processStartWin32 } = await import('../src/win32.ts')
+    await expect(processStartWin32(4328)).resolves.toBe('134000000000000001')
+    expect(calls('OpenProcess')).toEqual([[0x1000, 0, 4328]])
+    expect(calls('GetProcessTimes')[0]![0]).toBe(20n)
+    expect(calls('CloseHandle')).toEqual([[20n]])
+  })
+
+  it('answers unknown when no process can be opened at the pid', async () => {
+    const { processStartWin32 } = await import('../src/win32.ts')
+    native.processHandle = null
+    await expect(processStartWin32(4328)).resolves.toBeUndefined()
+    native.processHandle = 0n
+    await expect(processStartWin32(4328)).resolves.toBeUndefined()
+    expect(calls('GetProcessTimes')).toHaveLength(0)
+  })
+
+  it('answers unknown and closes the handle when the times cannot be read', async () => {
+    const { processStartWin32 } = await import('../src/win32.ts')
+    native.fail.add('GetProcessTimes')
+    await expect(processStartWin32(4328)).resolves.toBeUndefined()
+    expect(calls('CloseHandle')).toEqual([[20n]])
   })
 })
