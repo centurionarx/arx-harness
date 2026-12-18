@@ -8,7 +8,7 @@ The native project browser gate selects a model through the Host API right after
 
 ## Decision
 
-When an open or a gap repair installs a history window, stitching appends buffered live events without per-event selection notifications. If any buffered event is a `model/selection`, the bound Session emits `session/model-selection` once after stitching, whether the window already contained that event or stitching appended it. A selection present only in history, a replayed live event dropped after the window is open, an unbound Session and a disposed Session still do not notify. No session event, wire frame or Host API changes.
+When an open or a gap repair installs a history window, stitching appends buffered live events without per-event selection notifications. If any buffered event is a `model/selection`, the bound Session emits `session/model-selection` once after stitching, whether the window already contained that event or stitching appended it. A selection present only in history, a live copy of a selection whose live copy already arrived, an unbound Session and a disposed Session still do not notify; the first live copy that arrives after the window holding it notifies, as the [late live selection decision](2026-12-17-live-selection-after-history-window.md) records. No session event, wire frame or Host API changes.
 
 ## Alternatives considered
 

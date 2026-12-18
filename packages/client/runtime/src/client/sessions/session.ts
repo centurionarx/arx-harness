@@ -105,6 +105,11 @@ export class Session implements SessionFace {
   private liveBuffer: { event: SessionEvent; view: ToolEventView | undefined }[] = []
   /** Gap repair in flight; live events detour to the buffer until the tail page lands. */
   private stitching = false
+  /**
+   * Highest `model/selection` seq that reached this Session as a live event, appended, stitched or dropped as overlap;
+   * null before the first.
+   */
+  private liveSelectionSeq: number | null = null
   /** subscribed.lastSeq baseline (gap detection; null when no subscribed frame arrived — degrade to the liveBuffer dedup path). */
   private subscribedLastSeq: number | null = null
 
@@ -727,27 +732,44 @@ export class Session implements SessionFace {
     // A buffered live selection may already sit inside the new window (the Host committed it after the
     // history request left), where appendLive drops it as overlap; notify once when the buffer held a pick.
     for (const item of buffered) this.appendLive(item.event, item.view, false)
-    const actx = this.actx
-    if (actx !== undefined && buffered.some(item => item.event.type === 'model/selection')) {
-      actx.emit(actx, 'session/model-selection', this.sessionId)
-    }
+    if (buffered.some(item => item.event.type === 'model/selection')) this.notifyModelSelection()
     this.notifier.markDirty()
   }
 
   /** Seq-guarded append shared by stitching and the open-state live path. */
   private appendLive(event: SessionEvent, view?: ToolEventView, notifySelection = true): ConversationPublication {
+    const firstLiveSelection = event.type === 'model/selection' && this.recordLiveSelection(event.seq)
     const tailSeq = this.windowTailSeq()
-    if (tailSeq !== null && event.seq <= tailSeq) return 'none' // replay overlap, drop
+    if (tailSeq !== null && event.seq <= tailSeq) {
+      // Overlap drops the copy; the first live copy of a selection that the installed window already holds still notifies
+      // (.agents/notes/implemented/bug-fix/2026-12-17-live-selection-after-history-window.md).
+      if (notifySelection && firstLiveSelection) this.notifyModelSelection()
+      return 'none'
+    }
     this.events.push(event)
     this.views.push(view)
     if (event.type === 'turn/start') this.firstPromptPendingTurn = false
     const queueChanged = this.queueMirror.acceptDurable(event)
     const publication = this.conversation.append({ event, view })
-    const actx = this.actx
-    if (notifySelection && event.type === 'model/selection' && actx !== undefined) {
-      actx.emit(actx, 'session/model-selection', this.sessionId)
-    }
+    if (notifySelection && event.type === 'model/selection') this.notifyModelSelection()
     return queueChanged ? 'immediate' : publication
+  }
+
+  /**
+   * Record a live `model/selection` sequence number.
+   * @param seq - the live event's sequence number.
+   * @returns whether no live copy of this or a later selection arrived before.
+   */
+  private recordLiveSelection(seq: number): boolean {
+    if (this.liveSelectionSeq !== null && seq <= this.liveSelectionSeq) return false
+    this.liveSelectionSeq = seq
+    return true
+  }
+
+  /** Emit `session/model-selection` in the bound scope; an unbound Session emits nothing. */
+  private notifyModelSelection(): void {
+    const actx = this.actx
+    if (actx !== undefined) actx.emit(actx, 'session/model-selection', this.sessionId)
   }
 
   /** Land a live session/event (open/repair in flight -> buffer; overlapping seq -> drop;

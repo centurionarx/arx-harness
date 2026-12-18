@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-fs-e2b",
   "description": "E2B filesystem implementation for arx Harness",
-  "version": "1.0.140",
+  "version": "1.0.141",
   "publishConfig": {
     "access": "public"
   },
