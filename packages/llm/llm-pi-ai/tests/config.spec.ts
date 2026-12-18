@@ -48,7 +48,7 @@ describe('modality schema boundary', () => {
     // well-typed, and the namespace validator is what refuses it. Asserting
     // only the schema would report this route as writable.
     expect(routeWith({ defaultInput: [] })).not.toThrow()
-    expect(() => { assertServiceable(routeWith({ defaultInput: [] })() as Config) })
+    expect(() => { assertServiceable(routeWith({ defaultInput: [] })() as Config, { providers: {} }) })
       .toThrow(/defaultInput must name at least one modality/)
   })
 
@@ -83,14 +83,28 @@ describe('request image policy bounds', () => {
       },
     } as unknown as Config
     expect(() => {
-      assertServiceable(programmatic)
+      assertServiceable(programmatic, { providers: {} })
     }).toThrow(message)
   })
 })
 
-describe('stored profile resolution', () => {
-  const stale = { modelOverrides: { 'no-such-model': { name: 'ghost' } } }
+/** A route override for a model no catalog describes: schema-valid, never serviceable. */
+const stale = { modelOverrides: { 'no-such-model': { name: 'ghost' } } }
 
+describe('write serviceability', () => {
+  it('judges only the routes a write adds or changes', () => {
+    const previous: Config = { providers: { deepseek: {}, anthropic: stale } }
+    expect(() => { assertServiceable({ providers: { deepseek: { displayName: 'DeepSeek' }, anthropic: stale } }, previous) })
+      .not.toThrow()
+    expect(() => { assertServiceable({ providers: { anthropic: { ...stale, displayName: 'A' } } }, previous) })
+      .toThrow(/provider "anthropic" modelOverrides names "no-such-model"/)
+    expect(() => { assertServiceable({ providers: { openai: stale } }, {}) })
+      .toThrow(/provider "openai" modelOverrides names "no-such-model"/)
+    expect(() => { assertServiceable({}, previous) }).not.toThrow()
+  })
+})
+
+describe('stored profile resolution', () => {
   it('leaves out a stored route that cannot be served and resolves the others', () => {
     const { profiles, unserviceable } = resolveStoredProfiles({ deepseek: {}, anthropic: stale, openai: {} }, new Map())
     expect([...profiles.keys()]).toEqual(['deepseek', 'openai'])
