@@ -842,10 +842,17 @@ describe('waitForExit', () => {
 
 describe.skipIf(process.platform === 'win32')('synchronous host-exit termination', () => {
   it('force-kills the current process tree without waiting for the normal grace', async () => {
-    const running = spawnSubprocess(spec('trap "" TERM; sleep 60', { graceMs: 60_000 }))
+    // The shell writes the helper's pid only after its fork returns, so the
+    // group holds both members before the one group SIGKILL. macOS signals a
+    // snapshot of the group's members, and a child forked during that signal
+    // misses it and holds the collected pipes for the 60 s drain grace.
+    const pidFile = join(spillDir, `host-exit-${Date.now()}.pid`)
+    const running = spawnSubprocess(spec(`trap "" TERM; sleep 60 & echo $! > ${pidFile}; wait`, { graceMs: 60_000 }))
+    const helper = await waitForPidFile(pidFile)
     running.terminateForHostExit()
     await expect(running.done).resolves.toMatchObject({ exitCode: null, signal: 'SIGKILL' })
     await expect(running.waitForExit()).resolves.toBe(true)
+    await waitGone(helper)
 
     const kill = vi.spyOn(process, 'kill')
     try {
