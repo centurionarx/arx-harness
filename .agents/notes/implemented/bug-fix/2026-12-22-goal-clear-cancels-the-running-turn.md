@@ -34,5 +34,7 @@ The keyless Web journey [`goal-stop-running-turn.e2e.ts`](../../../../apps/web/t
 
 - A human clear of an active goal stops the agent's work at once on all three entry points, and the model cannot create the goal again in the turn that was running.
 - When the model itself pauses, blocks, or completes a goal and its turn is still running, a human clear at that moment does not stop the turn.
+- The message authority follows admission order. A human message steered in before the clear but admitted after it still authorizes a goal change in a turn that survives the clear.
+- A goal the human creates with `/goal` after the clear, in the turn that survives it, cannot be completed or blocked in that turn; its first automatic round has that authority.
 - A stop request issued after a clear and a new goal, while the cancelled turn is still ending, does not disarm the new goal. The pause decision records the same limit for a resume.
 - `complete` and `edit` from a human control leave the running turn untouched.
