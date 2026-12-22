@@ -5,11 +5,12 @@
  * production confined execution walks.
  */
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -598,6 +599,38 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
       expect(result.stdout, `mode: ${mode}`).toContain('inherit:OK')
       expect(result.stdout, `mode: ${mode}`).toContain('ignore:OK')
       expect(result.stdout, `mode: ${mode}`).toContain('pipe:DENIED')
+    }
+  }, 30_000)
+
+  it.each(['workspace-write', 'read-only'] as const)('%s: a confined Node process exchanges lines over stdin and stdout while both stay open, and exits when stdin ends', async (mode) => {
+    // The child answers from a worker thread, so a reply also proves that the
+    // restricted token can start one and that its messages keep flowing.
+    const program = [
+      "const { Worker } = require('node:worker_threads');",
+      "const worker = new Worker(\"const { parentPort } = require('node:worker_threads'); parentPort.on('message', (text) => parentPort.postMessage(text.length))\", { eval: true, env: {} });",
+      "worker.on('message', (length) => { process.stdout.write(length + '\\n') });",
+      "require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => { worker.postMessage(line) }).on('close', () => { process.exit(7) });",
+    ].join('')
+    const child = spawn(process.execPath, [
+      '--import', 'tsx/esm', runnerEntry,
+      '--workspace', writableDir, '--temp', isolatedTemp, '--mode', mode,
+      '--', process.execPath, '-e', program,
+    ], { stdio: ['pipe', 'pipe', 'pipe'] })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
+    const exited = new Promise<number | null>((resolve) => { child.on('close', resolve) })
+    const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+    try {
+      // The last line exceeds every pipe buffer, so it arrives in several reads.
+      for (const length of [1, 5, 2_000_000]) {
+        child.stdin.write(`${'x'.repeat(length)}\n`)
+        const reply = await replies.next()
+        expect(reply.value, `stderr: ${stderr}`).toBe(String(length))
+      }
+      child.stdin.end()
+      expect(await exited, `stderr: ${stderr}`).toBe(7)
+    } finally {
+      child.kill()
     }
   }, 30_000)
 
