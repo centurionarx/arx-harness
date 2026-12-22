@@ -8,8 +8,8 @@ The card that `/model` and `/permission` open (`PopupSelectView` in `arx-client-
 
 ## Decision
 
-- Focus moving from the card to another control dismisses the card and leaves focus on that control, as an outside pointer press already did. The composer's model menu (`ModelSelect`) follows the same rule.
-- A blur without a new focus target keeps the card open. That is a window losing focus or a press on card content that takes no focus.
+- A control outside the card that takes focus dismisses the card and keeps focus, as an outside pointer press already did. The composer's model menu (`ModelSelect`) also closes when focus leaves it.
+- The rule reads `focusin` on the document, so it holds when focus reaches that control from the page body after a press on card content. Losing focus without a new target, such as a window losing focus, keeps the card open.
 - Escape listens on the document while the card is open, as `Menu` and `Modal` do. The listener is absent while a risk confirmation replaces the card, because the confirmation dialog owns Escape then.
 - The search input takes focus again when the options load changes state, which covers the Retry button that unmounts when the load restarts.
 
@@ -19,7 +19,9 @@ The card that `/model` and `/permission` open (`PopupSelectView` in `arx-client-
 
 **Close on the Tab key.** A key handler would close the card before Tab could reach the Retry button, and would miss focus moved by assistive technology.
 
+**Handle `blur` on the card.** After a press on a row or on plain card text, focus is already on the page body. The next Tab gives the card no blur event, so the card would stay open.
+
 ## Consequences
 
 - Tab during a selection that is still being applied closes the card, as an outside press does: the command token stays in the draft, and a late failure is reported only in the console.
-- `apps/web/tests/model-command-popup.e2e.ts` pins the card and the focus after each gesture in the shipped composition.
+- `apps/web/tests/model-command-popup.e2e.ts` pins the picker state and the focus after each gesture in the shipped composition.

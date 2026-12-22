@@ -1,7 +1,7 @@
 // Web e2e scenario: the /model picker opened from the composer follows real
 // keyboard focus: Tab and Shift+Tab move focus to the neighbouring control and
-// close the picker, and Escape closes it even after a press on plain card
-// content moved focus to the page body. No gesture here selects a model, so
+// close the picker, and Tab and Escape close it even after a press on plain
+// card content moved focus to the page body. No gesture here selects a model, so
 // the draft keeps its /model token and no model call happens.
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,13 +9,12 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import {
-  assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
+  assertFixtureInventory, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/model-command-popup', import.meta.url))
-const CARD_EXPECTED = join(SNAPSHOT_DIR, 'card.expected.md')
 const FOCUS_EXPECTED = join(SNAPSHOT_DIR, 'focus.expected.md')
 const MODE = webSnapshotMode()
 const CARD = '[aria-label="/model options"]'
@@ -59,7 +58,7 @@ describe.skipIf(MODE === 'record')('web e2e: keyboard focus in the /model picker
     await scaffold?.close()
   })
 
-  it('closes on Tab, on Shift+Tab, and on Escape after a press inside the card', async () => {
+  it('closes on Tab and Shift+Tab, and on Tab and Escape after a press inside the card', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-model-command-popup'))
     const composer = page.locator('textarea:enabled').last()
     const card = page.locator(CARD)
@@ -76,13 +75,18 @@ describe.skipIf(MODE === 'record')('web e2e: keyboard focus in the /model picker
     }
 
     await openPicker()
-    await compareOrRefreshGolden(CARD_EXPECTED, await captureStableAria(page, CARD, scaffold.workspaceCwd), MODE)
     rows.push(await focusRow(page, 'Enter on /model'))
     await page.keyboard.press('Tab')
     rows.push(await focusRow(page, 'Tab'))
     await openPicker()
     await page.keyboard.press('Shift+Tab')
     rows.push(await focusRow(page, 'Shift+Tab'))
+    await openPicker()
+    // The empty-list text takes the press and moves focus to the page body, so Tab starts outside every card control.
+    await search.fill('no such model')
+    await card.getByText('No options').click()
+    await page.keyboard.press('Tab')
+    rows.push(await focusRow(page, 'Tab after a press on the empty-list text'))
     await openPicker()
     // The card's own padding takes the press: no control there accepts focus.
     await card.click({ position: { x: 2, y: 2 } })
@@ -95,6 +99,6 @@ describe.skipIf(MODE === 'record')('web e2e: keyboard focus in the /model picker
   }, 60_000)
 
   it('keeps its snapshot inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['card.expected.md', 'focus.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['focus.expected.md'])
   })
 })

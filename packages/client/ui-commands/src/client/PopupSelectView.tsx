@@ -59,13 +59,16 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // pointer interaction dismisses —
   // capture phase so a click landing anywhere else (textarea included)
   // closes the shell before its own handlers run; that click's target then
-  // takes focus naturally, so no focusComposer here. Escape listens on the
+  // takes focus naturally, so no focusComposer here. A control outside the card
+  // that takes focus dismisses the same way. Focus and Escape are observed on the
   // document because a press on a row or on plain card text moves focus to the
-  // page body, where the card's own key handler no longer runs.
+  // page body, where the card's own handlers no longer run.
   useEffect(() => {
     if (!state.open || state.confirming !== null) return
-    const onPointerDown = (ev: PointerEvent): void => {
-      if (cardRef.current !== null && ev.target instanceof Node && cardRef.current.contains(ev.target)) return
+    const onOutside = (ev: Event): void => {
+      // The confirmation dialog takes focus in the commit that removes the card, before this effect is cleaned up.
+      if (cardRef.current === null) return
+      if (ev.target instanceof Node && cardRef.current.contains(ev.target)) return
       popup.dismiss()
     }
     const onEscape = (ev: KeyboardEvent): void => {
@@ -73,10 +76,12 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
       ev.preventDefault()
       popup.dismiss({ focusComposer: true })
     }
-    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('pointerdown', onOutside, true)
+    document.addEventListener('focusin', onOutside)
     document.addEventListener('keydown', onEscape)
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('pointerdown', onOutside, true)
+      document.removeEventListener('focusin', onOutside)
       document.removeEventListener('keydown', onEscape)
     }
   }, [state.open, state.confirming, popup])
@@ -121,10 +126,6 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           style={{ maxHeight }}
           aria-label={t('overlay.aria', { command: String(state.command) })}
           onKeyDown={onKeyDown}
-          onBlur={(ev) => {
-            // A null target is a window losing focus or a press on plain card content, not a move to another control.
-            if (ev.relatedTarget !== null && !ev.currentTarget.contains(ev.relatedTarget)) popup.dismiss()
-          }}
         >
           <input
             ref={searchRef}

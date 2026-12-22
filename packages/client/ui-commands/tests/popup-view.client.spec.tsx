@@ -191,6 +191,16 @@ describe('PopupSelectView', () => {
     expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(false)
   })
 
+  it('Escape in the confirmation returns to the picker, and a second Escape dismisses it', async () => {
+    const { view } = await mountOpen({ options: () => Promise.resolve([GATED]) })
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: 'Full access' })) })
+    act(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByLabelText('/theme options')).not.toBeNull()
+    act(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(view.container.childElementCount).toBe(0)
+  })
+
   it('submitting shows pending, locks the search input, and further Enter/click no-op', async () => {
     let release!: () => void
     const onSelect = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
@@ -243,8 +253,12 @@ describe('PopupSelectView', () => {
     expect(focusComposer).toHaveBeenCalledTimes(1)
   })
 
-  it('moving focus out of the card dismisses it and leaves focus on the new target', async () => {
-    const { view, focusComposer } = await mountOpen()
+  it.each([
+    ['the search input', false],
+    ['the page body, where a press on plain card content leaves it', true],
+  ])('focus moving from %s to an outside control dismisses and stays on that control', async (_from, pressed) => {
+    const { view, search, focusComposer } = await mountOpen()
+    if (pressed) act(() => { search.blur() })
     const next = document.createElement('button')
     document.body.append(next)
     try {
