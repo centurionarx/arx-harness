@@ -14,10 +14,10 @@ Implementations: [`@arx-ai/arx-sandbox-local`](../sandbox-local/) (Linux: `bwrap
 
 A worker thread shares its process's file access, so an engine that runs model-written code in a worker needs another process to apply a file policy. [`ConfinedWorker`](src/confined-worker.ts) starts Node under `ctx.sandbox`, runs the engine's unchanged worker entry in a thread of that child, and offers the `Worker` members that both locations share (`WorkerHandle`). The child runs `./confined-worker-relay`, which copies messages between the worker and JSON lines on stdin and stdout; the Windows runner passes only the three standard handles, so no other channel is available.
 
-- The child is not trusted. Lines are bounded by `maxMessageBytes`, lines that are not frames are dropped, and `message` delivers `unknown`: the consumer validates it.
+- The child is not trusted. `maxMessageBytes` limits each line it sends and the input it may leave unread, one chunk of output is processed per event-loop turn, and `message` delivers `unknown`: the consumer validates it. Lines that do not start as a frame are dropped. A damaged frame, a violated limit, or a `message` listener that throws stops the worker with an `error` event.
 - `confine()` throws when no backend is usable. A runner that exits before the relay answers emits `error` with a `SandboxUnavailableError` that carries the runner's diagnostics. There is no unconfined fallback.
 - The child starts in the policy's workspace root and receives only the environment variables that a runner and Node need to start. The worker itself sees an empty environment.
-- `exit` stops every program left in the child's process tree. The child exits when its host closes stdin.
+- The end of the worker stops the programs left in the child's process group, which is what `bash` does too. A program that started its own session survives under backends without a process namespace (Landlock, Seatbelt); it stays confined, and the host closes its own ends of the pipes, so it cannot keep the host waiting. The child exits when its host closes stdin.
 - `workerData` and messages are JSON values, not structured clones: `-0`, `undefined` members, and non-JSON types are not preserved.
 
 ## Model Experience

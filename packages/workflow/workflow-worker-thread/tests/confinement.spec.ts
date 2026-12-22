@@ -147,6 +147,8 @@ describe('forged worker messages', () => {
     ['a child call id used twice', [childStart(1), childStart(1)], 'repeated child call', 1],
     ['more concurrent children than allowed', [childStart(1), childStart(2), childStart(3)], 'agent limit exceeded', 2],
     ['a start event for a child that does not exist', [{ type: 'agent-start', info: { seq: 1, label: 'l', childId: 'other' } }], 'agent start without a new child', 0],
+    ['a second ready message', [{ type: 'ready' }], 'repeated ready', 0],
+    ['disposal of a child that was never requested', [{ type: 'child-dispose', callId: 1 }], 'disposal of an unknown child', 0],
   ])('%s ends the run as an error', async (_name, messages, detail, children) => {
     const parent = await mount(PassThroughSandbox, 'read-only')
     const result = await run(parent, forge(...messages))
@@ -159,6 +161,34 @@ describe('forged worker messages', () => {
     const result = await run(parent, `await agent('allowed')\n${forge(childStart(2))}`)
     expect(result).toMatchObject({ stopReason: 'error', error: 'workflow worker broke the engine protocol: agent limit exceeded' })
     expect(started).toHaveLength(1)
+  })
+
+  it.each([
+    ['repeats an earlier number', "await agent('first')", 1, 2],
+    ['is not positive', '', 0, 1],
+  ])('a start event whose sequence number %s ends the run as an error', async (_name, before, seq, callId) => {
+    const parent = await mount(PassThroughSandbox, 'read-only')
+    const result = await run(parent, `${before}\n${forge(
+      childStart(callId),
+      { type: 'agent-start', info: { seq, label: 'l', childId: `child-${callId}` } },
+    )}`)
+    expect(result).toMatchObject({ stopReason: 'error', error: 'workflow worker broke the engine protocol: agent start without a new child' })
+  })
+
+  it('a worker that keeps reporting after its result reaches no listener', async () => {
+    const parent = await mount(PassThroughSandbox, 'read-only')
+    const late: string[] = []
+    ctx.on('workflow/log', () => { late.push('log') })
+    ctx.on('workflow/phase', () => { late.push('phase') })
+    ctx.on('workflow/agent-start', () => { late.push('agent-start') })
+    const result = await run(parent, forge(
+      { type: 'result', result: { value: 'first', stopReason: 'completed', agentsStarted: 0 } },
+      { type: 'log', message: 'late' },
+      { type: 'phase', title: 'late' },
+      { type: 'agent-start', info: { seq: 1, label: 'l', childId: 'other' } },
+    ))
+    expect(result).toEqual({ value: 'first', stopReason: 'completed', agentsStarted: 0 })
+    expect(late).toEqual([])
   })
 
   it('an end event cannot change the reported identity or end an agent twice', async () => {

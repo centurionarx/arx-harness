@@ -33,6 +33,7 @@ const WORKSPACE_CLOSURE = [
   // from the registry).
   'packages/sandbox/sandbox-windows-acl',
   'packages/sandbox/sandbox',
+  'packages/subprocess/subprocess',
   'packages/core/session',
   'packages/core/scope',
   'packages/llm/llm',

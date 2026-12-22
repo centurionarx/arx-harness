@@ -54,6 +54,10 @@ export class WorkerRun implements WorkflowRun {
   private workerGone = false
   /** Accepted `child-start` messages — the terminate-path `agentsStarted` (see module doc). */
   private hostStarted = 0
+  /** Set by the one `ready` message a worker sends. */
+  private ready = false
+  /** Sequence numbers of all reported starts; each names one agent. */
+  private readonly reportedSeqs = new Set<number>()
   /** Largest callId received; the runtime counts up, so a repeated id is a violation. */
   private lastCallId = 0
   /** Published children whose `agent-start` has not arrived; each permits one start event. */
@@ -223,6 +227,11 @@ export class WorkerRun implements WorkflowRun {
     }
     switch (message.type) {
       case WorkerToHostType.Ready:
+        if (this.ready) {
+          this.onViolation('repeated ready')
+          return
+        }
+        this.ready = true
         this.post(HostToWorkerType.Go, {})
         break
       case WorkerToHostType.Phase:
@@ -230,17 +239,20 @@ export class WorkerRun implements WorkflowRun {
         // hooks throw once the cancel message is PROCESSED, but narration
         // already in flight (or emitted while the cancel crossed the
         // boundary) must not reach observers — nothing is emitted after
-        // cancel() returns.
-        if (this.cancelReason === undefined) this.observer.phase(message.title)
+        // cancel() returns, or after the run's result.
+        if (this.cancelReason === undefined && !this.terminalClaimed) this.observer.phase(message.title)
         break
       case WorkerToHostType.Log:
-        if (this.cancelReason === undefined) this.observer.log(message.message)
+        if (this.cancelReason === undefined && !this.terminalClaimed) this.observer.log(message.message)
         break
       case WorkerToHostType.AgentStart:
-        if (!this.unreportedChildren.delete(message.info.childId) || this.liveAgents.has(message.info.seq)) {
+        if (this.terminalClaimed) break
+        if (!this.unreportedChildren.delete(message.info.childId)
+          || message.info.seq < 1 || this.reportedSeqs.has(message.info.seq)) {
           this.onViolation('agent start without a new child')
           return
         }
+        this.reportedSeqs.add(message.info.seq)
         this.liveAgents.set(message.info.seq, message.info)
         this.observer.agentStart(message.info)
         break
@@ -377,6 +389,10 @@ export class WorkerRun implements WorkflowRun {
   }
 
   private onChildDispose(callId: number): void {
+    if (callId > this.lastCallId) {
+      this.onViolation('disposal of an unknown child')
+      return
+    }
     const record = this.children.get(callId)
     if (record === undefined) {
       // Already disposed host-side (a dispose() drive or a death reap beat

@@ -13,6 +13,7 @@ import { Context } from '@arx-ai/cordis'
 import { ConfinedWorker, SandboxUnavailableError, confinedWorkerRelayPath } from '@arx-ai/arx-sandbox'
 import type { ConfinedArgv, ConfinedWorkerSpec, SandboxPolicy } from '@arx-ai/arx-sandbox'
 import { SandboxProvider } from '@arx-ai/arx-sandbox'
+import type { SubprocessHandle } from '@arx-ai/arx-subprocess'
 import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -171,6 +172,82 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([new Error('confined worker sent a message over 50000 bytes')])
   })
 
+  it.each([
+    ['an error that is not text', '{"error":{"toString":1}}'],
+    ['an error nested deeper than the stack', `{"error":${'['.repeat(20_000)}${']'.repeat(20_000)}}`],
+    ['a message that another program wrote into', '{"message":{"a"garbage'],
+  ])('stops a worker that sends %s', async (_name, line) => {
+    const { errors, exit } = start(`
+      process.getBuiltinModule('node:fs').writeSync(1, workerData)
+      parentPort.on('message', () => {})
+    `, { workerData: `\n${line}\n` })
+    await exit
+    expect(errors).toEqual([new Error('confined worker sent a damaged message')])
+  })
+
+  it('stops the worker when a listener throws, instead of ending this process', async () => {
+    const { worker, errors, exit } = start('parentPort.postMessage(1); parentPort.on("message", () => {})')
+    worker.on('message', () => { throw new RangeError('listener') })
+    await exit
+    expect(errors).toEqual([new Error('confined worker sent a damaged message')])
+  })
+
+  it('stops a worker that leaves more input unread than the limit', async () => {
+    // The replacement for the relay never reads its stdin.
+    sandbox.wrap = () => [process.execPath, '-e', 'console.log(JSON.stringify({ message: 1 })); setInterval(() => {}, 1000)']
+    const { worker, messages, errors, exit } = start('', { maxMessageBytes: 1_000_000 })
+    await vi.waitFor(() => { expect(messages).toEqual([1]) }, 10_000)
+    worker.postMessage('x'.repeat(2_000_000))
+    expect(errors).toEqual([])
+    worker.postMessage('one more')
+    worker.postMessage('after the violation')
+    expect(errors).toEqual([])
+    await exit
+    expect(errors).toEqual([new Error('confined worker left over 1000000 bytes unread')])
+  })
+
+  it('leaves the event loop free while a worker floods its output', async () => {
+    const { worker, messages, exit } = start(`
+      const { writeSync } = process.getBuiltinModule('node:fs')
+      parentPort.postMessage('ready')
+      const flood = Buffer.alloc(65536, 10)
+      parentPort.on('message', () => {
+        for (;;) { try { writeSync(1, flood) } catch (error) { if (error.code !== 'EAGAIN') throw error } }
+      })
+    `)
+    await vi.waitFor(() => { expect(messages).toEqual(['ready']) }, 10_000)
+    worker.postMessage('go')
+    // Without a pause between chunks a flood keeps the event loop in the stream callback for seconds.
+    let turns = 0
+    const until = Date.now() + 500
+    while (Date.now() < until) {
+      await new Promise((resolve) => { setTimeout(resolve, 1) })
+      turns += 1
+    }
+    expect(turns).toBeGreaterThan(10)
+    await worker.terminate()
+    await exit
+  })
+
+  it('survives a broken output pipe and still reports the exit', async () => {
+    const spawned = vi.spyOn(ctx.subprocess, 'spawn')
+    const { worker, messages, exit } = start(ECHO)
+    worker.postMessage('up')
+    await vi.waitFor(() => { expect(messages).toHaveLength(1) }, 10_000)
+    const { stdin, stdout } = spawned.mock.results[0]!.value as SubprocessHandle
+    stdout!.destroy(new Error('read EIO'))
+    stdin!.end()
+    expect(await exit).toBe(0)
+  })
+
+  it('does not start a process for data that JSON cannot carry', () => {
+    const spawned = vi.spyOn(ctx.subprocess, 'spawn')
+    const cyclic: unknown[] = []
+    cyclic.push(cyclic)
+    expect(() => start('', { workerData: cyclic })).toThrow(TypeError)
+    expect(spawned).not.toHaveBeenCalled()
+  })
+
   it('delivers nothing after terminate(), also from a listener', async () => {
     const { worker, messages, errors, exit } = start(`
       process.getBuiltinModule('node:fs').writeSync(1, '{"message":1}\\n{"message":2}\\n')
@@ -192,6 +269,24 @@ describe('ConfinedWorker', () => {
     expect(await exit).toBe(0)
     const pid = messages[0] as number
     await vi.waitFor(() => { expect(isAlive(pid)).toBe(false) }, 10_000)
+  })
+
+  it.skipIf(process.platform === 'win32')('closes its pipes when a program outside the process group holds them', async () => {
+    const spawned = vi.spyOn(ctx.subprocess, 'spawn')
+    const { messages, exit } = start(`
+      const { spawn } = process.getBuiltinModule('node:child_process')
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 1, 'ignore'], detached: true })
+      parentPort.postMessage(child.pid)
+      child.unref()
+    `, { graceMs: 200 })
+    expect(await exit).toBe(0)
+    try {
+      expect(isAlive(messages[0] as number)).toBe(true)
+      const { stdin, stdout } = spawned.mock.results[0]!.value as SubprocessHandle
+      expect([stdin!.destroyed, stdout!.destroyed]).toEqual([true, true])
+    } finally {
+      process.kill(messages[0] as number, 'SIGKILL')
+    }
   })
 })
 

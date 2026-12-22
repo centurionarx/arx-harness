@@ -3939,12 +3939,12 @@ export interface Config {
    * 5000 ms); also bounds `dispose()`.
    */
   disposeGraceMs?: number
-  /** Longest message the engine accepts from a confined worker, in bytes (default 64 MiB); a longer one fails the run. */
+  /** Longest message the engine accepts from a confined worker, in bytes (default 4 MiB); a longer one fails the run. */
   maxMessageBytes?: number
 }
 ```
 
-Source: [`packages/workflow/workflow-worker-thread/src/index.ts:43`](../packages/workflow/workflow-worker-thread/src/index.ts)
+Source: [`packages/workflow/workflow-worker-thread/src/index.ts:44`](../packages/workflow/workflow-worker-thread/src/index.ts)
 
 ## Loadable plugins with no config
 

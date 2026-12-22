@@ -16,14 +16,16 @@ The engine resolves the parent session's file policy from `ctx.sandboxPolicy` on
 
 `ConfinedWorker` in `arx-sandbox` owns the child. It offers the `Worker` members the engine uses, so the engine has one code path after the worker exists. The child's main thread runs a small relay that starts the engine's unchanged worker entry and copies messages between it and JSON lines on stdin and stdout.
 
-The host no longer trusts worker messages. A script that leaves its vm context can post any value, so `parseWorkerMessage` validates every message, and the host repeats the limits that the worker-side runtime enforces: total children, concurrent children, unused call ids, and one start event per published child. An end event contributes only its outcome; the identity comes from the recorded start. Anything else ends the run as `error`.
+The host no longer trusts worker messages. A script that leaves its vm context can post any value, so `parseWorkerMessage` validates every message, and the host repeats the limits that the worker-side runtime enforces: total children, concurrent children, unused call ids, one `ready`, one start event per published child, and no reuse of a sequence number. Reports that arrive after the result reach no listener. An end event contributes only its outcome; the identity comes from the recorded start. Anything else ends the run as `error`.
 
 ### Transport
 
 - The Windows runner passes only the three standard handles to its child, so an extra pipe or Node's IPC channel is not available there. Stdin and stdout carry the protocol on every platform. `sandbox-windows-acl/tests/runner.spec.ts` holds a confined Node process open with both streams in use.
 - The relay sends frames with `process.stdout.write` and exits in a write callback. A synchronous `writeSync` on the child's stdout wrote only part of a 2 MB message on Linux.
 - JSON permits U+2028 and U+2029 inside strings, and `node:readline` ends a line at both, so the host escapes them.
-- Each frame starts with a newline, because a program that inherits the child's stdout can leave a partial line.
+- Each frame starts with a newline, because a program that inherits the child's stdout can leave a partial line. A program that writes into the middle of a frame damages it, and the run ends as `error` instead of waiting for a lost message.
+- The confined process can write to the shared stdout without the relay, stop the relay, or both. The host therefore parses only lines that start as a frame, processes one chunk per event-loop turn, copies an incomplete line into one buffer, limits the input that the child leaves unread, and contains every exception of a message listener. Before these rules, one crafted line ended the harness process, and a flood of empty lines blocked its event loop for 10 seconds.
+- `maxMessageBytes` defaults to 4 MiB, because `JSON.parse` blocks the event loop: one 64 MiB line of empty objects took 26 seconds. A continuous flood of 4 MiB messages delays the loop by up to 0.4 seconds each.
 
 ### What the barrier does not do
 
@@ -46,8 +48,8 @@ One process per confined run. On a 4-core Linux host with Node 22, median time f
 ## Consequences
 
 - `args`, child results, and the script's value cross as JSON. The engine already required plain JSON data there; `-0` becomes `0`.
-- Programs that a script leaves running in its process tree stop with the run.
-- `maxMessageBytes` bounds one message from a confined worker.
+- Programs that a script leaves running stop with the run when they are in its process group. One that starts its own session survives under Landlock and Seatbelt, still confined, as it does after a `bash` command.
+- A script value over `maxMessageBytes` ends the run as `error`.
 - A session under `danger-full-access` keeps the earlier authority of a script, which is that of the harness process.
 
 ## Verification

@@ -8,6 +8,7 @@
  * @module @arx-ai/arx-workflow-worker-thread
  */
 
+import { constants } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import * as vm from 'node:vm'
@@ -57,7 +58,7 @@ export interface Config {
    * 5000 ms); also bounds `dispose()`.
    */
   disposeGraceMs?: number
-  /** Longest message the engine accepts from a confined worker, in bytes (default 64 MiB); a longer one fails the run. */
+  /** Longest message the engine accepts from a confined worker, in bytes (default 4 MiB); a longer one fails the run. */
   maxMessageBytes?: number
 }
 
@@ -132,7 +133,7 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
     maxItemsPerCall: z.natural().min(1).default(4096),
     syncTimeoutMs: z.natural().min(1).default(5000),
     disposeGraceMs: z.natural().default(5000),
-    maxMessageBytes: z.natural().min(1).default(64 * 1024 * 1024),
+    maxMessageBytes: z.natural().min(1).max(constants.MAX_STRING_LENGTH).default(4 * 1024 * 1024),
   })
 
   private readonly config: ResolvedConfig
