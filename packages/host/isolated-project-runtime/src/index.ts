@@ -204,6 +204,7 @@ export class IsolatedProjectRuntime extends Service {
   private unsafe = false
 
   constructor(ctx: Context, readonly config: Config) {
+  // Worker that last hydrated or appended each session, and the lease it used; the entry outlives that lease.
     super(ctx, 'isolatedProjectRuntime')
     if ((config.endpoint === undefined) !== (config.credentialRef === undefined)) throw new Error('isolated runtime endpoint and credentialRef must be configured together')
     if (config.endpoint !== undefined) {
@@ -313,7 +314,8 @@ export class IsolatedProjectRuntime extends Service {
         await lease.settled
         await Promise.allSettled([...lease.brokerTasks])
         this.leases.delete(lease.operationId)
-        for (const [id, writer] of this.writers) if (writer.lease === lease) this.writers.delete(id)
+        // The writer entry stays: a receipt ends this operation, not the worker, and a worker that keeps running still
+        // holds the session's uncommitted events. A stopped worker is replaced under a new id, which hydrates cold.
         for (const [id, pending] of this.pendingReplies) if (pending.lease === lease) this.pendingReplies.delete(id)
       } catch (error) {
         const closes = !this.unsafe
