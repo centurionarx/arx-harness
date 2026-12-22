@@ -15,6 +15,7 @@ on:
           - consolidated-runner-benchmark
           - self-hosted-linux-drill
           - self-hosted-windows-drill
+          - hosted-macos-reference
 
 # A master push carries only the Wine apt cache seeder, and push is exempt from
 # cancellation so a newer merge does not cancel a seeding run in progress (a
@@ -133,14 +134,11 @@ jobs:
           ARX_SNAPSHOT_MAX_CONCURRENCY: '1'
         run: pnpm run check:ci:linux-primary
 
-  # TODO(hosted-serial-ci): Re-enable the one remaining disabled hosted serial
-  # reference job (serial-macos) before release. Re-enabling serial-macos does
-  # not restore a Linux hosted-cache producer: decide whether to add a master
-  # seeder or remove the restore-only steps if cold starts become a concern.
   serial-macos:
-    if: false
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'hosted-macos-reference'
     name: serial / macos
     runs-on: macos-latest
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v6
 
@@ -155,11 +153,14 @@ jobs:
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile
 
+      # The same case, hook and poll budget as the coverage lanes of ci.yml.
       - name: Run complete unsharded primary Node CI serially
         env:
           ARX_COVERAGE_MAX_WORKERS: '1'
+          ARX_COVERAGE_TEST_TIMEOUT_MS: '30000'
           ARX_E2E_MAX_WORKERS: '1'
           ARX_GATE_CONCURRENCY: '1'
+          ARX_OXLINT_THREADS: '1'
           ARX_PUBLINT_CONCURRENCY: '1'
           ARX_SNAPSHOT_MAX_CONCURRENCY: '1'
         run: pnpm run check:ci

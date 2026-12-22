@@ -192,6 +192,7 @@ describe('CI workflow', () => {
       'consolidated-runner-benchmark',
       'self-hosted-linux-drill',
       'self-hosted-windows-drill',
+      'hosted-macos-reference',
     ])
     expect(Object.keys(prWorkflow.on)).toEqual(['pull_request'])
 
@@ -219,6 +220,7 @@ describe('CI workflow', () => {
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'consolidated-runner-benchmark'",
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'",
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'",
+      "github.event_name == 'workflow_dispatch' && inputs.suite == 'hosted-macos-reference'",
     ])
     const pushReachable = Object.entries(workflow.jobs)
       .filter(([, job]) => {
