@@ -147,7 +147,9 @@ describe('connection node half', () => {
     ctx.provide('apiProxy', {} as unknown as ApiProxy)
     const fiber = ctx.plugin({ inject: [...inject], apply }, { accessMode: 'authenticated' })
     await fiber.await()
-    expect(routes.map(route => route.path)).toContain(API_PATH)
+    // Accounts own access here: no launch credential is issued or exchanged.
+    expect(routes.map(route => route.path)).toEqual([API_PATH])
+    expect((ctx.get('connection') as HostConnectionHandle).accessCode()).toBeUndefined()
     await fiber.dispose()
   })
 

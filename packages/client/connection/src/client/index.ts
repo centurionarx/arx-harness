@@ -10,7 +10,7 @@ import { FixtureApiClient } from './fixture.ts'
 import { WebApiClient } from './web-api-client.ts'
 import { createWebConnectionRpc, type RpcFetch } from './rpc.ts'
 import { authenticatedFetch } from './authenticated-fetch.ts'
-import { launchAccessFetch } from './launch-access.ts'
+import { launchAccessFetch, launchAccessProtocols } from './launch-access.ts'
 import { isLoopbackHostname } from '../loopback-hostname.ts'
 import type { ClientConnectionRpc } from '../rpc.ts'
 
@@ -141,7 +141,8 @@ export function apply(ctx: Context, config?: ClientConfig): void {
   const transport = (globalThis as ClientTransportGlobal).__ARX_TRANSPORT__
   if (authenticated && transport !== undefined) throw new Error('Authenticated connections require the serving-origin transport')
   const send = authenticated && csrfToken !== undefined ? authenticatedFetch(csrfToken) : transport?.fetch ?? launchAccessFetch
-  const api: IApiClient = fixtureClient ?? transport?.createApiClient() ?? new WebApiClient(send)
+  const api: IApiClient = fixtureClient ?? transport?.createApiClient()
+    ?? new WebApiClient(send, authenticated ? () => [] : launchAccessProtocols)
   const rpc = fixtureClient?.rpc ?? createWebConnectionRpc(send)
   let started = false
   let description: HostDescription | undefined

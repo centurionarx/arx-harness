@@ -9,15 +9,18 @@ const STORAGE_KEY = 'arx.access'
 /**
  * Read the stored page key. Each request reads it again, so an open tab follows
  * the key another tab stored after the harness restarted.
- * @returns the key, or undefined when none is stored or storage is unavailable.
+ * @returns the key, or undefined when none is stored, storage is unavailable, or the entry cannot be a key.
  */
 export function storedPageKey(): string | undefined {
+  let stored: string | null
   try {
-    return globalThis.localStorage.getItem(STORAGE_KEY) ?? undefined
+    stored = globalThis.localStorage.getItem(STORAGE_KEY)
   } catch {
     // Browsers throw when the user blocks site storage; without storage there is no key to send.
     return undefined
   }
+  // Keys are base64url. Any other value would make the header or the WebSocket constructor throw.
+  return stored !== null && /^[\w-]+$/.test(stored) ? stored : undefined
 }
 
 /**

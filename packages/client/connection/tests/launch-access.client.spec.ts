@@ -42,4 +42,9 @@ describe('launch access transport', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new DOMException('denied', 'SecurityError') } })
     expect(launchAccessProtocols()).toEqual([])
   })
+
+  it.each(['', 'not a key'])('treats the unusable stored value %j as no key', (stored) => {
+    vi.stubGlobal('localStorage', { getItem: () => stored })
+    expect(launchAccessProtocols()).toEqual([])
+  })
 })

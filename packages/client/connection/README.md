@@ -8,7 +8,7 @@ The node half guards every entry under `/api` before bridging or upgrading (`src
 
 ## Per-launch access credential
 
-In local mode each harness launch owns one access credential, held only in process memory and shared by every load of this plugin under the same root context (`src/launch-access.ts`). `ctx.connection.accessCode()` returns the outstanding link code, a random value that grants one browser access once; the next call after a redemption issues another. In authenticated mode it returns `undefined`, because accounts own access there. Show the code only to the operator: never put it in a prompt, a shell environment, a log, or a session event.
+In local mode each harness launch owns one access credential, held only in process memory and kept when the plugin reloads under the same root context (`src/launch-access.ts`); source hot reload of this package starts a new one. `ctx.connection.accessCode()` returns the outstanding link code, a random value that grants one browser access once; the next call after a redemption issues another. In authenticated mode it returns `undefined`, because accounts own access there. Show the code only to the operator: never put it in a prompt, a shell environment, a log, or a session event.
 
 `POST /api/access` with `{ "code": "…" }` redeems the code behind the [browser-trust fence](#api-browser-trust-fence). A grant answers 200 with the page key as `{ "key": "…" }` and sets an `HttpOnly`, `SameSite=Strict` cookie whose name includes the serving port, so two harnesses on one host do not overwrite each other. A code this launch already redeemed answers 410, any other code 401, and a malformed body 400. `GET /api/access` answers 204 when the request carries both halves and 401 otherwise.
 

@@ -43,12 +43,13 @@ function cookieName(headers: IncomingHttpHeaders | Headers): string {
   return port === '' ? 'arx-access' : `arx-access-${port}`
 }
 
-function cookieValue(headers: IncomingHttpHeaders | Headers): string | undefined {
+/** Every cookie sent under the name: a server on another port can add one with a longer path, which arrives first. */
+function cookieValues(headers: IncomingHttpHeaders | Headers): string[] {
   const prefix = `${cookieName(headers)}=`
-  return requestHeader(headers, 'cookie')?.split(';')
+  return (requestHeader(headers, 'cookie') ?? '').split(';')
     .map(part => part.trim())
-    .find(part => part.startsWith(prefix))
-    ?.slice(prefix.length)
+    .filter(part => part.startsWith(prefix))
+    .map(part => part.slice(prefix.length))
 }
 
 function pageKey(headers: IncomingHttpHeaders | Headers): string | undefined {
@@ -104,7 +105,7 @@ export class LaunchAccess {
    * @returns true when the cookie and the page key belong to this launch.
    */
   admits(headers: IncomingHttpHeaders | Headers): boolean {
-    return matches(cookieValue(headers), this.cookie) && matches(pageKey(headers), this.key)
+    return cookieValues(headers).some(value => matches(value, this.cookie)) && matches(pageKey(headers), this.key)
   }
 
   /**
@@ -136,6 +137,7 @@ const launches = new WeakMap<Context, LaunchAccess>()
 /**
  * Resolve the credential of the running application. It is keyed by the root
  * context, so reloading the connection plugin keeps already opened browsers.
+ * Re-evaluating this module during source hot reload starts a new credential.
  * @param ctx - any context of the application.
  * @returns the single credential of this launch.
  */
