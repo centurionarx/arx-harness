@@ -128,9 +128,11 @@ export interface ComposedProfile {
  * place of `roots`, or of the whole `config`, becomes an expression that
  * prepends the shipped root to the roots it yields. The original text is
  * evaluated by a nested `eval`, as the Loader evaluates it alone, so a
- * trailing comment or semicolon stays valid; a `roots` value that cannot be
- * spread fails when the Loader evaluates it. A composition without that row gets no patch, and neither does a
- * literal `roots` that is not a list, so the roster's own schema reports it.
+ * trailing comment or semicolon stays valid. A `roots` that evaluates to
+ * `undefined` or `null` counts as an empty list; any other value that cannot
+ * be spread fails when the Loader evaluates it. A composition without that
+ * row gets no patch, and neither does a literal `roots` that is not a list, so
+ * the roster's own schema reports it.
  * @param layers - the source patch layers of one generation, in application order.
  * @param shippedRoot - the shipped preset directory.
  * @returns the roster patch, or `undefined` when none applies.
@@ -149,7 +151,7 @@ export function resolveAgentPresetsPatch(
   }
   const roots: unknown = config['roots'] ?? []
   if (isJsExpr(roots)) {
-    const prepended = { __jsExpr: `[${JSON.stringify(shipped)}, ...eval(${JSON.stringify(roots.__jsExpr)})]` }
+    const prepended = { __jsExpr: `[${JSON.stringify(shipped)}, ...eval(${JSON.stringify(roots.__jsExpr)}) ?? []]` }
     return { id: AGENT_PRESETS_ROW_ID, config: { ...config, roots: prepended } }
   }
   if (!Array.isArray(roots)) return undefined

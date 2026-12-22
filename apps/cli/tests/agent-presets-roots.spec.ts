@@ -100,6 +100,15 @@ describe('shipped preset root at boot', () => {
       .toEqual({ roots: [{ path: '/shipped', trust: 'system' }, TEAM_ROOT] })
   })
 
+  it.each([undefined, null])('counts a !!js roots expression that yields %s as an empty list', (shared) => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { roots: { __jsExpr: 'shared' } } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ shared }, config)).toEqual({ roots: [{ path: '/shipped', trust: 'system' }] })
+  })
+
   it.each([
     ['roots of its own', { default: 'code', roots: [TEAM_ROOT] }, { default: 'code' }, [TEAM_ROOT]],
     ['no roots', { default: 'code' }, { default: 'code' }, []],
