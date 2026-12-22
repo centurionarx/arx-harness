@@ -47,4 +47,6 @@ These controls are deployment responsibilities, not features enabled by a harnes
 
 Choose the narrowest filesystem policy that permits the task, review requested permission changes, and install only trusted plugins and presets. [Sandbox modes](../../../packages/sandbox/sandbox/README.md#known-limitations-and-deferred-work) describe file effects; they do not promise network isolation or credential isolation. Use an independently isolated environment when those restrictions are required.
 
+**The Read Only and Workspace Write modes do not restrict the `workflow`, `run_code`, and `cordis_run` tools.** Code that the model writes for these tools runs inside the harness process and can change files outside the workspace or start programs in either mode. When you need those limits to hold, use an agent preset without these tools or an independently isolated environment.
+
 Store credentials through the configured credential provider rather than in prompts or repository files. Protect the harness home directory and backups with operating-system access controls. Secret fields being hidden in settings responses does not prevent a trusted plugin or an authorized tool from using credentials available to the process.
