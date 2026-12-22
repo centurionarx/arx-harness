@@ -913,6 +913,64 @@ describe.skipIf(process.platform === 'win32')('tree-survivor escalation (termina
   })
 })
 
+describe('repeated SIGKILL after escalation (members forked during a group signal)', () => {
+  it('re-sends the group SIGKILL on each poll until a survivor of the first one is gone', async () => {
+    // The mock models the macOS race: the first group SIGKILL kills the
+    // direct child but misses a member forked during delivery, so the group
+    // stays alive until a later group SIGKILL reaches it.
+    const running = spawnSubprocess(spec('sleep 60', { graceMs: 50 }), { spillDir, platform: 'darwin' })
+    const realKill = process.kill.bind(process)
+    let groupGone = false
+    let forceSignals = 0
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+      if (target !== -running.pid) return realKill(target, signal)
+      if (signal === 0) {
+        if (groupGone) throw Object.assign(new Error('simulated absent group'), { code: 'ESRCH' })
+        return true
+      }
+      if (signal === 'SIGKILL') {
+        forceSignals += 1
+        if (forceSignals === 1) realKill(running.pid, 'SIGKILL')
+        else groupGone = true
+      }
+      return true // SIGTERM is trapped.
+    })
+    try {
+      running.terminate()
+      await running.done
+      await expect(running.waitForExit(AbortSignal.timeout(2_000))).resolves.toBe(true)
+      expect(forceSignals).toBe(2)
+    } finally {
+      killSpy.mockRestore()
+    }
+  })
+
+  it('does not repeat the Windows tree termination after the escalation', async () => {
+    // taskkill /T walks the tree itself; an inert runner keeps the tree alive
+    // through the escalation so the observer polls without re-running it.
+    const taskkill = vi.fn()
+    const running = spawnSubprocess(spec('sleep 60', { graceMs: 20 }), { spillDir, platform: 'win32', taskkill })
+    running.terminate()
+    await expect(running.waitForExit(AbortSignal.timeout(200))).resolves.toBe(false)
+    expect(taskkill).toHaveBeenCalledTimes(2)
+    // The injected platform spawned without detachment, so the child is a
+    // plain process: kill it directly.
+    process.kill(running.pid, 'SIGKILL')
+    await running.done
+  })
+
+  it.skipIf(process.platform === 'win32')('waitForExit ends after escalating a TERM-ignoring command that keeps forking', async () => {
+    // Children inherit the ignored TERM disposition. Each loop iteration forks,
+    // so the escalation's group SIGKILL often lands during a fork; on macOS the
+    // forked child then misses the first signal.
+    const running = spawnSubprocess(spec('trap "" TERM; echo ready; while :; do sleep 5 & done', { graceMs: 100 }))
+    await waitForStdout(running, 'ready\n')
+    running.terminate()
+    await expect(running.waitForExit(AbortSignal.timeout(3_000))).resolves.toBe(true)
+    await running.done
+  })
+})
+
 describe('coverage seams', () => {
   it('taskkillProcessTree ignores non-positive pids and contains a missing binary', () => {
     expect(() => { taskkillProcessTree(-1) }).not.toThrow()

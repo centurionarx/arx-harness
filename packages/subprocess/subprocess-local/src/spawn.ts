@@ -416,6 +416,7 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
   const stderrCollector = collectStream(errMode, child.stderr, 'stderr')
 
   let graceTimer: ReturnType<typeof setTimeout> | undefined
+  let forceKillDelivered = false
   let treeExitObserved = false
   let treeExitObservation: Promise<void> | undefined
   let settled = false
@@ -458,11 +459,18 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
   /**
    * Start or reuse the handle's single whole-tree exit observer. The first
    * confirmed absence is a permanent no-more-signals boundary: it cancels a
-   * pending escalation before this process-group id can be reused.
+   * pending escalation before this process-group id can be reused. After the
+   * escalation's SIGKILL, every poll that still finds a live POSIX group
+   * sends the group SIGKILL again: macOS delivers a group signal to a copy of
+   * the member list, so a child forked during delivery is not signalled, and
+   * only a later group signal reaches it.
    */
   const observeTreeExit = (): Promise<void> => {
     treeExitObservation ??= (async () => {
-      while (treeAlive()) await sleepTick()
+      while (treeAlive()) {
+        if (forceKillDelivered && platform !== 'win32') signalTree(platform, pid, 'SIGKILL', child, taskkill)
+        await sleepTick()
+      }
       treeExitObserved = true
       if (graceTimer !== undefined) clearTimeout(graceTimer)
       graceTimer = undefined
@@ -495,7 +503,10 @@ export function spawnSubprocess(spec: SubprocessSpawnSpec, internals: SpawnInter
     // kill() re-probes tree liveness before force-killing. It stays ref'd:
     // the pending SIGKILL is a commitment, and a parent exiting before it
     // fires would orphan a trapped survivor. Self-bounds at graceMs.
-    graceTimer = setTimeout(() => { kill('SIGKILL') }, spec.graceMs)
+    graceTimer = setTimeout(() => {
+      kill('SIGKILL')
+      forceKillDelivered = true
+    }, spec.graceMs)
   }
 
   const terminateForHostExit = (): void => {
