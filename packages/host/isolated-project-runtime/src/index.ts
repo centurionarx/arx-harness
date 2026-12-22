@@ -39,11 +39,16 @@ export interface Config {
   requestTimeoutMs: number
   /**
    * Deadline for each cancellation request to return its quiescent receipt. Cancellations of one user
-   * run in parallel, each with its own deadline. The value must exceed, with margin, the longest time
-   * the supervisor takes to stop a worker, including its forced kill, and deliver the receipt. A receipt
+   * run in parallel, each with its own deadline. The value must exceed `supervisorStopTimeoutMs`, with
+   * margin for delivering the receipt; a value that does not exceed it is refused at load. A receipt
    * that is missing, invalid or later than this deadline closes the adapter for every user.
    */
   cancellationTimeoutMs: number
+  /**
+   * Longest time the configured supervisor takes to stop a worker, including its forced kill. Control
+   * cannot read this value from the supervisor; the operator copies it from the supervisor's configuration.
+   */
+  supervisorStopTimeoutMs: number
   /** Largest buffered HTTP request body. */
   maxRequestBytes: number
   /** Largest unary result or individual SSE frame. */
@@ -182,6 +187,7 @@ export class IsolatedProjectRuntime extends Service {
     endpoint: z.string(), credentialRef: z.string(), fixtureLoopback: z.boolean().default(false),
     requestTimeoutMs: z.number().step(1).min(1).required(),
     cancellationTimeoutMs: z.number().step(1).min(1).required(),
+    supervisorStopTimeoutMs: z.number().step(1).min(1).required(),
     maxRequestBytes: z.number().step(1).min(1).required(),
     maxResponseBytes: z.number().step(1).min(1).required(),
   })
@@ -198,15 +204,16 @@ export class IsolatedProjectRuntime extends Service {
   // Upgrade path: drop a user's entry on ownership deletion and a workspace's entry when its grouping is removed.
   private readonly archives = new Map<WebUserId, Map<WorkspaceId, readonly unknown[]>>()
   private readonly archiveTails = new Map<WebUserId, Promise<void>>()
+  // Worker that last hydrated or appended each session, and the lease it used; the entry outlives that lease.
   private readonly writers = new Map<ReturnType<typeof sessionId>, { workerId: string
     lease: Lease }>()
   private closing = false
   private unsafe = false
 
   constructor(ctx: Context, readonly config: Config) {
-  // Worker that last hydrated or appended each session, and the lease it used; the entry outlives that lease.
     super(ctx, 'isolatedProjectRuntime')
     if ((config.endpoint === undefined) !== (config.credentialRef === undefined)) throw new Error('isolated runtime endpoint and credentialRef must be configured together')
+    if (config.cancellationTimeoutMs <= config.supervisorStopTimeoutMs) throw new Error('isolated runtime cancellationTimeoutMs must exceed supervisorStopTimeoutMs')
     if (config.endpoint !== undefined) {
       const endpoint = new URL(config.endpoint)
       const fixture = config.fixtureLoopback === true && endpoint.protocol === 'http:'
@@ -586,6 +593,8 @@ export class IsolatedProjectRuntime extends Service {
       const timer = phase === 'stream' ? setTimeout(() => {
         headerDeadline.abort(new DOMException('Worker response headers timed out', 'TimeoutError'))
       }, this.config.requestTimeoutMs) : undefined
+      const requestSignal = AbortSignal.any([lease.controller.signal, unaryDeadline ?? headerDeadline.signal,
+        ...(signal === undefined ? [] : [signal])])
       let response: Response
       try {
         response = abortableResponse(await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
@@ -593,8 +602,6 @@ export class IsolatedProjectRuntime extends Service {
       } finally { clearTimeout(timer) }
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
-      const requestSignal = AbortSignal.any([lease.controller.signal, unaryDeadline ?? headerDeadline.signal,
-        ...(signal === undefined ? [] : [signal])])
       if (!response.ok) failure('RUNTIME_UNAVAILABLE', 502, 'Worker request failed')
       return { response, lease }
     } catch (error) {

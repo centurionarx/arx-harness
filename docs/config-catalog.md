@@ -1154,11 +1154,16 @@ export interface Config {
   requestTimeoutMs: number
   /**
    * Deadline for each cancellation request to return its quiescent receipt. Cancellations of one user
-   * run in parallel, each with its own deadline. The value must exceed, with margin, the longest time
-   * the supervisor takes to stop a worker, including its forced kill, and deliver the receipt. A receipt
+   * run in parallel, each with its own deadline. The value must exceed `supervisorStopTimeoutMs`, with
+   * margin for delivering the receipt; a value that does not exceed it is refused at load. A receipt
    * that is missing, invalid or later than this deadline closes the adapter for every user.
    */
   cancellationTimeoutMs: number
+  /**
+   * Longest time the configured supervisor takes to stop a worker, including its forced kill. Control
+   * cannot read this value from the supervisor; the operator copies it from the supervisor's configuration.
+   */
+  supervisorStopTimeoutMs: number
   /** Largest buffered HTTP request body. */
   maxRequestBytes: number
   /** Largest unary result or individual SSE frame. */
@@ -1166,7 +1171,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/isolated-project-runtime/src/index.ts:27`](../packages/host/isolated-project-runtime/src/index.ts)
+Source: [`packages/host/isolated-project-runtime/src/index.ts:28`](../packages/host/isolated-project-runtime/src/index.ts)
 
 <a id="arx-aiarx-jobs-local"></a>
 

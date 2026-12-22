@@ -73,6 +73,15 @@ describe('isolated carrier limits and private broker admission', () => {
   ])('rejects operator configuration that is not one explicit credential-free origin: $endpoint', async (runtimeConfig) => {
     await expect(storageHarness({ readyUsers: 0, runtimeConfig })).rejects.toThrow()
   })
+  it('loads only when the cancellation deadline exceeds the supervisor stop bound', async () => {
+    for (const cancellationTimeoutMs of [1999, 2000]) {
+      await expect(storageHarness({ readyUsers: 0, runtimeConfig: { cancellationTimeoutMs, supervisorStopTimeoutMs: 2000 } }))
+        .rejects.toThrow('cancellationTimeoutMs must exceed supervisorStopTimeoutMs')
+    }
+    await expect(storageHarness({ readyUsers: 0, runtimeConfig: { supervisorStopTimeoutMs: undefined } })).rejects.toThrow()
+    const h = await storageHarness({ readyUsers: 0, runtimeConfig: { cancellationTimeoutMs: 2001, supervisorStopTimeoutMs: 2000 } })
+    await h.close()
+  })
   it('rejects unsupported carrier methods, empty responses and oversized browser bodies before dispatch', async () => {
     const f = await setup({ maxRequestBytes: 200 })
     await expect(f.runtime.fetch(f.authority, new Request('http://fixture/api/host.describe'))).rejects.toMatchObject({ status: 403 })
