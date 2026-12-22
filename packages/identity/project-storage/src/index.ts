@@ -532,6 +532,7 @@ export class ProjectStorage extends Service {
       await this.ctx.webIdentity.revalidate(authority)
       signal?.throwIfAborted()
       const unstored = skipHeld ? await this.unstored(id, events, signal) : events
+      signal?.throwIfAborted()
       if (unstored.length > 0 || events.length === 0) await this.ctx.sessionPersistence.append(id, unstored)
       // A resent batch can end before the log does, so the index never moves back.
       const nextSeq = row(this.database().prepare('UPDATE history SET next_seq=MAX(next_seq,?) WHERE session=? RETURNING *')

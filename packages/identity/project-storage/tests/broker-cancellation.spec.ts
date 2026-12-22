@@ -146,4 +146,19 @@ describe('broker cancellation and durable control projection', () => {
     try { expect(db.prepare('SELECT next_seq FROM history WHERE session=?').get(header.id)?.next_seq).toBe(events.length) }
     finally { db.close() }
   })
+  it('starts no append when the worker batch is cancelled while the held events are read', async () => {
+    const { h, authority, header } = await owned()
+    const events = oneTurnLog(), controller = new AbortController(), reason = new Error('fixture cancelled during the read')
+    await h.ctx.projectStorage.executionAppend(authority, header.id, events.slice(0, 2))
+    const original = h.ctx.sessionPersistence.readFrom.bind(h.ctx.sessionPersistence)
+    vi.spyOn(h.ctx.sessionPersistence, 'readFrom').mockImplementationOnce(async (...args) => {
+      const held = await original(...args)
+      controller.abort(reason)
+      return held
+    })
+    const append = vi.spyOn(h.ctx.sessionPersistence, 'append')
+    await expect(h.ctx.projectStorage.executionAppend(authority, header.id, events, controller.signal)).rejects.toBe(reason)
+    expect(append).not.toHaveBeenCalled()
+    expect((await h.ctx.sessionPersistence.readFrom(header.id, 0)).events).toEqual(events.slice(0, 2))
+  })
 })
