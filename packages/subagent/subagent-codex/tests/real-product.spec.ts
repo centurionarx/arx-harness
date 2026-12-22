@@ -95,9 +95,9 @@ async function realInstanceFixture(
     `base_url = "${fixture.baseUrl}"`,
     'env_key = "OPENAI_API_KEY"',
     'wire_api = "responses"',
-    // The fixture answers each request with its next scripted behavior, or
-    // with the exhausted-script HTTP 500 after the last one, so a retry
-    // consumes that answer instead of repeating the failure.
+    // The fixture answers each request with its next scripted behavior and
+    // fails the test at close when a request arrives after the last one, so a
+    // retry would consume an answer the script holds for a later request.
     'request_max_retries = 0',
     'stream_max_retries = 0',
     'requires_openai_auth = false',

@@ -134,6 +134,11 @@ jobs:
           ARX_SNAPSHOT_MAX_CONCURRENCY: '1'
         run: pnpm run check:ci:linux-primary
 
+  # The hosted macOS reference, run on demand through workflow_dispatch with
+  # suite `hosted-macos-reference`: the complete unsharded aggregate, one gate
+  # at a time. It takes far longer than the interval between merges, so it does
+  # not run on master pushes, where it would hold the push concurrency group;
+  # the macOS leg of sandbox.yml runs the unit suite there.
   serial-macos:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'hosted-macos-reference'
     name: serial / macos

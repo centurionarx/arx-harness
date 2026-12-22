@@ -14,7 +14,7 @@ The second ceiling was a suite lowering its own grant. A `describe` timeout over
 
 `coverageTestTimeoutArgs` emits `--hookTimeout` beside `--testTimeout` and `--expect.poll.timeout`. One environment variable governs one budget for the work a contended lane must finish, whether that work sits in a case, in its polling, or in its setup and teardown.
 
-`translation-pairing-merge.spec.ts` names 30 000, matching `ARX_COVERAGE_TEST_TIMEOUT_MS` in [ci.yml](../../../../.github/workflows/ci.yml). It and `install-lefthook.spec.ts` both carry a comment naming that coupling at the `describe`, because the two numbers must move together and neither file can see the other.
+A suite that needs more than the lane grants, or more than Vitest's default locally, calls `laneTimeoutAtLeast(floorMs)` from [coverage-partitions.ts](../../../../scripts/coverage-partitions.ts), which returns the larger of its floor and `ARX_COVERAGE_TEST_TIMEOUT_MS`. The lane can then raise every explicit timeout and lower none, and no spec repeats the lane's value. `translation-pairing-merge.spec.ts`, `install-lefthook.spec.ts` and `oxlint-contract.spec.ts` have a floor of 30 seconds. A case that needs no more than the lane grants names no timeout.
 
 Both decisions are ported from upstream — `translation-pairing-merge-budget` (2026-08-27) and `windows-lane-hook-and-lefthook-budget` (2026-08-29) — and their match belongs in the upstream sync manifest when [the sync policy](../../proposed/process/2026-09-05-ship-sync-integrate-then-translate.md) creates it.
 
@@ -43,11 +43,11 @@ One races a window that closes. `workflow-run.e2e.ts` measures the member's link
 - **Raise `ARX_COVERAGE_TEST_TIMEOUT_MS` alone.** Buys nothing for hooks, which is where the lefthook suite spends its time, and buys nothing for a suite that overrides the flag downward.
 - **Set `hookTimeout` in the Vitest configuration.** Applies to every lane including the fast local one, where a 30-second hook ceiling hides a hang instead of reporting it. The budget belongs to the contended lane that asks for it.
 - **Delete the `describe` timeouts and inherit the flag.** Correct in CI and broken locally, where the flag is absent and Vitest's 5-second default is far below what these suites need.
-- **Read the environment variable inside each spec.** Removes the duplicated literal, but puts lane configuration inside a test file and leaves the local run with no ceiling at all.
+- **Read the environment variable inside each spec.** Repeats the parsing and the comparison in every file; one helper validates the value and keeps a floor for the local run.
 
 ## Consequences
 
-A contended lane now grants its whole budget to the whole test, and a suite that names its own ceiling states why the number is what it is. A future change to `ARX_COVERAGE_TEST_TIMEOUT_MS` has to touch two spec files, which the comments say out loud; nothing enforces it.
+A contended lane now grants its whole budget to the whole test, and a suite that names its own ceiling states why the number is what it is. A future change to `ARX_COVERAGE_TEST_TIMEOUT_MS` touches no spec file.
 
 Locally this proves only that the flags are accepted and the suites pass with them — 240 tests in 93 seconds, unchanged. Whether the lane's own failure is gone is answered by CI, because the contention that caused it cannot be reproduced on an idle host.
 

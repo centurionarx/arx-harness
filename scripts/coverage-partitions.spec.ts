@@ -11,6 +11,7 @@ import {
   coverageTestTimeoutArgs,
   coverageTestTimeoutOptions,
   forwardedCoverageArgs,
+  laneTimeoutAtLeast,
   parseCoveragePartitionCount,
   type CoverageCommand,
   type CoverageCommandResult,
@@ -87,6 +88,20 @@ describe('coverage partition timeout', () => {
     })
     expect(coverageTestTimeoutOptions(undefined)).toEqual({})
     expect(coverageTestTimeoutOptions('')).toEqual({})
+  })
+
+  it('lets the lane raise an explicit timeout and never lower it', () => {
+    expect(laneTimeoutAtLeast(30_000, undefined)).toBe(30_000)
+    expect(laneTimeoutAtLeast(30_000, '15000')).toBe(30_000)
+    expect(laneTimeoutAtLeast(30_000, '60000')).toBe(60_000)
+    expect(() => laneTimeoutAtLeast(30_000, '30s'))
+      .toThrow(`${COVERAGE_TEST_TIMEOUT_ENV} must be a positive integer`)
+    vi.stubEnv(COVERAGE_TEST_TIMEOUT_ENV, '45000')
+    try {
+      expect(laneTimeoutAtLeast(30_000)).toBe(45_000)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   // Inline projects ignore `--hookTimeout` and `--expect.poll.timeout` on the

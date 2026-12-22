@@ -29,6 +29,11 @@ function scrollerOf(from: HTMLElement): HTMLElement {
   return (from.closest('[data-conversation-scroll]')) ?? from
 }
 
+/** Scrollport viewport size as one comparable value. */
+function sizeOf(scrollport: HTMLElement): string {
+  return `${scrollport.clientWidth}x${scrollport.clientHeight}`
+}
+
 interface PagingAnchor {
   /** Stable node/call identity, independent of boundary-spanning group keys. */
   key: string
@@ -223,6 +228,8 @@ export function ChatView({
   const [atBottom, setAtBottom] = useState(true)
   /** Last position delivered or written on the main thread. */
   const observedTopRef = useRef(0)
+  /** Scrollport size at the last resize observation; null until one is delivered. */
+  const observedSizeRef = useRef<string | null>(null)
   /** Paging anchor: semantic row/position at click, updated by reader scrolls
    * while the request is pending and restored after the prepend lands. */
   const anchorRef = useRef<PagingAnchor | null>(null)
@@ -342,9 +349,13 @@ export function ChatView({
     // wheel, touch, scrollbar, and keyboard alike without naming devices.
     // Browser shrink-clamps land exactly on the floor min and delayed
     // programmatic deliveries land on the ledger itself, so both preserve
-    // the current ownership state.
+    // the current ownership state. So does a scroll that arrives with a new
+    // scrollport size: the browser delivers scrolls before resize observations,
+    // and a resize can clamp the position against an intermediate layout whose
+    // floor differs from both the ledger and the final floor.
     const floor = Math.max(0, el.scrollHeight - el.clientHeight)
-    const movedByReader = Math.abs(el.scrollTop - Math.min(observedTopRef.current, floor)) > 0.5
+    const resized = observedSizeRef.current !== null && observedSizeRef.current !== sizeOf(el)
+    const movedByReader = !resized && Math.abs(el.scrollTop - Math.min(observedTopRef.current, floor)) > 0.5
     const isAtBottom = movedByReader
       ? floor - el.scrollTop <= FOLLOW_THRESHOLD + 1
       : atBottomRef.current
@@ -395,15 +406,20 @@ export function ChatView({
     }
   }
   // Streaming, tool disclosures, and other flow changes resize the column;
-  // the sticky composer resizes outside it. This observer owns ChatView's
-  // dynamic-height follow decisions and writes only while the reader is pinned.
+  // the sticky composer resizes outside it, and a window or pane change resizes
+  // the scrollport itself. This observer owns ChatView's dynamic-height follow
+  // decisions and scrolls only while the reader is pinned.
   useEffect(() => {
     const column = columnRef.current
     const local = listRef.current
     if (column === null || local === null || typeof ResizeObserver === 'undefined') return
     const scrollport = scrollerOf(local)
     const composer = scrollport.querySelector<HTMLElement>('[data-composer-seat]')
-    const observer = new ResizeObserver(() => { followRef.current?.() })
+    const observer = new ResizeObserver(() => {
+      observedSizeRef.current = sizeOf(scrollport)
+      followRef.current?.()
+    })
+    observer.observe(scrollport)
     observer.observe(column)
     if (composer !== null) observer.observe(composer)
     return () => { observer.disconnect() }
