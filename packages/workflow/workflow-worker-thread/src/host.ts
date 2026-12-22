@@ -303,7 +303,7 @@ export class WorkerRun implements WorkflowRun {
       })
     } catch (error: unknown) {
       const failure = this.childAdmissionFailure()
-      if (failure === undefined) this.ctx.logger.warn(`workflow-worker-thread: child start failed: ${renderThrown(error)}`)
+      if (failure === undefined) this.logFailure('child start failed', renderThrown(error))
       this.post(HostToWorkerType.ChildStartError, {
         callId,
         rendered: failure?.rendered ?? renderFailure(error),
@@ -337,13 +337,13 @@ export class WorkerRun implements WorkflowRun {
           if (snapshot === undefined) throw new TypeError('child result is not losslessly JSON-serializable')
           return () => { this.post(HostToWorkerType.ChildSettled, { callId, result: snapshot }) }
         } catch (error: unknown) {
-          this.ctx.logger.warn(`workflow-worker-thread: child result could not cross the worker boundary: ${renderThrown(error)}`)
+          this.logFailure('child result could not cross the worker boundary', renderThrown(error))
           const rendered = `workflow child result could not cross the worker boundary: ${renderFailure(error)}`
           return () => { this.post(HostToWorkerType.ChildFailed, { callId, rendered }) }
         }
       },
       (error: unknown) => {
-        this.ctx.logger.warn(`workflow-worker-thread: child result failed: ${renderThrown(error)}`)
+        this.logFailure('child result failed', renderThrown(error))
         const rendered = renderFailure(error)
         return () => { this.post(HostToWorkerType.ChildFailed, { callId, rendered }) }
       },
@@ -442,7 +442,7 @@ export class WorkerRun implements WorkflowRun {
     // tracked by childQuiescence and the holder's dispose().
     this.reapChildren('workflow settled')
     if (!cancellationWasRequested) {
-      if (diagnostic !== undefined) this.ctx.logger.warn(`workflow-worker-thread: workflow "${this.meta.name}" failed: ${diagnostic}`)
+      if (diagnostic !== undefined) this.logFailure(`workflow "${this.meta.name}" failed`, diagnostic)
       this.settleResult(result)
       return
     }
@@ -457,9 +457,17 @@ export class WorkerRun implements WorkflowRun {
     this.settleResult(result)
   }
 
+  /**
+   * Log a failure whose complete stack the caller-facing rendering omits, making this record its
+   * only copy. The log service retains `error` by default and drops `warn`.
+   */
+  private logFailure(summary: string, stack: string): void {
+    this.ctx.logger.error('workflow-worker-thread: %s: %s', summary, stack)
+  }
+
   /** Log one worker error completely, then settle the run with its caller-facing rendering. */
   private onWorkerError(summary: string, error: unknown): void {
-    this.ctx.logger.warn(`workflow-worker-thread: ${summary}: ${renderThrown(error)}`)
+    this.logFailure(summary, renderThrown(error))
     this.onWorkerDeath(`${summary}: ${renderFailure(error)}`, false)
   }
 

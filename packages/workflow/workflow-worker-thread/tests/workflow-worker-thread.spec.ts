@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import type { Worker } from 'node:worker_threads'
-import { Context } from '@arx-ai/cordis'
+import { Context, Logger } from '@arx-ai/cordis'
 import Loader from '@arx-ai/cordis-plugin-loader'
 import type { Agent } from '@arx-ai/arx-agent'
 import SubagentRuntime from '@arx-ai/arx-subagent'
@@ -31,6 +31,11 @@ function waitFor(assertion: () => void, timeout = 10_000): Promise<void> {
 
 /** The vm-context escape hatch, spelled once: real Worker tests use it to make the WORKER misbehave. */
 const ESCAPE = "globalThis.constructor.constructor('return process')()"
+
+/** The records the unmocked log service retained by default, formatted as an exporter would. */
+function retainedLog(ctx: Context): string[] {
+  return ctx.logger.buffer.map(message => Logger.format({ export: () => {} }, message))
+}
 
 /** One controllable child run: the test (or auto mode) settles it. */
 interface ControlledRun {
@@ -332,28 +337,27 @@ describe('arx-workflow-worker-thread', () => {
 
     it('a script error returns the message and script frames, and the host log keeps the complete stack', async () => {
       const { ctx, parent } = await setup()
-      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => ctx.logger)
-      const result = await run(ctx, parent, scripted("function check() {\n  throw new Error('boom')\n}\ncheck()"))
+      const result = await run(ctx, parent, scripted("function check() {\n  throw new Error('boom %d')\n}\ncheck()"))
 
       expect(result).toMatchObject({ stopReason: 'error', value: null })
       expect(result.error?.split('\n').slice(0, 3)).toEqual([
-        'Error: boom',
+        'Error: boom %d',
         '    at check (workflow:test-flow:2:9)',
         '    at workflow:test-flow:4:1',
       ])
       expect(result.error?.split('\n').slice(1).every(line => line.includes('workflow:test-flow:'))).toBe(true)
 
-      expect(warn).toHaveBeenCalledOnce()
-      const logged = String(warn.mock.calls[0]![0])
-      expect(logged).toContain('workflow "test-flow" failed: Error: boom')
+      // The real log buffer, so the test fails if the record's level is one the service drops.
+      const logged = retainedLog(ctx)
+      expect(logged).toHaveLength(1)
+      expect(logged[0]).toContain('workflow "test-flow" failed: Error: boom %d')
       // Engine frames name the source-mode bundle instead of repeating its text.
-      expect(logged).toContain('arx-workflow-worker.bundle.mjs')
-      expect(logged).not.toContain('data:text/javascript')
+      expect(logged[0]).toContain('arx-workflow-worker.bundle.mjs')
+      expect(logged[0]).not.toContain('data:text/javascript')
     })
 
     it('a child start failure reaches the script without host frames, and the host log keeps its stack', async () => {
       const { ctx, parent, provider } = await setup({ manual: true, deferStart: true })
-      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => ctx.logger)
       const handle = ctx.workflowEngine.start({ ...scripted("return await agent('p')"), parent })
       await waitFor(() => { expect(provider.runs.length).toBe(1) })
       provider.runs[0]!.rejectStart(new Error('provider down'))
@@ -361,8 +365,7 @@ describe('arx-workflow-worker-thread', () => {
       const result = await handle.result
       await handle.dispose()
       expect(result.error).toBe('WorkflowError: agent() could not start a child: Error: Error: provider down')
-      const logged = warn.mock.calls.map(([message]) => String(message))
-      expect(logged[0]).toMatch(/child start failed: Error: provider down\n +at .*workflow-worker-thread\.spec\.ts/)
+      expect(retainedLog(ctx)[0]).toMatch(/child start failed: Error: provider down\n +at .*workflow-worker-thread\.spec\.ts/)
     })
 
     it('rejects an unregistered configured provider before publishing a run', async () => {
@@ -411,7 +414,6 @@ describe('arx-workflow-worker-thread', () => {
         ...scripted("try { await agent('p'); return 'unreachable' } catch (e) { return { code: e.code, message: e.message } }"),
         parent,
       })
-      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => ctx.logger)
       const worker = (handle as unknown as { worker: { postMessage(message: unknown): void } }).worker
       const post = vi.spyOn(worker, 'postMessage')
       const childMessageTypes = (): HostToWorkerType[] => post.mock.calls
@@ -429,7 +431,7 @@ describe('arx-workflow-worker-thread', () => {
       expect(result.value).toMatchObject({ code: 'AGENT_RESULT' })
       expect(childMessageTypes()).toEqual([HostToWorkerType.ChildStarted, HostToWorkerType.ChildFailed])
       expect((result.value as { message: string }).message).toBe('child agent run failed: Error: Error: backend failed before publication')
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/child result failed: Error: backend failed before publication\n +at /))
+      expect(retainedLog(ctx)).toContainEqual(expect.stringMatching(/child result failed: Error: backend failed before publication\n +at /))
       expect(lifecycle).toEqual(['start', 'end:failed'])
       post.mockRestore()
       await handle.dispose()
