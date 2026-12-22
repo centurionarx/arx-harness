@@ -9,7 +9,7 @@ Status: implemented
 ## Decision
 
 - The escalation timer records that the SIGKILL tier ran. From then on, the whole-tree exit observer sends the group SIGKILL again on each 15 ms poll that still finds a live POSIX group, before it sleeps.
-- The fork race needs a live member that forks. The first SIGKILL that reaches a member kills it, so it forks nothing more, and a child it already forked is a group member that the next poll signals. Repetition ends at the first poll that finds the group absent, which is also the point where the observer stops all signalling, so a reused process-group id receives nothing.
+- The fork race needs a live member that forks. The first SIGKILL that reaches a member kills it, so it forks nothing more, and a child it already forked is a group member that the next poll signals. Repetition ends at the first poll that finds the group absent, which is also the point where the observer stops all signalling. Each repeated signal follows a liveness probe in the same synchronous step, the guard that the escalation tier already uses against a reused process-group id.
 - Windows keeps one `taskkill /PID <pid> /T /F` per tier: `taskkill` walks the tree itself, liveness there is the direct child's, and re-running a synchronous `taskkill` every poll would block the event loop.
 - `terminateForHostExit()` keeps one group SIGKILL. It runs while the host process exits and starts no timer or poll, so nothing could repeat the signal, and the macOS fork race remains possible there.
 
