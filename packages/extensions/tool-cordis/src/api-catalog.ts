@@ -5930,7 +5930,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntimeConfig',
-    declaration: 'export interface SubagentRuntimeConfig {\n    releaseFlushTimeoutMs: number;\n}',
+    declaration: 'export interface SubagentRuntimeConfig {\n    releaseFlushTimeoutMs: number;\n    maxLiveContinuablesPerRoot: number;\n}',
   },
   {
     name: 'SubagentStartRequest',

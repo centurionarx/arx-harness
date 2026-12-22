@@ -193,6 +193,8 @@ interface ContinuationHost {
    * @returns after the flush settles or its configured bound expires; never rejects.
    */
   flushBeforeRelease(child: Agent): Promise<void>
+  /** Most continuable children that may be live at once below one root agent. */
+  readonly maxLiveContinuablesPerRoot: number
 }
 
 /**
@@ -278,6 +280,7 @@ interface MaterializeInputs {
  * keep waiting even if an intermediate Agent leaves the registry meanwhile.
  */
 interface Materialization {
+  readonly childId: SessionId
   readonly lineage: readonly Agent[]
   readonly settled: Promise<void>
 }
@@ -1038,7 +1041,9 @@ export class SubagentContinuationManager {
     this.assertAdmitting(inputs.parent)
     const settled = Promise.withResolvers<void>()
     const lineage = this.liveLineage(inputs.parent)
+    this.assertCapacity(inputs, lineage)
     const materialization: Materialization = {
+      childId: inputs.childId,
       lineage,
       settled: settled.promise,
     }
@@ -1047,6 +1052,35 @@ export class SubagentContinuationManager {
       this.materializations.delete(materialization)
       settled.resolve()
     })
+  }
+
+  /**
+   * Reject a materialization that would exceed the live-child limit of its root
+   * agent, the last member of `lineage`. A child counts from admission until
+   * its disposal settles. The caller registers the materialization without
+   * yielding after this check, so concurrent starts cannot share one place.
+   */
+  private assertCapacity(inputs: MaterializeInputs, lineage: readonly Agent[]): void {
+    const root = lineage[lineage.length - 1] as Agent
+    // A set of ids, because a just-published child is briefly in both collections.
+    const live = new Set<SessionId>()
+    for (const activation of this.activations.values()) {
+      if (activation.ancestry.has(root)) live.add(activation.childId)
+    }
+    for (const materialization of this.materializations) {
+      if (materialization.lineage.includes(root)) live.add(materialization.childId)
+    }
+    const limit = this.host.maxLiveContinuablesPerRoot
+    if (live.size < limit) return
+    throw new SubagentError(
+      `background subagent limit reached (limit: ${limit}, counting every live background subagent in this session, `
+      + 'including those started by other subagents); '
+      + (inputs.create === undefined
+        ? `the message was not delivered to subagent "${inputs.childId}"`
+        : 'no subagent was started')
+      + ', and the live subagents keep working. Do the work yourself, or retry after one of them finishes or is interrupted',
+      'LIVE_LIMIT',
+    )
   }
 
   /**

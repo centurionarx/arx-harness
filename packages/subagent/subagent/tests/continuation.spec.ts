@@ -20,7 +20,7 @@ import SubagentRuntime, {
   SubagentError,
   SUBAGENT_DESCRIPTOR_VERSION,
 } from '../src/index.ts'
-import type { SubagentRunEndInfo, SubagentRunInfo } from '../src/index.ts'
+import type { SubagentRunEndInfo, SubagentRunInfo, SubagentRuntimeConfig } from '../src/index.ts'
 import * as SubagentInvariant from '../src/invariant.ts'
 
 type Script = ConstructorParameters<typeof MockAdapter>[0]
@@ -80,8 +80,12 @@ afterEach(async () => {
   if (errors.length > 1) throw new AggregateError(errors, 'temp-root cleanup failed')
 })
 
+interface SetupOptions extends Partial<SubagentRuntimeConfig> {
+  persistence?: boolean
+}
+
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
-async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean; releaseFlushTimeoutMs?: number } = {}) {
+async function setupWith(adapter: LlmAdapter, options: SetupOptions = {}) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   let disposePersistence: (() => Promise<void>) | undefined
@@ -97,9 +101,8 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean; 
     })
   }
   await ctx.plugin(AgentLoop, { agents: [] })
-  await ctx.plugin(SubagentRuntime, options.releaseFlushTimeoutMs === undefined
-    ? undefined
-    : { releaseFlushTimeoutMs: options.releaseFlushTimeoutMs })
+  const { persistence: _persistence, ...config } = options
+  await ctx.plugin(SubagentRuntime, { releaseFlushTimeoutMs: 5_000, maxLiveContinuablesPerRoot: 10, ...config })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -107,7 +110,7 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean; 
   return { ctx, parent, disposePersistence, root }
 }
 
-async function setup(script: Script, options: { persistence?: boolean; releaseFlushTimeoutMs?: number } = {}) {
+async function setup(script: Script, options: SetupOptions = {}) {
   const adapter = new MockAdapter(script)
   const booted = await setupWith(adapter, options)
   return { ...booted, adapter }
@@ -707,6 +710,90 @@ describe('SubagentRuntime.followup residency routing', () => {
     await waitNoActivation(ctx, started.childId)
     const loaded = await ctx.sessionPersistence.load(started.childId)
     expect(hasUserText(loaded.events, 'raced')).toBe(true)
+  })
+})
+
+describe('live continuable limit', () => {
+  /** Adapter whose every call waits for one shared release. */
+  function heldAdapter(calls: number) {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter(Array.from({ length: calls }, () => ({
+      chunks: textResponse('done'),
+      gate: release.promise,
+    })))
+    return { adapter, release: () => { release.resolve(undefined) } }
+  }
+
+  it('admits exactly the limit from concurrent starts and leaves the admitted children running', async () => {
+    const { adapter, release } = heldAdapter(2)
+    const { ctx, parent } = await setupWith(adapter, { maxLiveContinuablesPerRoot: 2 })
+    parkParent(ctx, parent)
+
+    const starts = await Promise.allSettled([1, 2, 3].map(() => ctx.subagents.startContinuable(startSpec(parent))))
+    const admitted = starts.flatMap(start => start.status === 'fulfilled' ? [start.value.childId] : [])
+    const rejected = starts.flatMap(start => start.status === 'rejected' ? [start.reason as SubagentError] : [])
+    expect(admitted).toHaveLength(2)
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0]).toMatchObject({
+      code: 'LIVE_LIMIT',
+      message: 'background subagent limit reached (limit: 2, counting every live background subagent in this session, '
+        + 'including those started by other subagents); no subagent was started, and the live subagents keep working. '
+        + 'Do the work yourself, or retry after one of them finishes or is interrupted',
+    })
+    expect(ctx.agents.list()).toHaveLength(3)
+
+    release()
+    for (const childId of admitted) {
+      await waitNoActivation(ctx, childId)
+      const loaded = await ctx.sessionPersistence.load(childId)
+      expect(loaded.events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    }
+  })
+
+  it('counts nested children against the root and keeps another root independent', async () => {
+    const { adapter, release } = heldAdapter(3)
+    const { ctx, parent } = await setupWith(adapter, { maxLiveContinuablesPerRoot: 2 })
+    const other = ctx.agentLoop.create(SessionId('other'), { provider: 'mock', model: 'mock' })
+    parkParent(ctx, parent)
+    parkParent(ctx, other)
+
+    const child = await ctx.subagents.startContinuable(startSpec(parent))
+    const childAgent = ctx.agents.get(child.childId)!
+    const grandchild = await ctx.subagents.startContinuable(startSpec(childAgent))
+    await expect(ctx.subagents.startContinuable(startSpec(childAgent))).rejects.toMatchObject({ code: 'LIVE_LIMIT' })
+    await expect(ctx.subagents.startContinuable(startSpec(parent))).rejects.toMatchObject({ code: 'LIVE_LIMIT' })
+    const unrelated = await ctx.subagents.startContinuable(startSpec(other))
+
+    release()
+    await drainManager(ctx)
+    for (const { childId } of [child, grandchild, unrelated]) expect(ctx.agents.get(childId)).toBeUndefined()
+  })
+
+  it('refuses to cold-resume at the limit, still accepts a live child\'s follow-up, and admits again after settlement', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('stored') },
+      { chunks: textResponse('live'), gate: release.promise },
+      { chunks: textResponse('live follow-up') },
+      { chunks: textResponse('resumed') },
+    ])
+    const { ctx, parent } = await setupWith(adapter, { maxLiveContinuablesPerRoot: 1 })
+    parkParent(ctx, parent)
+    const stored = await ctx.subagents.startContinuable(startSpec(parent))
+    await waitNoActivation(ctx, stored.childId)
+    const live = await ctx.subagents.startContinuable(startSpec(parent))
+
+    const refused = followup(ctx, parent, stored.childId, message('refused'))
+    await expect(refused).rejects.toMatchObject({ code: 'LIVE_LIMIT' })
+    await expect(refused).rejects.toThrow(`the message was not delivered to subagent "${stored.childId}"`)
+    await expect(followup(ctx, parent, live.childId, message('more'))).resolves.toBeTypeOf('string')
+
+    release.resolve(undefined)
+    await waitNoActivation(ctx, live.childId)
+    await followup(ctx, parent, stored.childId, message('accepted'))
+    await waitNoActivation(ctx, stored.childId)
+    const loaded = await ctx.sessionPersistence.load(stored.childId)
+    expect(userTexts(loaded.events)).toEqual(['child task', 'accepted'])
   })
 })
 

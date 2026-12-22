@@ -2642,6 +2642,13 @@ export interface SubagentRuntimeConfig {
    * greater than the largest timer delay (2147483647); 5000 when omitted.
    */
   releaseFlushTimeoutMs: number
+  /**
+   * Most continuable background children that may be live at once below one root
+   * agent, counting every nesting level. At the limit, a start or a follow-up
+   * that would cold-resume a child is rejected with `LIVE_LIMIT`; a follow-up to
+   * a live child is always admitted. A positive safe integer; 10 when omitted.
+   */
+  maxLiveContinuablesPerRoot: number
 }
 ```
 
