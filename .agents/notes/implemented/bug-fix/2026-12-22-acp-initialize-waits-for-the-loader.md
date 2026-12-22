@@ -10,7 +10,7 @@ The headless runner and the SDK JSON-RPC server already wait for the Loader befo
 
 ## Decision
 
-The ACP `initialize` handler awaits `ctx.get('loader')?.await()` before it reads the image capability and answers. ACP requires a client to complete `initialize` before it creates a session, so this one wait covers the first prompt. A context without a Loader answers immediately.
+The ACP `initialize` handler awaits `ctx.get('loader')?.await()` before it reads the image capability and answers, and rejects if the bridge was disposed during the wait. ACP requires a client to complete `initialize` before it creates a session, so this one wait covers the first prompt of a conforming client. The server does not enforce that order: a `session/new` sent before the answer still reaches an incomplete composition. A context without a Loader answers immediately.
 
 ## Alternatives considered
 
@@ -25,4 +25,4 @@ The ACP `initialize` handler awaits `ctx.get('loader')?.await()` before it reads
 - `initialize` takes as long as the slowest plugin activation, and a plugin that never settles leaves it unanswered.
 - Plugins mounted after `initialize` answers, such as by a configuration reload, still change the tool list of later requests.
 - The ACP snapshot `slow-plugin-first-prompt` delays `todo_write` by one second and requires the default request header. It fails without the wait.
-- ACP snapshots with the `workflow` tool now pass in source mode as well, except `advanced-toolchain`: prompt sections of equal order follow registration order, which differs in source mode.
+- ACP snapshots with the `workflow` tool now pass in source mode as well, except `advanced-toolchain` and `cordis-inspect-jsdoc`: prompt sections of equal order follow registration order, which differs in source mode.

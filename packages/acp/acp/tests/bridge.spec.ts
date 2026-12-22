@@ -5,6 +5,36 @@ import Loader from '@arx-ai/cordis-plugin-loader'
 import { SessionId } from '@arx-ai/arx-session'
 import { makeBridgeHarness, textResponse, type BridgeHarness } from './harness.ts'
 
+/** Send initialize while a sibling Loader entry is still activating; `release` lets that entry settle. */
+async function initializeDuringSlowMount({ ctx, client }: BridgeHarness) {
+  await ctx.plugin(Loader)
+  const started = Promise.withResolvers<undefined>()
+  const ready = Promise.withResolvers<undefined>()
+  ctx.loader.builtins['delayed-readiness'] = {
+    async apply() {
+      started.resolve(undefined)
+      await ready.promise
+    },
+  }
+  const entry = ctx.loader.create({ name: 'cordis:delayed-readiness' })
+  await started.promise
+
+  let answered = false
+  const response = client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    .finally(() => { answered = true })
+  // The connection handles requests concurrently, so this later answer proves
+  // that initialize reached its Loader wait without relying on a delay.
+  await client.authenticate({ methodId: 'none' })
+  return {
+    response,
+    answered: () => answered,
+    release: async () => {
+      ready.resolve(undefined)
+      await entry
+    },
+  }
+}
+
 describe('automation-only ACP bridge', () => {
   let harness: BridgeHarness | undefined
 
@@ -43,30 +73,25 @@ describe('automation-only ACP bridge', () => {
 
   it('does not answer initialize until async sibling Loader entries settle', async () => {
     harness = await makeBridgeHarness()
-    const { ctx } = harness
-    await ctx.plugin(Loader)
-    const started = Promise.withResolvers<undefined>()
-    const ready = Promise.withResolvers<undefined>()
-    ctx.loader.builtins['delayed-readiness'] = {
-      async apply() {
-        started.resolve(undefined)
-        await ready.promise
-      },
+    const { response, answered, release } = await initializeDuringSlowMount(harness)
+    try {
+      expect(answered()).toBe(false)
+    } finally {
+      await release()
     }
-    const delayedEntry = ctx.loader.create({ name: 'cordis:delayed-readiness' })
-    await started.promise
-
-    let answered = false
-    const response = harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
-      .then((value) => { answered = true; return value })
-    // The connection handles requests concurrently, so this later answer proves
-    // that initialize reached its Loader wait without relying on a delay.
-    await harness.client.authenticate({ methodId: 'none' })
-    expect(answered).toBe(false)
-
-    ready.resolve(undefined)
-    await delayedEntry
     await expect(response).resolves.toMatchObject({ protocolVersion: PROTOCOL_VERSION })
+  })
+
+  it('rejects an initialize whose bridge is disposed while sibling entries settle', async () => {
+    harness = await makeBridgeHarness()
+    const { response, release } = await initializeDuringSlowMount(harness)
+    const rejection = expect(response).rejects.toThrow('the ACP bridge has been disposed')
+    try {
+      await harness.acpFiber.dispose()
+    } finally {
+      await release()
+    }
+    await rejection
   })
 
   it('negotiates an unsupported version and accepts the required no-op authentication call', async () => {

@@ -293,6 +293,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
         // an MCP client's tool discovery. Answer only once the tree settles, so
         // the capability below and the first prompt see the full composition.
         await ctx.get('loader')?.await()
+        assertOpen()
         // Single-version agent: the spec's "same version if supported, else
         // the latest supported" both resolve to this server's one version.
         imagePromptEnabled = await supportsAcpImagePrompts(ctx, config.provider, config.model)
