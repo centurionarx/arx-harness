@@ -118,10 +118,12 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       host.agents.register(rootAgent)
       host.agents.register(scopedAgent)
 
-      if (routes.length !== 1 || routes[0].path !== '/api') {
-        throw new Error('Connection did not register exactly one /api route')
+      const paths = routes.map(route => route.path).sort()
+      if (paths.join(' ') !== '/api /api/access') {
+        throw new Error('Connection registered unexpected routes: ' + paths.join(' '))
       }
-      const server = createServer((request, response) => { void routes[0].handler(request, response) })
+      const api = routes.find(route => route.path === '/api')
+      const server = createServer((request, response) => { void api.handler(request, response) })
       await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
       const address = server.address()
       if (address === null || typeof address === 'string') throw new Error('HTTP server has no TCP address')
