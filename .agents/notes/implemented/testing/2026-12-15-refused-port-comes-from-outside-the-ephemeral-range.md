@@ -11,7 +11,7 @@ The case chose its port by listening on port 0 and closing the server. That port
 ## Decision
 
 - The case draws a random port from 20000-32767 and keeps the first one that it can bind on `127.0.0.1` and that refuses a connection to `127.0.0.1`. Linux assigns ephemeral ports from 32768-60999 and macOS and Windows from 49152-65535 by default, so no `listen(0)` in a parallel worker can receive that port and no client socket can take it as its local port. The bind check excludes ports the recovery server cannot bind, such as a Windows excluded port. The connection check excludes a port held by a wildcard listener, which on macOS does not stop the `127.0.0.1` bind.
-- The case subscribes to the `net.client.socket` diagnostics channel and records how each outbound connection to the port ends. It asserts `['ECONNREFUSED', 'connected']` before it awaits the recovery server and before the failure codes, so a future failure states whether the first attempt connected or the refusal ended with another error. When the port is still taken at retry time on Linux, the recovery server's bind would fail with `EADDRINUSE`; the assertion runs first and reports the connection outcomes.
+- The case subscribes to the `net.client.socket` diagnostics channel and records how each outbound connection to the port ends. It asserts `['ECONNREFUSED', 'connected']` before it awaits the recovery server and before the failure codes, so a future failure states whether the first attempt connected or the refusal ended with another error. When the port is still taken at retry time on Linux, the recovery server's bind fails with `EADDRINUSE`; the same assertion reports that error with the connection outcomes.
 
 ## Alternatives considered
 

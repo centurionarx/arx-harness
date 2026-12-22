@@ -157,13 +157,13 @@ describe('bounded retry through the real HTTP/SSE adapter', () => {
       model: 'mock-model',
     })
     let recoveryServer: Promise<MockLlmServer> | undefined
+    let bindError: unknown
     context.on('session/event', (session, event) => {
       if (session !== agent.session || event.type !== 'llm/retry' || event.data.retry !== 1) return
       recoveryServer = start(['success'], { port, apiKey: 'mock-key', successText: 'connected after retry' })
-      // A bind failure rejects while the turn still runs. It is handled here so
-      // that it is not also reported as an unhandled rejection; the `await`
-      // below still throws it.
-      recoveryServer.catch(() => {})
+      // A bind failure rejects while the turn still runs, before the `await`
+      // below. The assertion after the turn reports it with the outcomes.
+      recoveryServer.catch((error: unknown) => { bindError = error })
     })
 
     await sendAndWait(context, agent)
@@ -173,7 +173,8 @@ describe('bounded retry through the real HTTP/SSE adapter', () => {
     // the port, that TCP connected the socket to itself; either way refusal was
     // not misclassified. This runs before the recovery server is awaited, whose
     // bind fails instead when the port is still taken.
-    expect(connections.outcomes).toEqual(['ECONNREFUSED', 'connected'])
+    expect({ outcomes: connections.outcomes, bindError })
+      .toEqual({ outcomes: ['ECONNREFUSED', 'connected'], bindError: undefined })
     const server = await recoveryServer
     expect(server).toBeDefined()
     expect(server?.requests).toHaveLength(1)
