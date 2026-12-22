@@ -219,6 +219,79 @@ describe('submit transaction hardening', () => {
     expect(shell.notices.getSnapshot()).toBeNull()
   })
 
+  it('refuses a text send while an image-only send is in flight, so the image is sent once and in order', async () => {
+    const settles: ((outcome: SubmitOutcome) => void)[] = []
+    const sink = vi.fn(() => new Promise<SubmitOutcome>((resolve) => { settles.push(resolve) }))
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      defaultSink: sink,
+      commandImages,
+    })
+    const imageId = 'img-1' as DraftAttachmentId
+    shell.addImages([imageId])
+    shell.submit('queue')
+    expect(shell.snapshot).toMatchObject({ phase: 'submitting', imageIds: [imageId] })
+    expect(shell.addImages(['img-2' as DraftAttachmentId])).toBe(false)
+
+    shell.setDraft('describe the image')
+    shell.submit('queue')
+    expect(sink.mock.calls).toEqual([['', [imageId], 'queue', expect.any(AbortSignal)]])
+
+    // Acceptance consumes the sent image only: the later text stays and can be sent next.
+    settles[0]!({ kind: 'success' })
+    await vi.waitFor(() => {
+      expect(shell.snapshot).toMatchObject({ phase: 'plain', draft: 'describe the image', imageIds: [] })
+    })
+    shell.submit('queue')
+    expect(sink).toHaveBeenCalledTimes(2)
+    expect(sink).toHaveBeenLastCalledWith('describe the image', [], 'queue', expect.any(AbortSignal))
+  })
+
+  it.each<[string, () => Promise<SubmitOutcome>]>([
+    ['a refused outcome', () => Promise.resolve({ kind: 'error', text: 'image refused' })],
+    ['a transport failure', () => Promise.reject(new Error('image refused'))],
+  ])('keeps the image and the later text after %s, and the retry sends both', async (_name, fail) => {
+    const sink = vi.fn<(...args: unknown[]) => Promise<SubmitOutcome>>()
+      .mockImplementationOnce(fail)
+      .mockResolvedValueOnce({ kind: 'success' })
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      defaultSink: sink,
+      commandImages,
+    })
+    const imageId = 'img-1' as DraftAttachmentId
+    shell.addImages([imageId])
+    shell.submit('queue')
+    shell.setDraft('describe the image')
+    await vi.waitFor(() => {
+      expect(shell.notices.getSnapshot()).toMatchObject({ level: 'error', text: 'image refused' })
+    })
+    expect(shell.snapshot).toMatchObject({ phase: 'plain', draft: 'describe the image', imageIds: [imageId] })
+
+    shell.submit('queue')
+    expect(sink).toHaveBeenLastCalledWith('describe the image', [imageId], 'queue', expect.any(AbortSignal))
+    await vi.waitFor(() => {
+      expect(shell.snapshot).toMatchObject({ phase: 'plain', draft: '', imageIds: [] })
+    })
+  })
+
+  it('aborts an image-only send when the input shell is disposed', () => {
+    let signal: AbortSignal | undefined
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      defaultSink: (_text, _imageIds, _mode, received) => {
+        signal = received
+        return new Promise<SubmitOutcome>(() => {})
+      },
+      commandImages,
+    })
+    shell.addImages(['img-1' as DraftAttachmentId])
+    shell.submit()
+    expect(signal?.aborted).toBe(false)
+    shell.dispose()
+    expect(signal?.aborted).toBe(true)
+  })
+
   it('re-tracks at the caret when a continuing insert-text splice lands (directory descent)', () => {
     const track = vi.fn()
     const shell = new SessionInputShell({
