@@ -147,11 +147,12 @@ export class ReactLoopAgent implements Agent {
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
-    if (!options.keepInbox) {
-      this.inbox.clear()
-      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
-    }
-    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    if (!options.keepInbox) this.inbox.clear()
+    if (this.phase.kind === 'idle') return
+    // Teardown waits on no replacement turn, so it drops a latched wake even
+    // when the input behind that wake is preserved.
+    if (!options.keepInbox || cause.kind === 'disposed') this.phase.wakeRequested = false
+    this.phase.abort.abort(cause)
   }
 
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {

@@ -241,6 +241,84 @@ describe('Agent.cancel()', () => {
     expect(userTexts(agent)).toEqual(['active'])
   })
 
+  /** Splices that recorded pending input as canceled. */
+  function canceledSplices(agent: Agent) {
+    return agent.session.events.filter(event => event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled')
+  }
+
+  /** One running turn with a queued and a steering message behind it. */
+  async function busyAgent(ctx: Context, options: { sessionId: string; origin?: 'subagent' }) {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId(options.sessionId),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      ...options.origin === undefined ? {} : { meta: { origin: options.origin } },
+    })
+    send(handle.agent, 'active')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    send(handle.agent, 'queued')
+    handle.agent.steer(createUserMessage({ content: [{ type: 'text', text: 'steering' }], source: { kind: 'user' } }))
+    return handle
+  }
+
+  it('preserves pending input when the whole program stops', async () => {
+    const adapter = new MockAdapter(['hang-slow', textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const { agent } = await busyAgent(ctx, { sessionId: 'program-stop' })
+
+    await ctx.fiber.dispose()
+
+    expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason)
+      .toEqual({ kind: 'aborted', reason: { kind: 'disposed' } })
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    expect(agent.inbox.nextStep).toHaveLength(1)
+    expect(canceledSplices(agent)).toEqual([])
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it('starts no turn for a wake latched before the whole program stops', async () => {
+    const adapter = new MockAdapter(['hang-slow', textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const { agent } = await busyAgent(ctx, { sessionId: 'program-stop-latched-wake' })
+
+    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    send(agent, 'sent after the stop')
+    await ctx.fiber.dispose()
+
+    expect(agent.status).toBe('idle')
+    expect(agent.inbox.nextTurn).toHaveLength(2)
+    expect(userTexts(agent)).toEqual(['active'])
+    expect(adapter.requests).toHaveLength(1)
+  })
+
+  it.each([
+    { name: 'one agent is disposed', stop: async (_ctx: Context, dispose: () => Promise<void>) => { await dispose() } },
+    {
+      name: 'the agent loop alone is unloaded',
+      stop: async (ctx: Context) => {
+        for (const fiber of ctx.registry.get(AgentLoop)?.fibers ?? []) await fiber.dispose()
+      },
+    },
+  ])('clears pending input when $name while the program runs', async ({ stop }) => {
+    const ctx = await harness(new MockAdapter(['hang-slow']))
+    const handle = await busyAgent(ctx, { sessionId: 'single-disposal' })
+
+    await stop(ctx, () => handle.dispose())
+
+    expect(handle.agent.inbox.hasPending).toBe(false)
+    expect(canceledSplices(handle.agent)).toHaveLength(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('clears the pending input of a subagent when the whole program stops', async () => {
+    const ctx = await harness(new MockAdapter(['hang-slow']))
+    const { agent } = await busyAgent(ctx, { sessionId: 'program-stop-subagent', origin: 'subagent' })
+
+    await ctx.fiber.dispose()
+
+    expect(agent.inbox.hasPending).toBe(false)
+    expect(canceledSplices(agent)).toHaveLength(2)
+  })
+
   it('cancel after waking send closes its synchronously opened turn without a step', async () => {
     const adapter = new MockAdapter([textResponse('should not run')])
     const ctx = await harness(adapter)
