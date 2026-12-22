@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-`SessionHeader.parentSession` has two writers: an ordinary session fork records its source there, and a subagent child records its delegating parent. Only the child also carries `origin: 'subagent'`. Two readers looked at `parentSession` alone and treated a fork as a subagent of its source:
+`SessionHeader.parentSession` has two writers: an ordinary session fork records its source there, and a subagent child records its delegating parent. Only the child also carries `origin: 'subagent'`. The subagent runtime and the SDK server looked at `parentSession` alone and treated a fork as a subagent of its source:
 
 - `SubagentContinuationManager.liveLineage` walked from a fork into its source. Draining the source, which [archiving](2026-12-01-archiving-a-session-stops-its-work.md) and an ACP close do, cancelled the background subagents of the fork, and later starts and deliveries in the fork failed with `DRAINING` for as long as the source's Agent stayed registered. The source was also accepted as an `ancestor` authority to interrupt the fork's children.
 - The SDK JSON-RPC server sent `subagent.started` for every created session with a `parentSession`, so both SDK clients could place a fork inside its source's session tree.
@@ -31,4 +31,5 @@ Status: implemented
 
 - Archiving or closing a conversation no longer affects the subagents of its forks; the fork's own teardown still drains them.
 - A subagent of a subagent keeps its full ancestry, up to and including the first ordinary session.
+- The experimental Agent Team projection still takes `parentSession` as the Team lead without testing the origin, so it drops the events of a Team that a fork creates. That defect is outside this decision.
 - A JSON-RPC client that used `subagent.started` to discover ordinary forks no longer receives them.
