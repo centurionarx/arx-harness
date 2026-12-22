@@ -15,6 +15,7 @@ The path also passed an abort signal that nothing aborted, so closing the sessio
 
 - The `enter` event carries `images`, and the machine starts an attempt for a blank draft when it is true. An image-only send is now the ordinary `default-sink` attempt with an empty text.
 - The existing `submitting` rules apply: the composer is read-only, a further Enter and image changes are refused, acceptance removes only the captured images and the enter-time draft, a failure keeps both, and disposal aborts the attempt.
+- The bar's image removal asks the shell first and releases the browser file only when the shell dropped the image. It released the file before asking, so a removal refused during a send left an image that no retry could send.
 - The separate path, its in-flight boolean, `commitSend`, and the `send-committed` event are deleted.
 
 ## Alternatives considered
