@@ -912,7 +912,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'clear\') clear(agent: Agent, ref: GoalRef): GoalRef',
-        description: 'Clear the current goal while retaining a durable tombstone and history.',
+        description: 'Clear the current goal while retaining a durable tombstone and history. Clearing an active goal also cancels the running turn of a runtime-root agent under the terms of pause: the clear commits first, a rejected ref cancels nothing, the cancellation records the `user` cause, pending inbox input stays queued, and a live child agent keeps its turn. Clearing a paused, blocked, or complete goal leaves the running turn untouched.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the tombstone ref whose revision is one past the cleared snapshot.',
       },

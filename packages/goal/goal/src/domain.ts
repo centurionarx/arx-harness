@@ -88,10 +88,10 @@ export interface GoalChanged {
   /** Absent for a clear tombstone. */
   readonly goal?: GoalView
   /**
-   * Present on a pause that cancels the agent's running turn right after this
-   * notification. A continuation consumer treats the `aborted` ending of that
-   * turn as accounted for by this pause, so a later mutation such as a human
-   * resume stays in effect.
+   * Present on a pause or clear that cancels the agent's running turn right
+   * after this notification. A continuation consumer treats the `aborted`
+   * ending of that turn as accounted for by this mutation, so a later one,
+   * such as a human resume or a newly created goal, stays in effect.
    */
   readonly cancelsRunningTurn?: true
 }

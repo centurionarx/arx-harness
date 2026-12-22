@@ -6,7 +6,7 @@ import { mountAgentLoopTestDependencies } from '@arx-ai/arx-agent-loop-testkit'
 import * as commandGoal from '@arx-ai/arx-command-goal'
 import CommandRuntime from '@arx-ai/arx-commands'
 import GoalService from '@arx-ai/arx-goal'
-import type { GoalRef, GoalView } from '@arx-ai/arx-goal'
+import type { GoalRef } from '@arx-ai/arx-goal'
 import * as goalRoundDriver from '../src/index.ts'
 import { CallId, createUserMessage, LlmAdapter } from '@arx-ai/arx-llm'
 import type { GenerateOptions, StreamChunk } from '@arx-ai/arx-llm'
@@ -134,12 +134,12 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
 }
 
 /** Invoke one goal endpoint the Web goal bar reaches through the Remote gateway. */
-function callGoalRemote({ ctx, agent }: Harness, exportName: 'pause' | 'resume'): void {
+function callGoalRemote({ ctx, agent }: Harness, exportName: 'pause' | 'resume' | 'clear'): void {
   const marker = remoteMethods(ctx.goals).find(entry => (entry.exportName ?? entry.method) === exportName)
   if (marker === undefined) throw new Error(`goal service exports no Remote ${exportName} endpoint`)
   const current = ctx.goals.get(agent)
   if (current === undefined) throw new Error('expected a current goal')
-  const endpoint = (ctx.goals as unknown as Record<string, (agent: Agent, ref: GoalRef) => GoalView>)[marker.method]
+  const endpoint = (ctx.goals as unknown as Record<string, (agent: Agent, ref: GoalRef) => GoalRef>)[marker.method]
   if (endpoint === undefined) throw new Error(`goal service lacks Remote method "${marker.method}"`)
   endpoint.call(ctx.goals, agent, { id: current.id, revision: current.revision })
 }
@@ -150,15 +150,26 @@ function pauseThroughRemote(test: Harness): Promise<void> {
   return Promise.resolve()
 }
 
-/** The `/goal pause` host command, executed as a command adapter does. */
-async function pauseThroughCommand({ ctx, agent }: Harness): Promise<void> {
-  const execution = await ctx.commands.execute(agent, '/goal pause', [], new AbortController().signal)
+/** The clear endpoint the Web goal bar invokes through the Remote gateway. */
+function clearThroughRemote(test: Harness): Promise<void> {
+  callGoalRemote(test, 'clear')
+  return Promise.resolve()
+}
+
+/** Execute one `/goal` host command as a command adapter does. */
+async function runGoalCommand({ ctx, agent }: Harness, input: string): Promise<void> {
+  const execution = await ctx.commands.execute(agent, `/goal ${input}`, [], new AbortController().signal)
   expect(execution?.result.kind).toBe('success')
 }
 
 const humanPauseControls = [
   ['the goal Remote pause endpoint', pauseThroughRemote],
-  ['the /goal pause command', pauseThroughCommand],
+  ['the /goal pause command', (test: Harness) => runGoalCommand(test, 'pause')],
+] as const
+
+const humanClearControls = [
+  ['the goal Remote clear endpoint', clearThroughRemote],
+  ['the /goal clear command', (test: Harness) => runGoalCommand(test, 'clear')],
 ] as const
 
 /** Durable events of one type, in log order. */
@@ -364,6 +375,121 @@ describe('a human pause control used while a turn is running', () => {
 
     expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'pause', 'resume'])
     expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'armed', roundsStarted: 2 })
+    agent.cancel({ kind: 'user' })
+    await agent.whenIdle()
+  })
+})
+
+describe('a human clear control used while a turn is running', () => {
+  it.each(humanClearControls)('%s stops the human turn before the model can create the goal again', async (_label, clear) => {
+    const inFlight = gated(readGoal)
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      inFlight.entry,
+      toolCallResponse('recreate', 'create_goal', { objective: 'Refactor the parser' }),
+      textResponse('Created the goal again and kept working.'),
+      // Round 1 of a goal the model created again.
+      textResponse('Round one finished.'),
+      textResponse('Round two finished.'),
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'armed' })
+
+    await clear(test)
+    expect(ctx.goals.get(agent)).toBeUndefined()
+    inFlight.release()
+    await turnsClosed(agent, 1)
+    // A goal created again would start its first automatic round here.
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason))
+      .toEqual([{ kind: 'aborted', reason: { kind: 'user' } }])
+    expect(adapter.requests).toHaveLength(2)
+    expect(ctx.goals.get(agent)).toBeUndefined()
+    expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'clear'])
+    expect(eventsOf(agent, 'user/message').filter(event => event.data.source.kind === 'goal')).toHaveLength(0)
+  })
+
+  it.each(humanClearControls)('%s stops an automatic goal round and schedules no further round', async (_label, clear) => {
+    const inFlight = gated(readGoal)
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      textResponse('Goal created.'),
+      inFlight.entry,
+      textResponse('Kept working on the cleared goal.'),
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(3) })
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'armed', roundsStarted: 1 })
+
+    await clear(test)
+    inFlight.release()
+    await turnsClosed(agent, 2)
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason))
+      .toEqual([{ kind: 'completed' }, { kind: 'aborted', reason: { kind: 'user' } }])
+    expect(adapter.requests).toHaveLength(3)
+    expect(ctx.goals.get(agent)).toBeUndefined()
+    expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'clear'])
+  })
+
+  it('keeps the human turn that runs while an already paused goal is cleared', async () => {
+    const inFlight = gated(textResponse('The parser has three entry points.'))
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      slowToAbort(0),
+      inFlight.entry,
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    await pauseThroughRemote(test)
+    await turnsClosed(agent, 1)
+
+    humanPrompt(agent, 'How many entry points does the parser have?')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(3) })
+    await clearThroughRemote(test)
+    inFlight.release()
+    await turnsClosed(agent, 2)
+
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason))
+      .toEqual([{ kind: 'aborted', reason: { kind: 'user' } }, { kind: 'completed' }])
+    expect(ctx.goals.get(agent)).toBeUndefined()
+  })
+
+  it.each([
+    ['goal round', true],
+    ['human turn', false],
+  ] as const)('keeps a goal the human creates while the cancelled %s is still ending', async (_label, inRound) => {
+    const nextRound = gated(textResponse('Never delivered.'))
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      ...inRound ? [textResponse('Goal created.')] : [],
+      slowToAbort(100),
+      nextRound.entry,
+    ])
+    const { ctx, adapter, agent } = test
+    const requestsBeforeClear = inRound ? 3 : 2
+
+    humanPrompt(agent, 'Refactor the parser as a long-running goal.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(requestsBeforeClear) })
+    await runGoalCommand(test, 'clear')
+    await runGoalCommand(test, 'Document the parser')
+    expect(agent.status).toBe('running')
+
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(requestsBeforeClear + 1) })
+    expect(eventsOf(agent, 'turn/end').at(-1)?.data.reason).toEqual({ kind: 'aborted', reason: { kind: 'user' } })
+    expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'clear', 'create'])
+    expect(ctx.goals.get(agent)).toMatchObject({
+      objective: 'Document the parser', phase: 'active', activation: 'armed', roundsStarted: 1,
+    })
     agent.cancel({ kind: 'user' })
     await agent.whenIdle()
   })

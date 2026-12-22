@@ -341,7 +341,7 @@ describe('createFixtureApi', () => {
     expect(idleCancel.result).toMatchObject({ ok: true })
   })
 
-  it('a goal pause mid-replay interrupts the running turn like the host does', async () => {
+  it.each(['pause', 'clear'] as const)('a goal %s mid-replay interrupts the running turn like the host does', async (verb) => {
     const api = createFixtureApi()
     const created = await api.sessions.create(req({}))
     if (!created.result.ok) throw new Error('create failed')
@@ -355,17 +355,17 @@ describe('createFixtureApi', () => {
     await api.sessions.prompt(req({ sessionId: id, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'render markdown' }] }))
     await new Promise(resolve => setTimeout(resolve, 120)) // a couple of typewriter ticks
 
-    const paused = await api.goals.pause(req({ sessionId: id, ref: goal.result.value.ref }))
-    expect(paused.result.ok).toBe(true)
+    const accepted = await api.goals[verb](req({ sessionId: id, ref: goal.result.value.ref }))
+    expect(accepted.result.ok).toBe(true)
 
     const frames = await framesPromise
     const events = frames.filter((f): f is Extract<MuxFrame, { type: 'session/event' }> => f.type === 'session/event')
     expect(events.at(-1)?.event.type).toBe('turn/end')
     const finalize = events.find(f => f.event.type === 'assistant/message')
     expect(JSON.stringify(finalize?.event.data)).toContain(' (interrupted)')
-    // A rejected pause leaves a later replay running.
+    // A rejected mutation leaves a later replay running.
     await api.sessions.prompt(req({ sessionId: id, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'render markdown' }] }))
-    const stale = await api.goals.pause(req({ sessionId: id, ref: goal.result.value.ref }))
+    const stale = await api.goals[verb](req({ sessionId: id, ref: goal.result.value.ref }))
     expect(stale.result.ok).toBe(false)
     await api.sessions.cancel(req({ sessionId: id }))
   })
