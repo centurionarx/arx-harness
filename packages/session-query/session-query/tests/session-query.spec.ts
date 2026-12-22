@@ -572,9 +572,12 @@ describe('session-query exact reads', () => {
     const first = await ctx.sessionQuery.readTitleSnapshots(ids)
     expect(TestPersistence.inspectCalls).toEqual(ids)
     // Results are detached: a caller cannot change what the next read returns.
-    for (const result of first) {
-      if (result.status === 'fulfilled') (result.value.session as { cwd?: string }).cwd = '/changed-by-caller'
+    const changeHeaders = (results: typeof first): void => {
+      for (const result of results) {
+        if (result.status === 'fulfilled') (result.value.session as { cwd?: string }).cwd = '/changed-by-caller'
+      }
     }
+    changeHeaders(first)
 
     TestPersistence.inspectCalls = []
     const second = await ctx.sessionQuery.readTitleSnapshots(ids)
@@ -585,6 +588,8 @@ describe('session-query exact reads', () => {
       { status: 'fulfilled', value: { session: removed, title: { title: 'Removed' } } },
     ])
     expect(JSON.stringify(second)).not.toContain('/changed-by-caller')
+    changeHeaders(second)
+    expect(JSON.stringify(await ctx.sessionQuery.readTitleSnapshots(ids))).not.toContain('/changed-by-caller')
     expect(TestPersistence.inspectCalls).toEqual([])
 
     TestPersistence.entries.get(changed.id)!.events.push(titleEvent('After', 1))
@@ -597,6 +602,24 @@ describe('session-query exact reads', () => {
     TestPersistence.inspectCalls = []
     await expect(titles()).resolves.toEqual(['After', 'Steady', undefined, 'Removed'])
     expect(TestPersistence.inspectCalls).toEqual([removed.id])
+  })
+
+  it('rereads the title of a resumed session disposed before its last write is listed', async () => {
+    const meta = header('memo-title-resumed', 1)
+    TestPersistence.reset([{ meta, events: [] }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    await expect(ctx.sessionQuery.readTitle(meta.id)).resolves.toBeUndefined()
+
+    const resumed = ctx.sessions.prepare(meta.id, { meta: { createdAt: meta.createdAt } })
+    const detach = ctx.sessions.enter(resumed)
+    ctx.sessions.announce(resumed)
+    const title = resumed.append('session/title', { title: 'Resumed title', messageSeqs: [], source: { kind: 'fallback' } })
+    detach()
+    // Like the shipped providers, the read waits for the pending write; the listing keeps the earlier revision.
+    TestPersistence.inspectOverride = () => Promise.resolve({ meta, events: [title] })
+
+    await expect(ctx.sessionQuery.readTitle(meta.id)).resolves.toMatchObject({ title: 'Resumed title' })
   })
 
   it('keeps the titles read before a batch was cancelled', async () => {

@@ -103,6 +103,9 @@ export abstract class SessionQueryEngine extends Service {
       )
     }
     this._corpus = new SessionCorpus(ctx, persistedInspectConcurrency)
+    // A listing can still report the revision from before a resumed session
+    // while its last writes are pending; only a new read waits for them.
+    ctx.on('session/disposed', (session) => { this._knownTitles.delete(session.id) })
   }
 
   /**
