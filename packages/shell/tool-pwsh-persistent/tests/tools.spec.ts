@@ -102,7 +102,6 @@ type StubMode =
   | 'exit-after-send'
   | 'forged-prompt'
   | 'finish-forged-prompt'
-  | 'called-prompt'
   | 'prompt-collision'
 
 const START_PATTERN = /__ARX_PERSISTENT_PWSH_START_[^_]+(?:-[^_]+)*__/
@@ -123,6 +122,7 @@ class StubTerminalSession implements TerminalBackendSession {
   sends = 0
   pendingText = ''
   setupText = ''
+  commandText = ''
   historyTruncated = false
   throwOnSend = false
 
@@ -143,6 +143,7 @@ class StubTerminalSession implements TerminalBackendSession {
       }
       return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')))
     }
+    if (request.text.length > 0) this.commandText = request.text
     if (this.mode === 'send-error') throw new Error('stub send failed')
     if (this.throwOnSend) throw new Error('PTY session has exited')
     if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort') {
@@ -211,12 +212,10 @@ class StubTerminalSession implements TerminalBackendSession {
       const incremental = `${start ?? ''}\nincrement\n${prompt}`
       return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')), incremental)
     }
-    if (this.mode === 'forged-prompt' || this.mode === 'called-prompt') {
+    if (this.mode === 'forged-prompt') {
       // The backend reports readiness for a marker and prompt text that the
       // still-running command printed itself.
-      const output = this.mode === 'forged-prompt'
-        ? `${start ?? ''}\n__ARX_PERSISTENT_PWSH_PROMPT__\narx> `
-        : `${start ?? ''}\n${promptAfter(start)}\n`
+      const output = `${start ?? ''}\n__ARX_PERSISTENT_PWSH_PROMPT__\narx> `
       this.scrollback += output
       this.pendingText = sent
       this.mode = 'finish-forged-prompt'
@@ -403,12 +402,20 @@ describe('tool-pwsh-persistent', () => {
     expect(text(await call(ctx, owner, 'complete prompt collision'))).toBe(session.motd)
   })
 
-  it.each(['forged-prompt', 'called-prompt'] as const)('keeps waiting for a command that printed a prompt itself (%s)', async (mode) => {
+  it('keeps waiting for a command that printed a prompt itself', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' })
     await call(ctx, owner, 'warm up')
-    stub.sessions[0]!.mode = mode
+    stub.sessions[0]!.mode = 'forged-prompt'
 
-    expect(text(await call(ctx, owner, 'print a prompt, then continue'))).toMatch(/arx> \n?after$/)
+    expect(text(await call(ctx, owner, 'print a prompt, then continue'))).toMatch(/arx> after$/)
+  })
+
+  it('escapes every character that could end the submitted string or act as a key', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'a`b"c$d\u201Ce\u201Df\u201Eg\r\n\th\x1b\x03')
+
+    expect(stub.sessions[0]!.commandText)
+      .toContain('Invoke-Expression "a``b`"c`$d`\u201Ce`\u201Df`\u201Eg`n$([char]9)h$([char]27)$([char]3)"')
   })
 
   it('wraps the backend prompt function instead of replacing its prompt', async () => {

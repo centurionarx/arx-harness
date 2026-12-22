@@ -75,22 +75,20 @@ function markers(): CommandMarkers {
 }
 
 /**
- * Escape a command body for embedding in the wrapper's double-quoted string.
- * Backtick escapes keep every character literal: backtick first so the
- * escapes this function inserts are never re-escaped, `$` so no expansion
- * happens at wrapper construction, and `\r\n`/ESC so multi-line commands and
- * raw control bytes ride one physical input line without PSReadLine mangling.
+ * Escape a command body for embedding in the wrapper's double-quoted string so
+ * that the submitted line always parses and PSReadLine receives no control
+ * character as a key. PowerShell also closes a double-quoted string at the
+ * typographic double quotes U+201C, U+201D, and U+201E. A line that does not
+ * parse prints neither the END marker nor this command's prompt line.
  * @param value - the model's PowerShell command text.
  * @returns the escaped double-quoted-string body.
  */
 function quoteForPwsh(value: string): string {
   return value
-    .replaceAll('`', '``')
-    .replaceAll('"', '`"')
-    .replaceAll('$', '`$')
     .replaceAll('\r', '')
+    .replace(/[`"$\u201C-\u201E]/g, '`$&')
     .replaceAll('\n', '`n')
-    .replaceAll('\x1b', '`e')
+    .replace(/[\x00-\x1F\x7F-\x9F]/g, character => `$([char]${character.charCodeAt(0)})`)
 }
 
 function wrapCommand(command: string, marker: CommandMarkers): string {
@@ -136,9 +134,8 @@ function commandOutput(
 /**
  * Whether the shell returned to its prompt after this command: the output ends
  * with this command's prompt line and one unterminated line after it. A
- * command that prints prompt text cannot match, because only the installed
- * prompt function prints the line, and a command that calls `prompt` itself
- * ends the returned text with a line break.
+ * command that prints prompt text or calls `prompt` cannot match, because the
+ * line is printed only when the host asks for a prompt.
  */
 function promptReturned(text: string, marker: CommandMarkers): boolean {
   const prompt = text.lastIndexOf(marker.prompt)
@@ -262,13 +259,16 @@ async function respondToSessionExit(
 }
 
 /**
- * Wraps the backend's own prompt function so that every prompt first prints a
- * line naming the latest command. The backend's marker and prompt text stay
+ * Wraps the backend's own prompt function so that every prompt the host shows
+ * first prints a line naming the latest command. A `Runspace` origin marks the
+ * host's call; searching the call stack for it keeps the line when a later
+ * `prompt` function, such as a virtual environment's, calls this one. The
+ * debugger's prompt has no such origin and is recognized by its variable. The backend's marker and prompt text stay
  * unchanged after that line, because its readiness check compares them
  * exactly; replacing the prompt text would leave only its silence bound.
  */
 const PWSH_PROMPT_SETUP =
-  `$global:__arxPrompt = $function:prompt; function prompt { Write-Host "${PROMPT_LINE_PREFIX}\${global:__arxNonce}__"; & $global:__arxPrompt }`
+  `$global:__arxPrompt = $function:prompt; function prompt { if ((Test-Path Variable:PSDebugContext) -or (Get-PSCallStack | Where-Object { $_.Command -eq 'prompt' -and $_.InvocationInfo.CommandOrigin -eq 'Runspace' })) { Write-Host "${PROMPT_LINE_PREFIX}\${global:__arxNonce}__" }; & $global:__arxPrompt }`
 
 function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShells {
   const pending = new WeakMap<Agent, Promise<TerminalSessionId>>()

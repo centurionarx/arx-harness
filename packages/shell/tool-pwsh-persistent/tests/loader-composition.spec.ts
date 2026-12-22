@@ -166,6 +166,14 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
       '[Console]::Write([char]27 + "]133;D;0" + [char]7 + "arx> "); Start-Sleep 1; Write-Output after',
     ))
     expect(forged).toMatch(/after$/)
+    expect(text(await execute(
+      'called-prompt',
+      'Write-Host -NoNewline (prompt); Start-Sleep 1; Write-Output after',
+    ))).toBe('arx> after')
+
+    // Typographic double quotes also close a PowerShell string, and a tab is a completion key.
+    expect(text(await execute('special-characters', 'Write-Output \u201C<ok>\u201D\n\tWrite-Output \'a\tb\'')))
+      .toBe('<ok>\na\tb')
 
     const multiline = text(await execute(
       'multiline',
