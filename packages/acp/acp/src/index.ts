@@ -10,6 +10,7 @@
  */
 
 import type { Context } from '@arx-ai/cordis'
+import type {} from '@arx-ai/cordis-plugin-loader'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -288,6 +289,10 @@ export function apply(ctx: Context, config: AcpConfig): void {
     conn = connection
     return {
       async initialize(_params: InitializeRequest): Promise<InitializeResponse> {
+        // This plugin can activate before async sibling Loader entries, such as
+        // an MCP client's tool discovery. Answer only once the tree settles, so
+        // the capability below and the first prompt see the full composition.
+        await ctx.get('loader')?.await()
         // Single-version agent: the spec's "same version if supported, else
         // the latest supported" both resolve to this server's one version.
         imagePromptEnabled = await supportsAcpImagePrompts(ctx, config.provider, config.model)

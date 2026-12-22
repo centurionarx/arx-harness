@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 import { AttachmentError } from '@arx-ai/arx-attachment'
+import Loader from '@arx-ai/cordis-plugin-loader'
 import { SessionId } from '@arx-ai/arx-session'
 import { makeBridgeHarness, textResponse, type BridgeHarness } from './harness.ts'
 
@@ -38,6 +39,34 @@ describe('automation-only ACP bridge', () => {
     harness = await makeBridgeHarness({ imageCapable: true, attachments: false })
     const noStore = await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     expect(noStore.agentCapabilities?.promptCapabilities?.image).toBe(false)
+  })
+
+  it('does not answer initialize until async sibling Loader entries settle', async () => {
+    harness = await makeBridgeHarness()
+    const { ctx } = harness
+    await ctx.plugin(Loader)
+    const started = Promise.withResolvers<undefined>()
+    const ready = Promise.withResolvers<undefined>()
+    ctx.loader.builtins['delayed-readiness'] = {
+      async apply() {
+        started.resolve(undefined)
+        await ready.promise
+      },
+    }
+    const delayedEntry = ctx.loader.create({ name: 'cordis:delayed-readiness' })
+    await started.promise
+
+    let answered = false
+    const response = harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+      .then((value) => { answered = true; return value })
+    // The connection handles requests concurrently, so this later answer proves
+    // that initialize reached its Loader wait without relying on a delay.
+    await harness.client.authenticate({ methodId: 'none' })
+    expect(answered).toBe(false)
+
+    ready.resolve(undefined)
+    await delayedEntry
+    await expect(response).resolves.toMatchObject({ protocolVersion: PROTOCOL_VERSION })
   })
 
   it('negotiates an unsupported version and accepts the required no-op authentication call', async () => {
