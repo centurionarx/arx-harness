@@ -318,6 +318,24 @@ describe('goal tool execution authority', () => {
     expect(resultGoal(paused)).toMatchObject({ phase: 'paused', revision: 2 })
   })
 
+  it('requires a human message newer than a goal clear in the same turn', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    ctx.goals.clear(root.agent, ctx.goals.pauseKeepingTurn(
+      root.agent, ctx.goals.create(root.agent, { objective: 'cleared by the human' }),
+    ))
+    const refused = await execute(ctx, 'create_goal', { objective: 'cleared by the human' }, root.agent)
+    expect(refused.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    expect(ctx.goals.get(root.agent)).toBeUndefined()
+
+    root.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'work on this other goal' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const created = await execute(ctx, 'create_goal', { objective: 'requested after the clear' }, root.agent)
+    expect(resultGoal(created)).toMatchObject({ objective: 'requested after the clear', phase: 'active' })
+  })
+
   it('rejects an initiator different from exec.agent', async () => {
     const { ctx, root } = await harness()
     const other = stubAgent('goal-tool-other')

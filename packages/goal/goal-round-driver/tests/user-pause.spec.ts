@@ -439,6 +439,29 @@ describe('a human clear control used while a turn is running', () => {
     expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'clear'])
   })
 
+  it('refuses to create the goal again in the turn whose model-paused goal the human clears', async () => {
+    const inFlight = gated(toolCallResponse('recreate', 'create_goal', { objective: 'Refactor the parser' }))
+    const test = await harness([
+      toolCallResponse('create', 'create_goal', { objective: 'Refactor the parser' }),
+      readGoal,
+      updateGoalJustRead('pause'),
+      inFlight.entry,
+      textResponse('The goal stays cleared.'),
+    ])
+    const { ctx, adapter, agent } = test
+
+    humanPrompt(agent, 'Create a goal to refactor the parser, then pause it.')
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(4) })
+    expect(ctx.goals.get(agent)).toMatchObject({ phase: 'paused' })
+    await clearThroughRemote(test)
+    inFlight.release()
+    await turnsClosed(agent, 1)
+
+    expect(eventsOf(agent, 'turn/end').map(event => event.data.reason)).toEqual([{ kind: 'completed' }])
+    expect(eventsOf(agent, 'goal/change').map(event => event.data.operation)).toEqual(['create', 'pause', 'clear'])
+    expect(ctx.goals.get(agent)).toBeUndefined()
+  })
+
   it('keeps the human turn that runs while an already paused goal is cleared', async () => {
     const inFlight = gated(textResponse('The parser has three entry points.'))
     const test = await harness([
