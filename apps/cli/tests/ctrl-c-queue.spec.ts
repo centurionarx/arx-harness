@@ -151,7 +151,7 @@ describe('Ctrl+C with a queued message', () => {
     await vi.waitFor(() => {
       expect(frames.filter(frame => frame.includes('"session/queue"')).join('\n')).toContain(QUEUED)
     }, { timeout: 10_000 })
-    expect(modelRequests.join()).not.toContain(QUEUED)
     expect(await second.pressCtrlC()).toBe(130)
+    expect(modelRequests.join()).not.toContain(QUEUED)
   }, 120_000)
 })

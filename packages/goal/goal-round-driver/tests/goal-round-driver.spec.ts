@@ -827,6 +827,24 @@ describe('same-session goal driving', () => {
     expect(test.adapter.requests).toHaveLength(0)
   })
 
+  it.each([
+    { name: 'keeps a message queued behind its round when the whole program stops', stops: 'program', kept: ['queued by the user'] },
+    { name: 'clears a message queued behind its round when the plugin alone unloads', stops: 'plugin', kept: [] },
+  ])('$name', async ({ stops, kept }) => {
+    const test = await harness(['hang'])
+    test.ctx.goals.create(test.agent, { objective: 'stop during a round' })
+    await vi.waitFor(() => { expect(test.adapter.requests).toHaveLength(1) })
+    test.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'queued by the user' }], source: { kind: 'user' },
+    }))
+
+    await (stops === 'program' ? test.ctx.fiber : test.driver).dispose()
+
+    expect(test.agent.inbox.nextTurn.flatMap(message => message.content.map(block => block.type === 'text' && block.text)))
+      .toEqual(kept)
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
   it('disarms and cancels an admitted round before driver teardown completes', async () => {
     const test = await harness(['hang'])
     test.ctx.goals.create(test.agent, { objective: 'survive plugin unload' })
