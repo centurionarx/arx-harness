@@ -19,6 +19,7 @@ import { ModuleId, ProjectId, WebIdentityError, allowsProjectAccess } from '@arx
 import type { OwnerResource, OwnedResource, RequestAuthority, WebUserId, WebAuthSessionId } from '@arx-ai/arx-web-identity'
 import type { WorkspaceId } from '@arx-ai/arx-workspace'
 import type {} from '@arx-ai/arx-project-storage'
+import { abortableResponse } from './abortable-response.ts'
 import { workerBrokerRequestSchema, WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
 import { ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
@@ -298,10 +299,11 @@ export class IsolatedProjectRuntime extends Service {
     lease.controller.abort(new Error('Authority invalidated'))
     lease.cancelling = (async () => {
       try {
-        const response = await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
-          method: 'POST', headers: await this.headers(lease), redirect: 'error',
-          signal: AbortSignal.timeout(this.config.cancellationTimeoutMs),
-        })
+        const headers = await this.headers(lease)
+        const signal = AbortSignal.timeout(this.config.cancellationTimeoutMs)
+        const response = abortableResponse(await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
+          method: 'POST', headers, redirect: 'error', signal,
+        }), signal)
         if (!response.ok) failure('RUNTIME_QUIESCENCE', 503, 'Worker quiescence was not confirmed')
         const result: unknown = JSON.parse(Buffer.from(await boundedBody(response, this.config.maxResponseBytes)).toString())
         const receipt = object(result)
@@ -584,13 +586,13 @@ export class IsolatedProjectRuntime extends Service {
       }, this.config.requestTimeoutMs) : undefined
       let response: Response
       try {
-        response = await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
-          signal: AbortSignal.any([lease.controller.signal,
-            unaryDeadline ?? headerDeadline.signal,
-            ...(signal === undefined ? [] : [signal])]) })
+        response = abortableResponse(await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
+          signal: requestSignal }), requestSignal)
       } finally { clearTimeout(timer) }
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
+      const requestSignal = AbortSignal.any([lease.controller.signal, unaryDeadline ?? headerDeadline.signal,
+        ...(signal === undefined ? [] : [signal])])
       if (!response.ok) failure('RUNTIME_UNAVAILABLE', 502, 'Worker request failed')
       return { response, lease }
     } catch (error) {
