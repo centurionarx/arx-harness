@@ -79,7 +79,7 @@ The manager reserves the child identity, resolves the durable descriptor, calls 
 
 ### Live-child limit
 
-The config field `maxLiveContinuablesPerRoot` (a positive safe integer, default 10) limits how many continuable children may be live at once below one root agent. The root is the topmost live agent in the caller's lineage, so children started by other subagents share the root's limit and separate root sessions do not. A child counts from admission until its disposal settles, including while it only waits for its own children. The manager checks the limit in the same synchronous step that registers the materialization, so concurrent starts cannot exceed it.
+The config field `maxLiveContinuablesPerRoot` (a positive safe integer, default 10) limits how many continuable children may be live at once below one root agent. The root is the topmost live agent in the caller's lineage. Each child records its root at admission and its own children inherit it, so children started by other subagents share the root's limit even after a one-shot subagent between them has finished. Separate root sessions do not share a limit. A child counts from admission until its disposal settles, including while it only waits for its own children. The manager checks the limit in the same synchronous step that registers the materialization, so concurrent starts cannot exceed it.
 
 At the limit, `startContinuable()` and a `followup()` that would cold-resume a stored child reject with `SubagentError` code `LIVE_LIMIT`. Nothing is queued, no child is created or resumed, and live children are not touched. A `followup()` to a live child is always admitted, because it adds no child. The [live-limit Agent Note](../../../.agents/notes/implemented/feature/2026-12-22-live-continuable-subagent-limit.md) owns the default and the rejected alternatives.
 
@@ -138,7 +138,7 @@ At the live-child limit, the delegation tool's result is the error below. For a 
 ##### The live-limit refusal
 
 ```markdown
-Error: background subagent limit reached (limit: 10, counting every live background subagent in this session, including those started by other subagents); no subagent was started, and the live subagents keep working. Do the work yourself, or retry after one of them finishes or is interrupted
+Error: background subagent limit reached (limit: 10, counting every live background subagent in this session, including those started by other subagents); no subagent was started, and the live subagents keep working. Do the work yourself, or retry after one of them finishes
 ```
 
 #### Token effect

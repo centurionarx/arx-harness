@@ -738,7 +738,7 @@ describe('live continuable limit', () => {
       code: 'LIVE_LIMIT',
       message: 'background subagent limit reached (limit: 2, counting every live background subagent in this session, '
         + 'including those started by other subagents); no subagent was started, and the live subagents keep working. '
-        + 'Do the work yourself, or retry after one of them finishes or is interrupted',
+        + 'Do the work yourself, or retry after one of them finishes',
     })
     expect(ctx.agents.list()).toHaveLength(3)
 
@@ -767,6 +767,29 @@ describe('live continuable limit', () => {
     release()
     await drainManager(ctx)
     for (const { childId } of [child, grandchild, unrelated]) expect(ctx.agents.get(childId)).toBeUndefined()
+  })
+
+  it('keeps the root limit for descendants of a one-shot subagent that has finished', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('one-shot done') },
+      { chunks: textResponse('child done'), gate: release.promise },
+      { chunks: textResponse('grandchild done'), gate: release.promise },
+    ])
+    const { ctx, parent } = await setupWith(adapter, { maxLiveContinuablesPerRoot: 2 })
+    parkParent(ctx, parent)
+    const run = await ctx.subagents.start('spawn', { ...startSpec(parent).request, signal: testSignal })
+    await run.result
+    const child = await ctx.subagents.startContinuable(startSpec(run.localAgent!))
+    await run.dispose()
+    expect(ctx.agents.get(run.id as unknown as SessionId)).toBeUndefined()
+
+    const childAgent = ctx.agents.get(child.childId)!
+    await ctx.subagents.startContinuable(startSpec(childAgent))
+    await expect(ctx.subagents.startContinuable(startSpec(childAgent))).rejects.toMatchObject({ code: 'LIVE_LIMIT' })
+    await expect(ctx.subagents.startContinuable(startSpec(parent))).rejects.toMatchObject({ code: 'LIVE_LIMIT' })
+    release.resolve(undefined)
+    await drainManager(ctx)
   })
 
   it('refuses to cold-resume at the limit, still accepts a live child\'s follow-up, and admits again after settlement', async () => {

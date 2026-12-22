@@ -72,5 +72,6 @@ Peer messages append after the target's reusable history prefix. Cold resume reu
 - **One process and one shared checkout** — members share cwd and observe edits immediately; this package provides no worktree, remote member, merge, or filesystem lock.
 - **Advisory write scopes** — Bash, formatters, code generators, and direct external writers can bypass filesystem version checks; Leads must coordinate ownership and review the final diff.
 - **Flat immutable roster** — only the Lead creates direct teammates; there is no nested Team, rename, deletion, or name reuse.
+- **Members share the root's live-child limit** — members are continuable children, so [`maxLiveContinuablesPerRoot`](../../subagent/subagent/README.md#live-child-limit) counts them with the Lead's other children. A member created at that limit is recorded as failed and keeps its name and roster place. A waking message refused at that limit stays queued until the recipient or the Lead next starts, because a freed place triggers no delivery. Raise the limit above `maxMembers` plus the other children the Lead runs.
 - **No automatic ownership release** — idle, interruption, process exit, and failed work do not release a task owner.
 - **Mailbox is not cross-process exactly-once** — concurrent harness processes over one Team are unsupported.

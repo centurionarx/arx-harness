@@ -223,6 +223,12 @@ interface Activation {
    */
   readonly ancestry: WeakSet<Agent>
   /**
+   * Session id of the root agent whose live-child limit this Activation uses,
+   * fixed at admission. Children it starts inherit the id, so a one-shot
+   * ancestor leaving the registry does not give its descendants a new limit.
+   */
+  readonly rootSession: SessionId
+  /**
    * Session ids of the child Activations this one owns. Because one Session has
    * at most one live Activation, the id identifies the live child without
    * another runtime-incarnation reference. Non-empty blocks settlement.
@@ -281,6 +287,7 @@ interface MaterializeInputs {
  */
 interface Materialization {
   readonly childId: SessionId
+  readonly rootSession: SessionId
   readonly lineage: readonly Agent[]
   readonly settled: Promise<void>
 }
@@ -1041,34 +1048,46 @@ export class SubagentContinuationManager {
     this.assertAdmitting(inputs.parent)
     const settled = Promise.withResolvers<void>()
     const lineage = this.liveLineage(inputs.parent)
-    this.assertCapacity(inputs, lineage)
+    const rootSession = this.rootSessionOf(lineage)
+    this.assertCapacity(inputs, rootSession)
     const materialization: Materialization = {
       childId: inputs.childId,
+      rootSession,
       lineage,
       settled: settled.promise,
     }
     this.materializations.add(materialization)
-    return this.materializeTracked(inputs, lineage).finally(() => {
+    return this.materializeTracked(inputs, lineage, rootSession).finally(() => {
       this.materializations.delete(materialization)
       settled.resolve()
     })
   }
 
   /**
-   * Reject a materialization that would exceed the live-child limit of its root
-   * agent, the last member of `lineage`. A child counts from admission until
-   * its disposal settles. The caller registers the materialization without
-   * yielding after this check, so concurrent starts cannot share one place.
+   * The root session whose live-child limit a new child of `lineage` uses: the
+   * one recorded by the outermost Activation in the lineage, or the outermost
+   * live agent when no member is an Activation.
    */
-  private assertCapacity(inputs: MaterializeInputs, lineage: readonly Agent[]): void {
-    const root = lineage[lineage.length - 1] as Agent
+  private rootSessionOf(lineage: readonly Agent[]): SessionId {
+    let rootSession = (lineage[lineage.length - 1] as Agent).id
+    for (const agent of lineage) rootSession = this.activations.get(agent.id)?.rootSession ?? rootSession
+    return rootSession
+  }
+
+  /**
+   * Reject a materialization that would exceed the live-child limit of its
+   * root. A child counts from admission until its disposal settles. The caller
+   * registers the materialization without yielding after this check, so
+   * concurrent starts cannot share one place.
+   */
+  private assertCapacity(inputs: MaterializeInputs, rootSession: SessionId): void {
     // A set of ids, because a just-published child is briefly in both collections.
     const live = new Set<SessionId>()
     for (const activation of this.activations.values()) {
-      if (activation.ancestry.has(root)) live.add(activation.childId)
+      if (activation.rootSession === rootSession) live.add(activation.childId)
     }
     for (const materialization of this.materializations) {
-      if (materialization.lineage.includes(root)) live.add(materialization.childId)
+      if (materialization.rootSession === rootSession) live.add(materialization.childId)
     }
     const limit = this.host.maxLiveContinuablesPerRoot
     if (live.size < limit) return
@@ -1078,7 +1097,7 @@ export class SubagentContinuationManager {
       + (inputs.create === undefined
         ? `the message was not delivered to subagent "${inputs.childId}"`
         : 'no subagent was started')
-      + ', and the live subagents keep working. Do the work yourself, or retry after one of them finishes or is interrupted',
+      + ', and the live subagents keep working. Do the work yourself, or retry after one of them finishes',
       'LIVE_LIMIT',
     )
   }
@@ -1091,6 +1110,7 @@ export class SubagentContinuationManager {
   private async materializeTracked(
     inputs: MaterializeInputs,
     parentLineage: readonly Agent[],
+    rootSession: SessionId,
   ): Promise<Activation> {
     const { childId, provider, parent, create } = inputs
     // No id pre-check here: the child lock serializes each durable child, both
@@ -1136,6 +1156,7 @@ export class SubagentContinuationManager {
       provider,
       handle,
       ancestry: new WeakSet([handle.agent, ...parentLineage]),
+      rootSession,
       ownedChildren: new Set(),
       observer,
       disposal: undefined,
