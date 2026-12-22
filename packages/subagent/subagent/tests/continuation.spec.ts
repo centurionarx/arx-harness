@@ -769,6 +769,20 @@ describe('live continuable limit', () => {
     for (const { childId } of [child, grandchild, unrelated]) expect(ctx.agents.get(childId)).toBeUndefined()
   })
 
+  it('lets two roots each fill their own limit with concurrent starts', async () => {
+    const { adapter, release } = heldAdapter(4)
+    const { ctx, parent } = await setupWith(adapter, { maxLiveContinuablesPerRoot: 2 })
+    const other = ctx.agentLoop.create(SessionId('other'), { provider: 'mock', model: 'mock' })
+    parkParent(ctx, parent)
+    parkParent(ctx, other)
+
+    const starts = await Promise.allSettled([parent, parent, other, other]
+      .map(root => ctx.subagents.startContinuable(startSpec(root))))
+    release()
+    await drainManager(ctx)
+    expect(starts.map(start => start.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled'])
+  })
+
   it('keeps the root limit for descendants of a one-shot subagent that has finished', async () => {
     const release = Promise.withResolvers<undefined>()
     const adapter = new GatedAdapter([
