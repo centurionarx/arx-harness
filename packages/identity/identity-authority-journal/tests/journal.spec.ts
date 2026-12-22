@@ -41,6 +41,12 @@ describe('protected authority outside restored data', () => {
     await expect(load(path)).rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE' })
     const raw = await readFile(join(path, 'authority.jsonl'), 'utf8')
     expect(raw).toContain('fixture-first')
+    // The documented recovery: the watermark takes the sequence and hash of the journal's last record.
+    const last = JSON.parse(raw.trimEnd().split('\n').at(-1)!) as { sequence: number; hash: string; previousHash: string }
+    expect(last).toMatchObject({ sequence: 1, previousHash: '0'.repeat(64) })
+    await writeFile(watermark, JSON.stringify({ sequence: last.sequence, hash: last.hash }))
+    ctx = await load(path)
+    expect(ctx.identityAuthorityJournal.head).toEqual({ sequence: 1, hash: first.hash })
   })
   it('rejects restored-root placement and public directory permissions', async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-policy-')))

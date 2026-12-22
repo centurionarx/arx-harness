@@ -93,6 +93,8 @@ export class AuthenticatedGateway {
         // The error class and, for a WebIdentityError, its fixed code. Never the message, cause or stack:
         // they can carry the supervisor credential or bytes of a worker frame.
         const cause = String((Object(error) as { name?: unknown }).name)
+        // Logout, expiry and revocation cancel the stream's lease on purpose.
+        if (cause === 'AbortError') return
         this.ctx.logger.error('authenticated events.%s downlink failed (cause: %s)', failed,
           error instanceof WebIdentityError ? `${cause}, code: ${error.code}` : cause)
       })

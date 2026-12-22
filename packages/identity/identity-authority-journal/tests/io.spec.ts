@@ -58,6 +58,24 @@ describe('native authority I/O failure boundaries', () => {
     ctx = await direct(path, false)
     expect((await ctx.identityAuthorityJournal.recordsAfter(0))[0]!.operationId).toBe('fixture-platform')
   })
+  it('fails the append on win32 instead of recreating a removed authority root', async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-removed-root-')))
+    const path = join(root, 'authority')
+    ctx = await direct(path, true)
+    const replace = vi.mocked(writeFileAtomic)
+    replace.mockClear()
+    vi.mocked(fsPromises.lstat).mockRejectedValueOnce(Object.assign(new Error('fixture-removed-root'), { code: 'ENOENT' }))
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      await expect(ctx.identityAuthorityJournal.append(0, { operationId: 'fixture-removed-root', kind: 'owner', payload: {} }))
+        .rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE' })
+    }
+    finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    expect(replace).not.toHaveBeenCalled()
+  })
   it('flushes the authority directory after each watermark publication off win32', async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-directory-flush-')))
     const path = join(root, 'authority'), native = vi.mocked(fsPromises.open).getMockImplementation()!

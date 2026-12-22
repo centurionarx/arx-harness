@@ -221,6 +221,8 @@ export class FileIdentityAuthorityJournal extends IdentityAuthorityJournal {
     // Windows has no directory flush and refuses a rename while a scanner or indexer holds the watermark open;
     // writeFileAtomic publishes with write-through and retries that refusal for up to 500 ms.
     if (process.platform === 'win32') {
+      // writeFileAtomic would recreate a removed root without its private access.
+      await lstat(this.root)
       await writeFileAtomic(watermark, content, { mode: 0o600 })
       return
     }
