@@ -5,7 +5,10 @@
 // redacted settings view: the hand-declared route has no row and the catalog
 // route reads as unconfigured. The page names both by their document path in
 // a notice, a write that leaves them is refused, and one confirmed removal
-// deletes both from the document, after which the same write is accepted.
+// deletes both from the document, after which the same write is accepted. A
+// third stored route passes the schema but cannot be served (empty
+// `baseURL`): it is not set aside, not listed, and does not block the removal,
+// because `llm-pi-ai` judges only the routes a write changes.
 // Zero model calls: the scenario is settings-domain traffic only.
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,7 +28,10 @@ const NOTICE_EXPECTED = join(SNAPSHOT_DIR, 'notice.expected.md')
 const CONFIRM_EXPECTED = join(SNAPSHOT_DIR, 'confirm.expected.md')
 const MODE = webSnapshotMode()
 
-/** The document on disk before the Host starts; both entries fail the section schema. */
+/**
+ * The document on disk before the Host starts: two entries fail the section
+ * schema, and `mistral` fails only the adapter's serviceability check.
+ */
 const STORED_DOCUMENT = [
   'llm-pi-ai:',
   '  providers:',
@@ -35,6 +41,8 @@ const STORED_DOCUMENT = [
   '      models: none',
   '    minimax-cn:',
   '      defaultMaxTokens: many',
+  '    mistral:',
+  '      baseURL: ""',
   '',
 ].join('\n')
 
@@ -94,7 +102,7 @@ describe('web e2e: Models settings page names and removes stored entries set asi
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   }, 60_000)
 
-  it('removes both entries from the document in one confirmed write', async () => {
+  it('removes both entries from the document in one confirmed write beside an unserviceable route', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-models-set-aside-remove'))
     const settingsDialog = page.getByRole('dialog', { name: 'Settings' })
     await settingsDialog.getByRole('button', { name: 'Delete invalid entries', exact: true }).click()
@@ -112,6 +120,7 @@ describe('web e2e: Models settings page names and removes stored entries set asi
     const document = await readFile(join(harnessHome, 'settings.yaml'), 'utf8')
     expect(document).not.toContain('fixture-gateway')
     expect(document).not.toContain('minimax-cn')
+    expect(document).toContain('mistral')
   }, 60_000)
 
   it('accepts the write that was refused before the removal', async () => {
