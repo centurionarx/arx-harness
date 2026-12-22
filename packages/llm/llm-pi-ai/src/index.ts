@@ -7,11 +7,12 @@
  * credential seam, so a changed key, endpoint, model, or knob reaches the next
  * request without a restart; a changed *route set* (or a route's
  * registration-captured retry policy) re-registers the same adapter instance
- * in place. A route in the composition entry or in a settings write that
- * cannot be served fails the load or the write. A route already stored in the
- * settings document that cannot be served, or that fails the profile schema,
- * is reported and kept off the route set, or on its last serviceable profile,
- * while the other routes serve.
+ * in place. A route in the composition entry that cannot be served fails the
+ * load, and a route a settings write adds or changes that cannot be served
+ * fails the write. A route already stored in the settings document that
+ * cannot be served, or that fails the profile schema, is reported and kept
+ * off the route set, or on its last serviceable profile, while the other
+ * routes serve; a write that leaves such a route unchanged is accepted.
  *
  * ```yaml
  * - id: llm
@@ -307,12 +308,14 @@ export function apply(ctx: Context, config: Config): void {
   ensureRegistrationFacts()
 
   installSettingsSection(ctx, NS, Config, config, {
-    // Refuse an unserviceable section where it is written, so the caller
-    // learns which route and field to correct. A section already stored has
-    // no caller to refuse: it is admitted, and `resolved` serves the routes
-    // that resolve while reporting the ones that do not.
+    // Refuse a write whose new or changed route cannot be served, so the
+    // caller learns which route and field to correct. A route the write leaves
+    // as it was, and a section already stored, have no caller to refuse: they
+    // are admitted, and `resolved` serves the routes that resolve while
+    // reporting the ones that do not. `current` still returns the section from
+    // before the write while the write is validated.
     validate: (candidate, origin) => {
-      if (origin === 'write') assertServiceable(candidate)
+      if (origin === 'write') assertServiceable(candidate, current())
     },
     // A stored route with a field of the wrong type fails the section schema
     // before `resolved` sees it. Each route is served by itself, so the

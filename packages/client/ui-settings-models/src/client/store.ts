@@ -244,10 +244,10 @@ export class ModelsSettingsStore {
    * document since then is kept and the write is refused as a conflict. Each
    * answer is folded into the shared settings view, and the page snapshot is
    * rebuilt from that view on either outcome. No credential is removed: the
-   * reference such an entry names is not readable. The Host also refuses the
-   * write while another stored entry of the section fails a check of the
-   * namespace owner; such an entry is not set aside, so it is not in
-   * `entries`, and the refusal does not name it.
+   * reference such an entry names is not readable. A stored entry that passes
+   * the schema but fails the namespace owner's check is not set aside, so it
+   * is not in `entries`; it blocks the removal only when that owner judges
+   * entries the write leaves unchanged.
    * @param entries - the entries to remove, by namespace.
    * @returns the first failure, or undefined once every write landed.
    */

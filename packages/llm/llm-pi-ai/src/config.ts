@@ -19,6 +19,7 @@ import z from '@arx-ai/schemastery'
 import { credentialRef, isUsableCredentialRefName } from '@arx-ai/arx-credentials'
 import type { CredentialRef } from '@arx-ai/arx-credentials'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
+import { deepEqualJson } from '@arx-ai/arx-settings'
 import { resolveRetryPolicy, RetryPolicySchema } from '@arx-ai/arx-llm'
 import type { ResolvedRetryPolicy, RetryPolicyConfig } from '@arx-ai/arx-llm'
 import {
@@ -336,20 +337,28 @@ export const Config: z<Config> = z.object({
 })
 
 /**
- * Reject a section this adapter could not serve. The settings namespace's
- * validator calls it for a write, so an unserviceable profile is refused where
- * it is *written* — the in-process rejection names the offending route and
- * model, and the API proxy answers `settings-rejected` with a value-free
- * message — instead of being stored. A section already
- * stored goes through {@link resolveStoredProfiles} instead. It stays a
- * validator rather than a schema transform because the schema is also the
- * shape a configuration surface renders and the value an absent section
- * resolves to; wrapping it would break both.
- * @param config - the resolved section to check.
+ * Reject a written section whose new or changed routes this adapter could not
+ * serve. The settings namespace's validator calls it for a write, so an
+ * unserviceable profile is refused where it is *written* — the in-process
+ * rejection names the offending route and model, and the API proxy answers
+ * `settings-rejected` with a value-free message — instead of being stored.
+ * A route whose profile equals its profile in `previous` is not judged again:
+ * it is already stored, and a stored route that cannot be served goes through
+ * {@link resolveStoredProfiles}, which keeps it off the route set or on its
+ * last serviceable profile. A write therefore never has to correct a route it
+ * does not touch, and an accepted write does not imply that every route
+ * serves. It stays a validator rather than a schema transform because the
+ * schema is also the shape a configuration surface renders and the value an
+ * absent section resolves to; wrapping it would break both.
+ * @param candidate - the resolved section the write would store.
+ * @param previous - the resolved section serving before the write.
  * @throws Error naming the route and model that cannot be served.
  */
-export function assertServiceable(config: Config): void {
-  resolveProfiles(config.providers)
+export function assertServiceable(candidate: Config, previous: Config): void {
+  const before = previous.providers ?? {}
+  resolveProfiles(Object.fromEntries(Object.entries(candidate.providers ?? {}).filter(
+    ([provider, profile]) => !Object.hasOwn(before, provider) || !deepEqualJson(profile, before[provider]),
+  )))
 }
 
 /** Reject removed pre-release profile fields and name their replacements. */

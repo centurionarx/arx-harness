@@ -298,9 +298,17 @@ describe('request-level dynamic profiles', () => {
       + ' llm-pi-ai: provider "anthropic" modelOverrides names "claude-retired-model"',
     ))
 
-    // A write is judged whole, so one that leaves a failed route in place is
-    // refused naming it; the write that corrects both routes is accepted.
-    await expect(ctx.settings.update(NS, { providers: { deepseek: { displayName: 'DeepSeek' } } }))
+    // A write judges only the routes it adds or changes. One that leaves the
+    // failed routes unchanged is accepted, and the new section reports them
+    // again; one that changes a failed route without correcting it is refused
+    // naming it; the write that corrects both routes is accepted.
+    await ctx.settings.update(NS, { providers: { deepseek: { displayName: 'Primary' } } })
+    expect(ctx.llm.listProviders().map(provider => [provider.id, provider.name]))
+      .toEqual([['deepseek', 'Primary'], ['openai', 'openai']])
+    expect(errors).toHaveLength(4)
+    expect(errors[2]).toContain('anthropic')
+    expect(errors[3]).toContain('acme-gateway')
+    await expect(ctx.settings.update(NS, { providers: { anthropic: { displayName: 'Renamed' } } }))
       .rejects.toThrow(/provider "anthropic" modelOverrides names "claude-retired-model"/)
     await ctx.settings.mutate(NS, [
       { op: 'unset', path: ['providers', 'anthropic', 'modelOverrides'] },
@@ -308,7 +316,7 @@ describe('request-level dynamic profiles', () => {
     ])
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'anthropic', 'openai'])
     expect(ctx.llm.listConfigurableProviders().filter(entry => entry.unserviceableReason !== undefined)).toEqual([])
-    expect(errors).toHaveLength(2)
+    expect(errors).toHaveLength(4)
   })
 
   it('sets aside only the stored route whose field has the wrong type', async () => {
@@ -351,8 +359,8 @@ describe('request-level dynamic profiles', () => {
     const described = ctx.settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
     expect(described?.user).toEqual({ providers: { deepseek: {} } })
 
-    // A write is judged whole: it is refused while a route is typed wrong, and
-    // the write that corrects both routes restores them without a restart.
+    // The settings seam judges a write's schema whole: it is refused while a
+    // route is typed wrong, and the write that corrects both routes restores them without a restart.
     await expect(ctx.settings.update(NS, { providers: { deepseek: { displayName: 'DeepSeek' } } })).rejects.toThrow()
     await ctx.settings.mutate(NS, [
       { op: 'unset', path: ['providers', 'openai', 'defaultContextWindow'] },
