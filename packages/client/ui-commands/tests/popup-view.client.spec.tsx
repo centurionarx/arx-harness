@@ -64,7 +64,7 @@ async function mountOpen(overrides: Partial<PopupSpec<string>> = {}, consumeResu
   const consume = vi.fn((_segment: TokenSegment) => consumeResult)
   const focusComposer = vi.fn()
   const popup = new PopupSelectController<string>({ consume, focusComposer })
-  const view = render(<PopupSelectView popup={popup} t={t} />)
+  const view = render(<PopupSelectView popup={popup} bindComposerFocus={() => () => {}} t={t} />)
   await act(async () => {
     popup.open('theme', spec(overrides), 'ctx-A', SEGMENT)
     await Promise.resolve()
@@ -79,7 +79,7 @@ function rowLabels(): string[] {
 describe('PopupSelectView', () => {
   it('renders null while closed, opens with focus in the search input', async () => {
     const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
-    const view = render(<PopupSelectView popup={popup} t={t} />)
+    const view = render(<PopupSelectView popup={popup} bindComposerFocus={() => () => {}} t={t} />)
     expect(view.container.childElementCount).toBe(0)
     await act(async () => {
       popup.open('theme', spec(), 'ctx-A', SEGMENT)
@@ -134,6 +134,33 @@ describe('PopupSelectView', () => {
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ bottom: 200 } as DOMRect)
     await mountOpen()
     expect(screen.getByLabelText('/theme options').style.maxHeight).toBe('188px')
+  })
+
+  it.each(['Escape', 'Enter'])('%s gives focus back to the control that had it when the card opened', async (key) => {
+    let focus = (): void => {}
+    const unbind = vi.fn()
+    const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => { focus() } })
+    const view = render(<>
+      <textarea />
+      <PopupSelectView popup={popup} bindComposerFocus={(bound) => { focus = bound; return unbind }} t={t} />
+    </>)
+    focus() // nothing opened yet: no control to focus
+    const composer = view.container.querySelector('textarea')!
+    composer.focus()
+    await act(async () => {
+      popup.open('theme', spec(), 'ctx-A', SEGMENT)
+      await Promise.resolve()
+    })
+    const search = screen.getByRole('textbox', { name: 'Filter options' })
+    expect(document.activeElement).toBe(search)
+    await act(async () => {
+      fireEvent.keyDown(search, { key })
+      await Promise.resolve()
+    })
+    expect(popup.state.getSnapshot().open).toBe(false)
+    expect(document.activeElement).toBe(composer)
+    view.unmount()
+    expect(unbind).toHaveBeenCalled()
   })
 
   it('Enter selects the highlighted row: onSelect, consume, close, focusComposer', async () => {

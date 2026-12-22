@@ -202,9 +202,9 @@ export class SessionInputShell implements SessionInput {
 
   /**
    * Enter adjudication + submit transaction + default sink. Effects fan out
-   * from the machine; this method only feeds the event. Lock entry
-   * (adjudicating/submitting) force-closes the transient layers: the popup
-   * dismisses and the menu tracks frozen.
+   * from the machine; this method only feeds the event. The previous popup
+   * closes first, because adjudicating a bare `/model` opens a new one before
+   * the dispatch returns. Lock entry (adjudicating/submitting) freezes the menu.
    */
   submit(mode: InputSubmitMode = 'queue'): void {
     if (this.snapshot.draft.trim() === '' && this.imageIds.length > 0) {
@@ -232,10 +232,10 @@ export class SessionInputShell implements SessionInput {
       this.notify('error', this.deps.commandImages.unsupportedNotice(before.claim?.token ?? before.draft))
       return
     }
+    this.deps.popup?.()?.dismiss()
     this.run(this.core.dispatch({ type: 'enter', mode }))
     const phase = this.snapshot.phase
     if (phase === 'adjudicating' || phase === 'submitting') {
-      this.deps.popup?.()?.dismiss()
       this.deps.inputTriggers?.()?.track(this.snapshot.draft, 0, { tier: 'frozen' }, this.snapshot.draftRev)
     }
   }

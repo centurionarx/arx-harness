@@ -237,4 +237,26 @@ describe('submit transaction hardening', () => {
     shell.insertText(' plain ', { start: 0, end: 0, draftRev: shell.snapshot.draftRev })
     expect(track).not.toHaveBeenCalled()
   })
+
+  it('keeps a popup that Enter adjudication opens and closes the one that was open before', async () => {
+    const calls: string[] = []
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      inputTriggers: () => ({
+        track: vi.fn(),
+        adjudicate: () => {
+          calls.push('open')
+          return Promise.resolve('handled')
+        },
+      } as unknown as InputTriggerController),
+      popup: () => ({ dismiss: () => { calls.push('dismiss') } }),
+      defaultSink: vi.fn(),
+      commandImages,
+    })
+    shell.setDraft('/model')
+    shell.submit()
+    await vi.waitFor(() => { expect(shell.snapshot.phase).toBe('plain') })
+    expect(calls).toEqual(['dismiss', 'open'])
+    expect(shell.snapshot.draft).toBe('/model')
+  })
 })

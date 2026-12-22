@@ -25,6 +25,8 @@ const MAX_HEIGHT = 320
 export interface PopupSelectInjected {
   /** The session's shell controller (state store + verbs; the view never touches the open-context type). */
   popup: PopupSelectController
+  /** Bind the callback the controller runs to return focus; the disposer unbinds it. */
+  bindComposerFocus: (focus: () => void) => () => void
 }
 
 /** Full shell props: injected face + the locale seat. */
@@ -35,7 +37,7 @@ export type PopupSelectViewProps = PopupSelectInjected & PropsLocale<'command'>
  * @param props - injected face: the session's shell controller; `t` rides the standard locale seat.
  * @returns the select card while open; null while closed.
  */
-export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
+export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectViewProps) {
   const state = useSyncExternalStore(
     fn => popup.state.subscribe(fn),
     () => popup.state.getSnapshot(),
@@ -46,6 +48,16 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // the space above it, re-measured on every store update.
   const maxHeight = useAnchoredMaxHeight(cardRef, MAX_HEIGHT, state)
   const active = state.open ? state.active : null
+
+  // The composer holds focus when the shell opens; remember it before the
+  // search input takes focus below, and give it back when the controller asks.
+  const openerRef = useRef<Element | null>(null)
+  useEffect(() => {
+    if (state.open) openerRef.current = document.activeElement
+  }, [state.open])
+  useEffect(() => bindComposerFocus(() => {
+    if (openerRef.current instanceof HTMLElement) openerRef.current.focus({ preventScroll: true })
+  }), [bindComposerFocus])
 
   // The search input keeps focus while arrows move a virtual highlight, so
   // the browser never scrolls the active row into view — do it here.
