@@ -366,7 +366,7 @@ const SCENARIOS: Scenario[] = [
   },
   { name: 'lsp-definition', hasModelTurn: true, recorded: false, pinsHeader: true, headerClass: 'lsp', configPath: LSP_CONFIG },
   // Authored over the text-turn transcript: a listener installs an agent-scoped
-  // tool after the first prompt was claimed, and the first request header still
+  // tool after the first prompt was queued, and the first request header still
   // carries that tool.
   {
     name: 'async-created-tool',

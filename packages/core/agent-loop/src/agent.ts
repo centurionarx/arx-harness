@@ -77,7 +77,6 @@ function requestProposal(header: EpochHeader): LlmCallConfig {
 
 /** Wait until non-rejecting work settles or the signal aborts, whichever comes first. */
 async function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return
   const aborted = Promise.withResolvers<void>()
   const onAbort = (): void => { aborted.resolve() }
   signal.addEventListener('abort', onAbort, { once: true })
@@ -254,14 +253,16 @@ export class ReactLoopAgent implements Agent {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
-    const claimed = this.inbox.claim(target, position.turn)
     // Asynchronous `agent/created` listeners may still be installing tools or
-    // prompt sections. Without pending work, assembly starts synchronously.
+    // prompt sections. Waiting before the claim leaves the input queued, so a
+    // cancellation that keeps the inbox also keeps this prompt. Without pending
+    // work, the claim and assembly start synchronously.
     const pendingCreation = this.loopCtx.agents.pendingCreation(this)
     if (pendingCreation !== undefined) {
       await settledOrAborted(pendingCreation, signal)
       signal.throwIfAborted()
     }
+    const claimed = this.inbox.claim(target, position.turn)
     const assembly = await this.loopCtx.systemPrompt.assemble(assembleContextFor(this, signal))
     signal.throwIfAborted()
     const sections = renderContextSections(assembly)
