@@ -134,8 +134,8 @@ function commandOutput(
 /**
  * Whether the shell returned to its prompt after this command: the output ends
  * with this command's prompt line and one unterminated line after it. A
- * command that prints prompt text or calls `prompt` cannot match, because the
- * line is printed only when the host asks for a prompt.
+ * command that prints prompt text or, outside the debugger, calls `prompt`
+ * cannot match, because the line is printed only when the host asks for a prompt.
  */
 function promptReturned(text: string, marker: CommandMarkers): boolean {
   const prompt = text.lastIndexOf(marker.prompt)
@@ -263,9 +263,12 @@ async function respondToSessionExit(
  * first prints a line naming the latest command. A `Runspace` origin marks the
  * host's call; searching the call stack for it keeps the line when a later
  * `prompt` function, such as a virtual environment's, calls this one. The
- * debugger's prompt has no such origin and is recognized by its variable. The backend's marker and prompt text stay
- * unchanged after that line, because its readiness check compares them
- * exactly; replacing the prompt text would leave only its silence bound.
+ * debugger's prompt has no such origin, so while the debugger is active every
+ * call prints the line.
+ *
+ * The backend's marker and prompt text stay unchanged after that line, because
+ * its readiness check compares them exactly; replacing the prompt text would
+ * leave only its silence bound.
  */
 const PWSH_PROMPT_SETUP =
   `$global:__arxPrompt = $function:prompt; function prompt { if ((Test-Path Variable:PSDebugContext) -or (Get-PSCallStack | Where-Object { $_.Command -eq 'prompt' -and $_.InvocationInfo.CommandOrigin -eq 'Runspace' })) { Write-Host "${PROMPT_LINE_PREFIX}\${global:__arxNonce}__" }; & $global:__arxPrompt }`
