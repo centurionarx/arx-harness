@@ -23,3 +23,4 @@ Status: implemented
 
 - A surviving group receives one extra `kill(-pgid, SIGKILL)` system call per poll until it is gone; a member that is uninterruptible in the kernel keeps the loop going for as long as it stays alive, as the liveness poll already did.
 - The real-process test in `spawn.spec.ts` that escalates a forking, TERM-ignoring shell exercises the race only on macOS, which runs the unit suite in the master Sandbox workflow; the unit test with a simulated `process.kill` pins the repetition on every host.
+- The package README's macOS fork-race limitation, added with the [host-exit test note](2026-12-18-host-exit-test-waits-for-a-complete-group.md), now names only host-exit finalization.

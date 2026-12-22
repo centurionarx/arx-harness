@@ -967,8 +967,10 @@ describe('repeated SIGKILL after escalation (members forked during a group signa
   it.skipIf(process.platform === 'win32')('waitForExit ends after escalating a TERM-ignoring command that keeps forking', async () => {
     // Children inherit the ignored TERM disposition. Each loop iteration forks
     // and then kills its child, so the escalation's group SIGKILL often lands
-    // during a fork while the group stays near two members; on macOS the
-    // forked child then misses the first signal.
+    // during a fork; on macOS the forked child then misses the first signal.
+    // The `kill -9 $!` keeps the group near two live members: without it the
+    // loop starts thousands of processes per second and can reach the
+    // per-user process limit of the CI runner.
     const running = spawnSubprocess(spec('trap "" TERM; echo ready; while :; do sleep 5 & kill -9 $! 2>/dev/null; done', { graceMs: 100 }))
     await waitForStdout(running, 'ready\n')
     running.terminate()
