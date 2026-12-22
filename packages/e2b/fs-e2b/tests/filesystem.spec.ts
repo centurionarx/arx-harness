@@ -520,6 +520,22 @@ describe('E2BFileSystem identity, metadata, and reads', () => {
     await expectCode(fs.readText(await fs.resolve('a')), 'FS_ABORTED')
   })
 
+  it('stops a streamed read when the SDK does not deliver the abort', async () => {
+    const remote = new FakeRemote()
+    remote.file('/workspace/a', 'a')
+    remote.streamKeepOpen = true
+    const { fs } = await setup(remote)
+    const target = await fs.resolve('a')
+
+    const text = new AbortController()
+    const chunks = (await fs.streamText(target, text.signal))[Symbol.asyncIterator]()
+    await expect(chunks.next()).resolves.toEqual({ done: false, value: 'a' })
+    const pending = chunks.next()
+    text.abort()
+    await expectCode(pending, 'FS_ABORTED')
+    expect(remote.streamCancel).toHaveBeenCalledOnce()
+  })
+
   it('rejects empty paths and directory-listing type errors', async () => {
     const remote = new FakeRemote()
     remote.file('/workspace/file', 'x')

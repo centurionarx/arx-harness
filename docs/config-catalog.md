@@ -3598,7 +3598,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:74`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:75`](../packages/web/web/src/index.ts)
 
 <a id="arx-aiarx-web-app"></a>
 

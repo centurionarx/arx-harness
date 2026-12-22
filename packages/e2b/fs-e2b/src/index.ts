@@ -100,9 +100,12 @@ async function openReadStream(
     // returns '' instead of a ReadableStream.
     const read = await sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
       ReadableStream<Uint8Array> | string
-    return typeof read === 'string'
-      ? new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
-      : read
+    if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
+    // The SDK sends this read with the signal of a Request it then drops. Node
+    // links that signal to the caller's only weakly, so after a garbage
+    // collection an abort would not reach the transfer; the pipe holds the
+    // caller's signal itself.
+    return signal === undefined ? read : read.pipeThrough(new TransformStream(), { signal })
   } catch (error: unknown) {
     throw mapError(error, 'read', target.displayPath, signal)
   }
