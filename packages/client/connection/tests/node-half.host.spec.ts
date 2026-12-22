@@ -11,6 +11,7 @@ import type { AttachmentStore } from '@arx-ai/arx-attachment'
 import { RpcId, type ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
 import type { WebServer, WebRoute, WebUpgradeRoute } from '@arx-ai/arx-host-webserver'
 import { API_PATH, apply, HOST_EVENTS_PATH, inject, MUX_EVENTS_PATH, type HostConnectionHandle } from '../src/index.ts'
+import { ACCESS_PATH } from '../src/api-path.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
 
 /** Structural webServer fake recording both route registries. */
@@ -150,10 +151,11 @@ describe('connection node half', () => {
     await fiber.dispose()
   })
 
-  it('registers one HTTP route plus one upgrade route per downlink and removes all three with the fiber', async () => {
+  it('registers the API and access routes plus one upgrade route per downlink and removes them with the fiber', async () => {
     const { routes, upgrades, dispose } = await mounted()
-    expect(routes).toHaveLength(1)
+    expect(routes).toHaveLength(2)
     expect(routes[0]).toMatchObject({ kind: 'prefix', path: API_PATH })
+    expect(routes[1]).toMatchObject({ kind: 'exact', path: ACCESS_PATH })
     expect(upgrades.map(route => route.path)).toEqual([MUX_EVENTS_PATH, HOST_EVENTS_PATH])
     await dispose()
     expect(routes).toHaveLength(0)
@@ -253,8 +255,9 @@ describe('connection node half', () => {
     ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
     const fiber = ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(routes).toHaveLength(1)
+    expect(routes).toHaveLength(2)
     expect(routes[0]).toMatchObject({ kind: 'prefix', path: API_PATH })
+    expect(routes[1]).toMatchObject({ kind: 'exact', path: ACCESS_PATH })
 
     const connection = ctx.get('connection') as HostConnectionHandle
     const calls: unknown[] = []
@@ -288,7 +291,7 @@ describe('connection node half', () => {
       authority: 'trusted-host',
     })).toThrow(/duplicate route/)
     await remove()
-    expect(routes.map(candidate => candidate.path)).toEqual([API_PATH])
+    expect(routes.map(candidate => candidate.path)).toEqual([API_PATH, ACCESS_PATH])
     await fiber.dispose()
     expect(routes).toHaveLength(0)
   })

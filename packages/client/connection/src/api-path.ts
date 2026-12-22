@@ -12,3 +12,19 @@ export const MUX_EVENTS_PATH = `${API_PATH}/events.mux`
 
 /** Browser host-frame WebSocket pathname. */
 export const HOST_EVENTS_PATH = `${API_PATH}/events.host`
+
+/**
+ * Exchange endpoint of the per-launch access credential: POST redeems a link
+ * code, GET reports whether the request already carries access.
+ */
+export const ACCESS_PATH = `${API_PATH}/access`
+
+/** Request header carrying the page key of the per-launch access credential. */
+export const ACCESS_HEADER = 'x-arx-access'
+
+/**
+ * WebSocket subprotocol offered ahead of the page key, because a browser cannot
+ * set a header on an upgrade. The server selects this name, so its handshake
+ * response never repeats the key.
+ */
+export const ACCESS_SUBPROTOCOL = 'arx.access'

@@ -5,10 +5,11 @@ import type {} from '@arx-ai/arx-attachment'
 // Activates the webServer Context merge used below.
 import type { WebRoute, WebUpgradeRoute } from '@arx-ai/arx-host-webserver'
 import { toFetchHandler } from '@arx-ai/arx-host-apiproxy'
-import { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
+import { ACCESS_PATH, API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { HostConnectionService } from './rpc-host.ts'
+import { launchAccessOf, MAX_REDEMPTION_BODY_BYTES } from './launch-access.ts'
 import { AuthenticatedGateway } from './authenticated-gateway.ts'
 import { rejectWebSocketUpgrade, WebSocketDownlinks } from './websocket-downlink.ts'
 
@@ -168,7 +169,8 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
     )
   }
   const authenticated = accessMode === 'authenticated' ? new AuthenticatedGateway(ctx) : undefined
-  const connection = new HostConnectionService(ctx, trustedHosts, authenticated)
+  const access = authenticated === undefined ? launchAccessOf(ctx) : undefined
+  const connection = new HostConnectionService(ctx, trustedHosts, authenticated, access)
   if (authenticated !== undefined) {
     ctx.effect(() => () => authenticated.close(), 'client-connection: authenticated gateway')
   }
@@ -208,6 +210,20 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
     },
   }
   ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
+  if (access !== undefined) {
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path: ACCESS_PATH,
+      handler: async (req, res) => {
+        if (!isTrustedApiRequest(req, trustedHosts)) {
+          res.writeHead(403)
+          res.end('forbidden')
+          return
+        }
+        await bridge(req, res, access, MAX_REDEMPTION_BODY_BYTES)
+      },
+    }), `client-connection: ${ACCESS_PATH} route`)
+  }
   if (authenticated !== undefined) {
     for (const [path, kind] of [[MUX_EVENTS_PATH, 'mux'], [HOST_EVENTS_PATH, 'host']] as const) {
       ctx.effect(() => ctx.webServer.registerUpgrade({

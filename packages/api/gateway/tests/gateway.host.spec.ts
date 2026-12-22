@@ -1115,8 +1115,9 @@ describe('TypertGatewayService', () => {
     const removeLookup = registerAgentLookup(ctx, { id: 'agent-1' })
     const removeStrict = registerStrict(ctx, [createDescriptor()])
     let strictActive = true
-    expect(routes).toHaveLength(1)
-    const server = await serveRoute(routes[0]!)
+    const apiRoute = routes.find(route => route.path === '/api')
+    expect(apiRoute).toBeDefined()
+    const server = await serveRoute(apiRoute!)
 
     try {
       const response = await fetch(`${server.origin}/api/goals/create`, {

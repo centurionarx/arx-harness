@@ -14,6 +14,7 @@ import {
 import { bridge, type FetchHandler } from './http-bridge.ts'
 import { isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
+import type { LaunchAccess } from './launch-access.ts'
 import type {
   ConnectionRpcEndpointMatcher,
   ConnectionRpcHandler,
@@ -47,9 +48,17 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Provide the Host half over the active HTTP server.
    * @param ctx - owning Connection plugin context.
    * @param trustedHosts - deployment authorities accepted by trusted-host channels.
+   * @param authenticated - account carrier replacing every local handler.
+   * @param access - per-launch credential of the local composition.
    */
-  constructor(ctx: Context, private readonly trustedHosts: readonly string[], private readonly authenticated?: FetchHandler) {
+  constructor(ctx: Context, private readonly trustedHosts: readonly string[], private readonly authenticated?: FetchHandler,
+    private readonly access?: LaunchAccess) {
     super(ctx, 'connection')
+  }
+
+  /** @inheritdoc */
+  accessCode(): string | undefined {
+    return this.access?.code()
   }
 
   /** Generic channel registry scoped to the Context reading this service. */

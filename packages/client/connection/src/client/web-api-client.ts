@@ -5,6 +5,7 @@ import { AbstractApiClient } from './api.ts'
 import { hostFrameSchema, muxFrameSchema } from '@arx-ai/arx-host-apiproxy/api/events.schema'
 import { serverRequestSchema } from '@arx-ai/arx-host-apiproxy/api/rpc.schema'
 import { HOST_EVENTS_PATH, MUX_EVENTS_PATH } from '../api-path.ts'
+import { launchAccessProtocols } from './launch-access.ts'
 import type { RpcFetch } from './rpc.ts'
 
 type SocketItem<F> = { kind: 'frame'; envelope: RpcRequest<F> } | { kind: 'end' }
@@ -12,11 +13,11 @@ type Parser<F> = { parse(value: unknown): F }
 
 /** Browser platform subclass: unary/respond use fetch; mux/host use downlink-only WebSockets. */
 export class WebApiClient extends AbstractApiClient {
-  /** @param send - Optional authenticated transport; the local carrier stays unchanged. */
-  constructor(private readonly send?: RpcFetch) { super() }
+  /** @param send - Transport carrying every HTTP call. */
+  constructor(private readonly send: RpcFetch) { super() }
 
   protected doFetch(input: URL, init?: RequestInit): Promise<Response> {
-    return this.send === undefined ? globalThis.fetch(input, init) : this.send(input, init ?? {})
+    return this.send(input, init ?? {})
   }
 
   protected override openMux(
@@ -43,7 +44,7 @@ export class WebApiClient extends AbstractApiClient {
   ): AsyncGenerator<RpcRequest<F>> {
     const url = new URL(path, this.resolveBase())
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(url, launchAccessProtocols())
     const inbox: SocketItem<F>[] = []
     let wake: (() => void) | undefined
     const enqueue = (item: SocketItem<F>): void => {
