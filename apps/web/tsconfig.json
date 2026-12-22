@@ -37,6 +37,7 @@
     "tests/steering.e2e.ts",
     "tests/archive-running-turn.e2e.ts",
     "tests/archive-background-work.e2e.ts",
+    "tests/archive-fork-source.e2e.ts",
     "tests/navigation-panes.e2e.ts",
     "tests/chat-scroll-fixture.ts",
     "tests/trajectory-virtualization.e2e.ts",
