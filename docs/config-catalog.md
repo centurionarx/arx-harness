@@ -3207,7 +3207,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/project/tool-project/src/index.ts:43`](../packages/project/tool-project/src/index.ts)
+Source: [`packages/project/tool-project/src/index.ts:46`](../packages/project/tool-project/src/index.ts)
 
 <a id="arx-aiarx-tool-pwsh"></a>
 
@@ -3426,7 +3426,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/terminal/tool-terminal/src/index.ts:35`](../packages/terminal/tool-terminal/src/index.ts)
+Source: [`packages/terminal/tool-terminal/src/index.ts:38`](../packages/terminal/tool-terminal/src/index.ts)
 
 <a id="arx-aiarx-tool-todo"></a>
 
