@@ -24,21 +24,21 @@ async function notepads(signal: AbortSignal): Promise<NotepadProcess[]> {
   return JSON.parse(stdout) as NotepadProcess[]
 }
 
-it.skipIf(process.platform !== 'win32')('opens a .yaml document in Notepad with its whole path', async ({ signal }) => {
+it.skipIf(process.platform !== 'win32')('opens a .yaml document in Notepad with its whole path', async ({ signal, onTestFinished }) => {
   const dir = mkdtempSync(join(tmpdir(), "arx o'reilly files-"))
   const file = join(dir, 'settings.yaml')
   writeFileSync(file, 'locale: {}\n')
   const opened = async (listing: AbortSignal) =>
     (await notepads(listing)).filter(({ CommandLine }) => CommandLine?.includes(`"${file}"`))
-  try {
-    await openNativeTextFile(file, signal)
-    await expect.poll(() => opened(signal), { timeout: 30_000, interval: 500 }).toHaveLength(1)
-  } finally {
-    // A timed-out test has already aborted its own signal.
+  // A hook also completes after a test timeout, which aborts the test's signal
+  // and does not wait for a `finally` block.
+  onTestFinished(async () => {
     try {
       for (const { ProcessId } of await opened(AbortSignal.timeout(15_000))) process.kill(ProcessId)
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }
-  }
+  }, 20_000)
+  await openNativeTextFile(file, signal)
+  await expect.poll(() => opened(signal), { timeout: 30_000, interval: 500 }).toHaveLength(1)
 }, 60_000)

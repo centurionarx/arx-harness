@@ -14,7 +14,7 @@ Three host features misread or misroute a path on Windows.
 
 - `mountRootInclude` in [`app-boot`](../../../../packages/boot/app-boot/src/index.ts) always mounts its `Include` subclass, which converts an absolute path to a `file:` URL before import. `bareModuleBaseUrl` still decides only where bare package names resolve. The subclass keeps the fiber name `Include`, because the runtime inspection tool shows that name to the model.
 - [`openNativeTextFile`](../../../../packages/util/native-command/src/path-opener.ts) opens Notepad on Windows and from WSL through `Start-Process`. `openNativePath` keeps `Invoke-Item`.
-- `powershellLiteral`, which quotes the path for both commands, also doubles U+2018 to U+201B. PowerShell treats them as single quotes, so a path with one of them ended the literal early and its remainder ran as PowerShell code.
+- `powershellLiteral`, which quotes the path for both commands, also doubles U+2018 to U+201B. PowerShell treats them as single quotes, so a path with one of them ended the literal early and PowerShell parsed its remainder as code.
 - The picker's [`readUtf16`](../../../../packages/host/directory-picker-native/src/win32-dialog-bindings.ts) compares whole 16-bit code units with zero.
 
 The `app-boot` test uses a directory with `#` in its name, so it fails without the conversion on every host, and on Windows it also covers the drive letter. [`path-opener-windows.spec.ts`](../../../../packages/util/native-command/tests/path-opener-windows.spec.ts) starts the real Notepad on Windows only. The picker test uses the simulated COM objects.
