@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +28,8 @@ const state = vi.hoisted(() => ({
   selfStatFailure: undefined as Error | undefined,
   bootIdFailure: undefined as Error | undefined,
   readlinks: new Map<string, string | Error>(),
+  /** The /proc entries read through `node:fs/promises`, in order. */
+  awaitedProcReads: [] as string[],
   /** Windows creation times by pid; a pid without an entry reads natively on a Windows host and as unreadable elsewhere. */
   windowsStarts: new Map<number, string | undefined>(),
   /** The host's own platform, which a test's simulated platform does not change. */
@@ -97,10 +99,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       const injected = typeof next === 'function' ? await next() : next
       if (injected instanceof Error) throw injected
       if (injected !== undefined) return injected
-      if (name === '/proc/self/stat' && state.selfStatFailure !== undefined) throw state.selfStatFailure
-      if (name === '/proc/self/status' && state.selfStatus instanceof Error) throw state.selfStatus
-      if (name === '/proc/self/status' && state.selfStatus !== undefined) return state.selfStatus
-      if (name === '/proc/sys/kernel/random/boot_id' && state.bootIdFailure !== undefined) throw state.bootIdFailure
+      if (name.startsWith('/proc/')) state.awaitedProcReads.push(name)
       if (state.procStat !== undefined && /^\/proc\/\d+\/stat$/.test(name)) {
         if (state.procStat instanceof Error) throw state.procStat
         return state.procStat
@@ -108,11 +107,31 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return (actual.readFile as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
     }) as typeof actual.readFile,
     readlink: (async (path: unknown, ...rest: never[]) => {
+      const name = String(path)
+      if (name.startsWith('/proc/')) state.awaitedProcReads.push(name)
+      return (actual.readlink as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof actual.readlink,
+  }
+})
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...actual,
+    readFileSync: ((path: unknown, ...rest: never[]) => {
+      const name = String(path)
+      if (name === '/proc/self/stat' && state.selfStatFailure !== undefined) throw state.selfStatFailure
+      if (name === '/proc/self/status' && state.selfStatus instanceof Error) throw state.selfStatus
+      if (name === '/proc/self/status' && state.selfStatus !== undefined) return state.selfStatus
+      if (name === '/proc/sys/kernel/random/boot_id' && state.bootIdFailure !== undefined) throw state.bootIdFailure
+      return (actual.readFileSync as (path: unknown, ...args: never[]) => unknown)(path, ...rest)
+    }) as typeof actual.readFileSync,
+    readlinkSync: ((path: unknown, ...rest: never[]) => {
       const injected = state.readlinks.get(String(path))
       if (injected instanceof Error) throw injected
       if (injected !== undefined) return injected
-      return (actual.readlink as (path: unknown, ...args: never[]) => Promise<unknown>)(path, ...rest)
-    }) as typeof actual.readlink,
+      return (actual.readlinkSync as (path: unknown, ...args: never[]) => unknown)(path, ...rest)
+    }) as typeof actual.readlinkSync,
   }
 })
 
@@ -132,6 +151,7 @@ afterEach(() => {
   state.selfStatFailure = undefined
   state.bootIdFailure = undefined
   state.readlinks.clear()
+  state.awaitedProcReads = []
   state.windowsStarts.clear()
   Object.defineProperty(process, 'platform', originalPlatform)
   vi.restoreAllMocks()
@@ -752,6 +772,20 @@ describe('acquireFileLease', () => {
     await lease.release()
     expect(await readdir(dir)).toEqual([])
     await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+  })
+
+  it.skipIf(process.platform !== 'linux')('records its Linux identity without awaiting a /proc read', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lease = await acquireFileLease(target)
+    const record = JSON.parse(await readFile(`${target}.lock`, 'utf8')) as Record<string, unknown>
+    await lease.release()
+
+    const bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
+    expect(record).toMatchObject({ pid: process.pid, bootId, pidNamespace: await readlink('/proc/self/ns/pid') })
+    expect(record.start).toMatch(/^\d+$/)
+    // This test's own two reads; a write through the lock awaits none.
+    expect(state.awaitedProcReads).toEqual(['/proc/sys/kernel/random/boot_id', '/proc/self/ns/pid'])
   })
 
   it('leaves a lock record that another writer created after the lease lost its own', async () => {
