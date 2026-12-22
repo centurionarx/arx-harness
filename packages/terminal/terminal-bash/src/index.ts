@@ -97,9 +97,10 @@ function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect)
  * that leads into the prompt literal. That proof serves a host that prints
  * the prompt without the marker, as the Windows read-only sandbox may when
  * it denies `[Console]::`; no real pwsh host of that kind is measured.
- * Only complete retained output proves that: one send's viewport can begin
- * inside the echoed source.
- * @param retained - retained scrollback text, oldest first.
+ * The caller passes the last {@link STARTUP_READ_LINES} retained lines, which
+ * hold the end of the echoed source and the prompt line; one send's viewport
+ * can begin inside that source.
+ * @param retained - the last retained scrollback lines, oldest first.
  * @param markerSinceSetup - whether a prompt marker arrived after the setup write.
  * @returns true when the output ends at the controlled prompt and not at the echoed literal.
  */
