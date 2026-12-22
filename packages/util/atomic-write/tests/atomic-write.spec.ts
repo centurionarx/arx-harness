@@ -420,6 +420,17 @@ describe('withFileLock', () => {
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
   })
 
+  it.skipIf(process.platform !== 'linux')('judges no Linux lock gone when neither side has a PID namespace link', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const content = await lockRecord({ pid: NO_SUCH_PID, pidNamespace: null })
+    await writeFile(`${target}.lock`, content)
+    state.readlinks.set('/proc/self/ns/pid', Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
+  })
+
   it.skipIf(process.platform !== 'linux')('takes over a dead owner when neither side has a time namespace link', async () => {
     const dir = await scratch()
     const target = join(dir, 'document')
@@ -782,10 +793,13 @@ describe('acquireFileLease', () => {
     await lease.release()
 
     const bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
-    expect(record).toMatchObject({ pid: process.pid, bootId, pidNamespace: await readlink('/proc/self/ns/pid') })
+    const pidNamespace = await readlink('/proc/self/ns/pid')
+    // Kernels before 5.6 have no time namespace link; the record then carries null.
+    const timeNamespace = await readlink('/proc/self/ns/time').catch(() => null)
+    expect(record).toMatchObject({ pid: process.pid, bootId, pidNamespace, timeNamespace })
     expect(record.start).toMatch(/^\d+$/)
-    // This test's own two reads; a write through the lock awaits none.
-    expect(state.awaitedProcReads).toEqual(['/proc/sys/kernel/random/boot_id', '/proc/self/ns/pid'])
+    // This test's own three reads; the acquisition awaits none.
+    expect(state.awaitedProcReads).toEqual(['/proc/sys/kernel/random/boot_id', '/proc/self/ns/pid', '/proc/self/ns/time'])
   })
 
   it('leaves a lock record that another writer created after the lease lost its own', async () => {

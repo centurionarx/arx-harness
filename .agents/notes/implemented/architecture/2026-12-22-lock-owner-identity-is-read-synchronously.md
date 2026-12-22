@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-A write to a JSONL session log that no Session in the writing process owns takes the [writer lease](../bug-fix/2026-12-03-jsonl-session-writer-lease.md) before the write and releases it afterwards. The isolated project runtime's control process writes every worker session this way, so one agent turn with a tool call takes about six leases. Each lease records the owner's identity ([dead writer note](../bug-fix/2026-11-30-dead-writer-lock-owner-is-taken-over.md)), and on Linux that identity came from three awaited `readFile` calls and two awaited `readlink` calls on `/proc`. One awaited `readFile` opens, stats, reads, and closes in separate thread-pool operations, and each completion waits for the event loop. The reads themselves take microseconds, but in a busy process these waits made up more than half of the time the lease adds to an append.
+A write to a JSONL session log that no Session in the writing process owns takes the [writer lease](../bug-fix/2026-12-03-jsonl-session-writer-lease.md) before the write and releases it afterwards. The isolated project runtime's control process writes every worker session this way, so one agent turn with a tool call takes about six leases. Each lease records the owner's identity ([dead writer note](../bug-fix/2026-11-30-dead-writer-lock-owner-is-taken-over.md)), and on Linux that identity came from three awaited `readFile` calls and two awaited `readlink` calls on `/proc`. One awaited `readFile` opens, stats, reads, and closes in separate thread-pool operations, and each completion waits for the event loop. The reads themselves take microseconds, but in the measurement below these waits made up more than half of the time the per-write lease adds to an agent turn.
 
 ## Decision
 
@@ -28,12 +28,12 @@ The turns come from a reduced copy of the [native benchmark driver](../../../../
 
 **Hold the lease for as long as a worker session is open.** It removes the whole per-write cost, about 17 to 18 percent of a turn in the same measurement. If the control process then dies in a container that restarts in a new PID namespace, no contender can prove the holder gone, and every open session stays locked until an operator removes its lock file; a per-write lease leaves an orphan only for a write in progress. Control is also not told when a supervisor restarts or evicts a worker, so no event marks the end of the hold, and another process that writes the session between two turns would be refused.
 
-**Read the identity once per process.** It removes the remaining microseconds, but a process restored from a checkpoint keeps its memory and can have another start time or boot id. A cached identity would then name a dead owner in a live process's lock, and a contender could take the lock over. Reading again has no such case.
+**Read the identity once per process.** It removes the remaining microseconds, but a process restored from a checkpoint keeps its memory and can have another start time or boot id. A cached identity would then name a dead owner in a live process's lock, and a contender could take the lock over. Reading again keeps every lock acquired after the restore correct. A lock held across the checkpoint still names the old process in either design.
 
-**Also check and record the log revision through the append's own file handle.** It removes two further opens of the log for each write. A prototype measured 0.94 and 0.90 for the two turns, no better than this change alone, so the added handle ownership in the JSONL backend has no measured benefit.
+**Also check and record the log revision through the append's own file handle.** It removes two further opens of the log for each write. A prototype with this change and that one measured 0.94 and 0.90 for the two turns in the same rounds, no better than this change alone, so the added handle ownership in the JSONL backend has no measured benefit.
 
 ## Consequences
 
-- An acquisition blocks the event loop for the duration of five `/proc` reads instead of waiting through their thread-pool operations.
+- Each identity read blocks the event loop for five `/proc` reads, about 10 microseconds together, instead of waiting through their thread-pool operations. An uncontended acquisition reads the identity once; a contended attempt reads it again for each record it writes or judges.
 - Every `withFileLock` and `acquireFileLease` caller on Linux gets the shorter acquisition. macOS and Windows are unchanged, because they read no `/proc`.
 - The lease still costs the creation, check, and removal of the lock file and two revision checks for each write that no Session owns.
