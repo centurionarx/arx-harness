@@ -20,6 +20,7 @@ import type {
 } from '@arx-ai/arx-fs'
 import {
   CommandExitError,
+  ConnectionConfig,
   e2bControlEnvs,
   FileNotFoundError,
   FileType,
@@ -90,25 +91,44 @@ function commandOpts(signal: AbortSignal | undefined): { envs: Record<string, st
   return { envs: e2bControlEnvs(), ...signalOpts(signal) }
 }
 
+async function openRemote(
+  sandbox: Sandbox,
+  target: FsTarget,
+  signal: AbortSignal | undefined,
+): Promise<ReadableStream<Uint8Array>> {
+  // The pinned SDK's stream overload lies for empty files: content-length 0
+  // returns '' instead of a ReadableStream.
+  const read = await sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
+    ReadableStream<Uint8Array> | string
+  if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
+  // The SDK sends this read with the signal of a Request it then drops. Node
+  // links that signal to the caller's only weakly, so after a garbage
+  // collection an abort would not reach the transfer; the pipe holds the
+  // caller's signal itself.
+  return signal === undefined ? read : read.pipeThrough(new TransformStream(), { signal })
+}
+
 async function openReadStream(
   sandbox: Sandbox,
   target: FsTarget,
   signal: AbortSignal | undefined,
 ): Promise<ReadableStream<Uint8Array>> {
   try {
-    // The pinned SDK's stream overload lies for empty files: content-length 0
-    // returns '' instead of a ReadableStream.
-    const read = await sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
-      ReadableStream<Uint8Array> | string
-    if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
-    // The SDK sends this read with the signal of a Request it then drops. Node
-    // links that signal to the caller's only weakly, so after a garbage
-    // collection an abort would not reach the transfer; the pipe holds the
-    // caller's signal itself.
-    return signal === undefined ? read : read.pipeThrough(new TransformStream(), { signal })
+    return await openRemote(sandbox, target, signal)
   } catch (error: unknown) {
     throw mapError(error, 'read', target.displayPath, signal)
   }
+}
+
+/**
+ * Read one complete remote file. The SDK's own whole-read format loses an abort
+ * after a garbage collection as its stream does, so this drains the stream
+ * under the signal the SDK gives a whole read: the caller's, or its request
+ * timeout for the entire transfer.
+ */
+async function readWhole(sandbox: Sandbox, target: FsTarget, signal: AbortSignal | undefined): Promise<Uint8Array> {
+  const bounded = new ConnectionConfig().getSignal(undefined, signal)
+  return new Uint8Array(await new Response(await openRemote(sandbox, target, bounded)).arrayBuffer())
 }
 
 function entryType(entry: EntryInfo): FsInfo['type'] {
@@ -240,7 +260,7 @@ export class E2BFileSystem extends FileSystem {
     const sandbox = await this.ctx.e2b.getSandbox()
     await this.requireRegular(target, signal)
     try {
-      const bytes = await sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) })
+      const bytes = await readWhole(sandbox, target, signal)
       assertNotAborted(signal, 'read')
       return decodeText(bytes, target.displayPath, BINARY_SAMPLE_BYTES)
     } catch (error: unknown) {
@@ -490,7 +510,7 @@ export class E2BFileSystem extends FileSystem {
   private async readForDiff(target: FsTarget, signal?: AbortSignal): Promise<string | null> {
     try {
       const sandbox = await this.ctx.e2b.getSandbox()
-      const bytes = await sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) })
+      const bytes = await readWhole(sandbox, target, signal)
       assertNotAborted(signal, 'read')
       return normalizeLineEndings(decodeText(bytes, target.displayPath, bytes.length))
     } catch (error: unknown) {
@@ -502,7 +522,7 @@ export class E2BFileSystem extends FileSystem {
   private async readForEdit(target: FsTarget, signal?: AbortSignal): Promise<string> {
     try {
       const sandbox = await this.ctx.e2b.getSandbox()
-      const bytes = await sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) })
+      const bytes = await readWhole(sandbox, target, signal)
       assertNotAborted(signal, 'edit')
       return decodeText(bytes, target.displayPath, bytes.length)
     } catch (error: unknown) {

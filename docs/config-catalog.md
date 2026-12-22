@@ -618,7 +618,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
+Source: [`packages/e2b/e2b/src/index.ts:44`](../packages/e2b/e2b/src/index.ts)
 
 <a id="arx-aiarx-experimental-agent-team"></a>
 

@@ -9,7 +9,7 @@ import {
   type Sandbox,
 } from '@arx-ai/arx-e2b'
 import type E2BRuntime from '@arx-ai/arx-e2b'
-import { FsTargetKey, FsVersion } from '@arx-ai/arx-fs'
+import { FsTargetKey, FsVersion, type FsTarget } from '@arx-ai/arx-fs'
 import E2BFileSystem from '@arx-ai/arx-fs-e2b'
 import * as E2BFsInvariant from '../src/invariant.ts'
 import InvariantRegistry from '@arx-ai/arx-invariants'
@@ -40,7 +40,7 @@ class FakeRemote {
   readonly links: Array<{ from: string; to: string }> = []
   readonly removals: string[] = []
   readonly commands: string[] = []
-  readonly reads: Array<{ path: string; format: 'bytes' | 'stream' }> = []
+  readonly reads: Array<{ path: string; format: 'stream' }> = []
   streamChunks: Uint8Array[] | undefined
   streamKeepOpen = false
   readonly streamCancel = vi.fn()
@@ -156,7 +156,7 @@ class FakeRemote {
         }
         return this.info(path)
       },
-      read: async (path: string, options: { format: 'bytes' | 'stream'; signal?: AbortSignal }): Promise<Uint8Array | ReadableStream<Uint8Array> | string> => {
+      read: async (path: string, options: { format: 'stream'; signal?: AbortSignal }): Promise<ReadableStream<Uint8Array> | string> => {
         this.checkAbort(options)
         this.reads.push({ path, format: options.format })
         if (this.nextReadError !== undefined) {
@@ -165,7 +165,6 @@ class FakeRemote {
           throw error
         }
         const data = this.followed(path).node.data
-        if (options.format === 'bytes') return data.slice()
         // Pinned-SDK fidelity: a content-length-0 response returns '' even in stream format.
         if (data.length === 0 && this.streamChunks === undefined) return ''
         const chunks = this.streamChunks ?? [data.slice()]
@@ -518,6 +517,47 @@ describe('E2BFileSystem identity, metadata, and reads', () => {
     await expectCode(fs.stat(await fs.resolve('a'), AbortSignal.abort()), 'FS_ABORTED')
     remote.nextReadError = new DOMException('aborted', 'AbortError')
     await expectCode(fs.readText(await fs.resolve('a')), 'FS_ABORTED')
+  })
+
+  it.each<[string, (fs: E2BFileSystem, target: FsTarget, signal: AbortSignal) => Promise<unknown>]>([
+    ['readText', (fs, target, signal) => fs.readText(target, signal)],
+    ['readBytes', (fs, target, signal) => fs.readBytes(target, signal, 10)],
+    ['writeText', (fs, target, signal) => fs.writeText(target, 'b', undefined, signal)],
+    ['editText', (fs, target, signal) => fs.editText(target, { oldString: 'a', newString: 'b', replaceAll: false }, undefined, signal)],
+  ])('stops the remote read of %s when the SDK does not deliver the abort', async (_name, run) => {
+    const remote = new FakeRemote()
+    remote.file('/workspace/a', 'a')
+    remote.streamKeepOpen = true
+    const { fs } = await setup(remote)
+    const target = await fs.resolve('a')
+
+    const abort = new AbortController()
+    const pending = run(fs, target, abort.signal)
+    await vi.waitFor(() => { expect(remote.reads).toHaveLength(1) })
+    abort.abort()
+    await expectCode(pending, 'FS_ABORTED')
+    expect(remote.streamCancel).toHaveBeenCalledOnce()
+    expect(new TextDecoder().decode(remote.nodes.get('/workspace/a')?.data)).toBe('a')
+  })
+
+  it('ends a stalled whole read at the SDK request timeout', async () => {
+    const remote = new FakeRemote()
+    remote.file('/workspace/a', 'a')
+    remote.streamKeepOpen = true
+    const { fs } = await setup(remote)
+    const target = await fs.resolve('a')
+
+    const elapsed = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
+    try {
+      const pending = fs.readText(target)
+      await vi.waitFor(() => { expect(remote.reads).toHaveLength(1) })
+      elapsed.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      await expectCode(pending, 'FS_IO_ERROR')
+      expect(remote.streamCancel).toHaveBeenCalledOnce()
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('stops a streamed read when the SDK does not deliver the abort', async () => {

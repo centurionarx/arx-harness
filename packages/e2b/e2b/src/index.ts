@@ -12,6 +12,7 @@ import { FileType, Sandbox, SandboxNotFoundError } from 'e2b'
 
 export {
   CommandExitError,
+  ConnectionConfig,
   FileNotFoundError,
   FileType,
   Sandbox,
