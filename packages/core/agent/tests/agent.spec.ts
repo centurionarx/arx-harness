@@ -255,6 +255,43 @@ describe('AgentRegistry', () => {
     ])
   })
 
+  it('exposes unsettled creation work only for the exact live agent and only until it settles', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const first = Promise.withResolvers<undefined>()
+    const second = Promise.withResolvers<undefined>()
+    ctx.logger.warn = (() => {}) as typeof ctx.logger.warn
+    ctx.on('agent/created', async () => { await first.promise })
+    ctx.on('agent/created', () => {})
+    ctx.on('agent/created', async () => { await second.promise })
+
+    const agent = stubAgent('pending')
+    expect(ctx.agents.pendingCreation(agent)).toBeUndefined()
+    const dispose = ctx.agents.register(agent)
+    const pending = ctx.agents.pendingCreation(agent)
+    expect(pending).toBeInstanceOf(Promise)
+    expect(ctx.agents.pendingCreation(stubAgent('pending'))).toBeUndefined()
+
+    first.reject(new Error('install failed'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(ctx.agents.pendingCreation(agent)).toBe(pending)
+    second.resolve(undefined)
+    await expect(pending).resolves.toBeUndefined()
+    expect(ctx.agents.pendingCreation(agent)).toBeUndefined()
+    dispose()
+  })
+
+  it('reports no pending creation work when every listener is synchronous', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    ctx.on('agent/created', () => {})
+    ctx.on('agent/created', (() => null) as never)
+    ctx.on('agent/created', (() => ({ installed: true })) as never)
+    const agent = stubAgent('synchronous')
+    ctx.agents.register(agent)
+    expect(ctx.agents.pendingCreation(agent)).toBeUndefined()
+  })
+
   it('separates entry from announcement and stale/idempotent detach cannot remove a replacement', async () => {
     const ctx = new Context()
     await ctx.plugin(AgentRegistry)
