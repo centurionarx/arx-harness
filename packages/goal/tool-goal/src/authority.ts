@@ -21,6 +21,9 @@ export type GoalToolAuthority =
   | { readonly kind: 'direct-human' }
   | { readonly kind: 'goal-round'; readonly goal: GoalView }
 
+/** Refusal suffix naming the one case where a direct human turn lacks authority. */
+const AFTER_CLEAR = '; after a human clears a goal, only a human message received later in the turn counts'
+
 /** Throw one structured tool-policy failure. */
 function reject(message: string, code = 'GOAL_TOOL_AUTHORITY_REQUIRED'): never {
   throw new HarnessError(message, code)
@@ -93,8 +96,7 @@ function isMatchingGoalRound(execution: GoalToolExecution, goal: GoalView): bool
  */
 export function requireDirectHuman(ctx: Context, execution: GoalToolExecution): void {
   if (hasDirectHumanInput(ctx, execution)) return
-  reject('this goal operation requires a direct human turn on a top-level agent; '
-    + 'after a human clears the goal, it requires a newer human message')
+  reject(`this goal operation requires a direct human turn on a top-level agent${AFTER_CLEAR}`)
 }
 
 /**
@@ -109,5 +111,5 @@ export function completionAuthority(ctx: Context, execution: GoalToolExecution):
   if (goal !== undefined && isMatchingGoalRound(execution, goal)) {
     return { kind: 'goal-round', goal }
   }
-  return reject('complete and blocked require a direct human turn or the current goal round')
+  return reject(`complete and blocked require a direct human turn or the current goal round${AFTER_CLEAR}`)
 }
