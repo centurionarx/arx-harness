@@ -136,4 +136,14 @@ describe('broker cancellation and durable control projection', () => {
     await expect(h.ctx.projectStorage.append(authority, header.id, events)).rejects.toThrow('seq mismatch')
     expect((await h.ctx.sessionPersistence.readFrom(header.id, 0)).events).toEqual(events)
   })
+  it('keeps the index at the end of the log when a worker resends a batch that the log already continues', async () => {
+    const { h, authority, header } = await owned()
+    const events = oneTurnLog()
+    await h.ctx.projectStorage.executionAppend(authority, header.id, events)
+    expect(await h.ctx.projectStorage.executionAppend(authority, header.id, events.slice(0, 2)))
+      .toEqual({ sessionId: header.id, nextSeq: events.length })
+    const db = new DatabaseSync(h.index, { readOnly: true })
+    try { expect(db.prepare('SELECT next_seq FROM history WHERE session=?').get(header.id)?.next_seq).toBe(events.length) }
+    finally { db.close() }
+  })
 })
