@@ -330,6 +330,41 @@ describe('arx-workflow-worker-thread', () => {
       expect(result.error).toContain('"isolation" is deferred')
     })
 
+    it('a script error returns the message and script frames, and the host log keeps the complete stack', async () => {
+      const { ctx, parent } = await setup()
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => ctx.logger)
+      const result = await run(ctx, parent, scripted("function check() {\n  throw new Error('boom')\n}\ncheck()"))
+
+      expect(result).toMatchObject({ stopReason: 'error', value: null })
+      expect(result.error?.split('\n').slice(0, 3)).toEqual([
+        'Error: boom',
+        '    at check (workflow:test-flow:2:9)',
+        '    at workflow:test-flow:4:1',
+      ])
+      expect(result.error?.split('\n').slice(1).every(line => line.includes('workflow:test-flow:'))).toBe(true)
+
+      expect(warn).toHaveBeenCalledOnce()
+      const logged = String(warn.mock.calls[0]![0])
+      expect(logged).toContain('workflow "test-flow" failed: Error: boom')
+      // Engine frames name the source-mode bundle instead of repeating its text.
+      expect(logged).toContain('arx-workflow-worker.bundle.mjs')
+      expect(logged).not.toContain('data:text/javascript')
+    })
+
+    it('a child start failure reaches the script without host frames, and the host log keeps its stack', async () => {
+      const { ctx, parent, provider } = await setup({ manual: true, deferStart: true })
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => ctx.logger)
+      const handle = ctx.workflowEngine.start({ ...scripted("return await agent('p')"), parent })
+      await waitFor(() => { expect(provider.runs.length).toBe(1) })
+      provider.runs[0]!.rejectStart(new Error('provider down'))
+
+      const result = await handle.result
+      await handle.dispose()
+      expect(result.error).toBe('WorkflowError: agent() could not start a child: Error: Error: provider down')
+      const logged = warn.mock.calls.map(([message]) => String(message))
+      expect(logged[0]).toMatch(/child start failed: Error: provider down\n +at .*workflow-worker-thread\.spec\.ts/)
+    })
+
     it('rejects an unregistered configured provider before publishing a run', async () => {
       const { ctx, parent } = await setup({ config: { provider: 'nonexistent' } })
       let thrown: unknown
@@ -376,6 +411,7 @@ describe('arx-workflow-worker-thread', () => {
         ...scripted("try { await agent('p'); return 'unreachable' } catch (e) { return { code: e.code, message: e.message } }"),
         parent,
       })
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => ctx.logger)
       const worker = (handle as unknown as { worker: { postMessage(message: unknown): void } }).worker
       const post = vi.spyOn(worker, 'postMessage')
       const childMessageTypes = (): HostToWorkerType[] => post.mock.calls
@@ -391,8 +427,9 @@ describe('arx-workflow-worker-thread', () => {
       provider.runs[0]!.publish()
       const result = await handle.result
       expect(result.value).toMatchObject({ code: 'AGENT_RESULT' })
-      expect((result.value as { message: string }).message).toContain('backend failed before publication')
       expect(childMessageTypes()).toEqual([HostToWorkerType.ChildStarted, HostToWorkerType.ChildFailed])
+      expect((result.value as { message: string }).message).toBe('child agent run failed: Error: Error: backend failed before publication')
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/child result failed: Error: backend failed before publication\n +at /))
       expect(lifecycle).toEqual(['start', 'end:failed'])
       post.mockRestore()
       await handle.dispose()
@@ -1133,7 +1170,7 @@ describe('arx-workflow-worker-thread', () => {
 
       const result = await handle.result
       expect(result.stopReason).toBe('error')
-      expect(result.error).toContain('synthetic error-before-message')
+      expect(result.error).toBe('workflow worker failed: Error: synthetic error-before-message')
       expect(provider.runs).toHaveLength(0)
       expect(phases).toEqual([])
       await handle.dispose()

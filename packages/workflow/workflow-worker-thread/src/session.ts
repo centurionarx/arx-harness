@@ -15,7 +15,7 @@ import type { MessagePort } from 'node:worker_threads'
 import { assertNever } from '@arx-ai/arx-llm'
 import { HostToWorkerType, WorkerToHostType } from './protocol.ts'
 import type { HostToWorkerMessage, WorkerToHostPayloads } from './protocol.ts'
-import { renderThrown } from './realm.ts'
+import { renderFailure, renderThrown } from './realm.ts'
 import { WorkflowExecution } from './runtime.ts'
 import type { ExecutionObserver } from './runtime.ts'
 import type {
@@ -157,7 +157,10 @@ export async function runWorkerSession(port: MessagePort, init: WorkerInit): Pro
   try {
     execution = new WorkflowExecution(init.meta, init.body, init.args, init.limits, observer, children)
   } catch (error: unknown) {
-    post(WorkerToHostType.Result, { result: { value: null, stopReason: 'error', error: renderThrown(error), agentsStarted: 0 } })
+    post(WorkerToHostType.Result, {
+      result: { value: null, stopReason: 'error', error: renderFailure(error), agentsStarted: 0 },
+      diagnostic: renderThrown(error),
+    })
     return
   }
 
@@ -196,6 +199,5 @@ export async function runWorkerSession(port: MessagePort, init: WorkerInit): Pro
 
   post(WorkerToHostType.Ready, {})
   await gate.promise
-  const result = await execution.drive()
-  post(WorkerToHostType.Result, { result })
+  post(WorkerToHostType.Result, await execution.drive())
 }
