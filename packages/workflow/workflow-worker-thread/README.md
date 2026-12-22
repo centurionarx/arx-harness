@@ -4,20 +4,30 @@ This package implements `WorkflowEngine` with one Node worker thread per run. Th
 
 The package root exports the default engine plugin and its `Config`; the worker protocol, runtime, and session modules stay private to the implementation. The operational `./worker` entry remains the engine's spawn target.
 
-The split has one primary purpose: a synchronous script loop cannot block the harness event loop, and a script that ignores cancellation can be terminated with its worker. It is not a security sandbox.
+The worker keeps a synchronous script loop from blocking the harness event loop, and a script that ignores cancellation can be terminated with it. The worker is not a security sandbox; the file policy below supplies that part.
 
 ## Trust and isolation boundary
 
-Workflow scripts are model-written and have the same trust premise as the model's existing bash access. `node:vm` inside a worker is an API-shaping mechanism, not a security boundary: an escaped script can recover Node capabilities with the host process's privileges.
+Workflow scripts are model-written and have the same trust premise as the model's existing bash access. `node:vm` inside a worker limits which names a script sees; it is not a security boundary. A script that leaves its vm context has the authority of the process that holds the worker.
 
-The worker still provides useful containment:
+That process follows the parent session's file policy, which the engine reads from `ctx.sandboxPolicy` once, when the run starts:
+
+| Policy | Where the script runs |
+|---|---|
+| `read-only`, `workspace-write` | A worker inside a child process that `ctx.sandbox` confines, the same barrier as a shell command of that session ([`ConfinedWorker`](../../sandbox/sandbox/README.md#confined-workers)). |
+| `danger-full-access` | A worker thread of the harness process. |
+| no `ctx.sandboxPolicy` in the composition | A worker thread of the harness process. |
+
+Under a confined policy the engine never falls back to a thread. `start()` throws `SANDBOX_UNAVAILABLE` when the sandbox or subprocess service is missing or no backend is usable, and the run settles as `error` with the same message when the runner cannot start the process.
+
+The confined process has the limits of a confined shell command. The policy governs file writes. It does not prevent the script from reading files, using the network, or starting other programs, which inherit the barrier. Programs that the script leaves running in its process tree stop with the run.
+
+In every mode:
 
 - Script CPU work and synchronous spins stay off the host event loop.
-- `worker.terminate()` gives disposal a real final stop.
-- The worker starts with an empty environment and none of the host's loader flags, so ambient credentials do not cross through `process.env`.
-- Host/worker messages use structured-clone data, with plain-JSON validation at the script boundary.
-
-A genuinely untrusted-script sandbox would require a different engine behind the same workflow seam.
+- `terminate()` gives disposal a real final stop.
+- The worker starts with an empty environment and none of the host's loader flags. The confined process receives only the variables that its runner and Node need to start.
+- A script that leaves its vm context can send any message to the host. The host validates each message, starts at most `maxTotalAgents` children and at most `maxConcurrentAgents` at a time, and accepts one `agent-start` per child it published. A message that the engine's own runtime never sends ends the run as `error`.
 
 ## Script contract
 
@@ -79,7 +89,8 @@ The host keeps a ledger of forwarded child starts. A graceful worker supplies th
 | `maxTotalAgents` | `1000` | Total `agent()` calls in one run. |
 | `maxItemsPerCall` | `4096` | Items accepted by one `parallel()` or `pipeline()` call. |
 | `syncTimeoutMs` | `5000` | VM timeout for the script's initial synchronous slice. |
-| `disposeGraceMs` | `5000` | Bound before force-settlement/termination and for public disposal. |
+| `disposeGraceMs` | `5000` | Bound before force-settlement/termination and for public disposal; also the time between the polite and the forced stop of a confined process. |
+| `maxMessageBytes` | `67108864` | Longest message accepted from a confined worker; a longer one ends the run as `error`. |
 
 An owning consumer may set `WorkflowStartRequest.subagentProvider` and `WorkflowStartRequest.maxTotalAgents` for one run. These are engine-level policy, not script hooks or model-facing options; the ordinary `workflow` tool leaves both unset. A per-run total-child cap may lower but never raise the configured `maxTotalAgents` ceiling.
 
@@ -103,7 +114,7 @@ Independent of the parent request cache and of sibling children. Each child can 
 
 #### What the model sees
 
-Through [`arx-tool-workflow`](../tool-workflow/README.md), success exposes only the materialized final JSON value and child count in that consumer's wrapper. This engine supplies stable errors including `workflow script does not parse: <error>`, `invalid meta: <violations>`, `agent() requires a non-empty prompt string`, `agent() could not start a child: <error>`, `child agent run failed: <error>`, and its exact `parallel()`, `pipeline()`, `phase()`, option, schema, and JSON-boundary validation messages. Intermediate child outputs are available to the script but not the parent model.
+Through [`arx-tool-workflow`](../tool-workflow/README.md), success exposes only the materialized final JSON value and child count in that consumer's wrapper. This engine supplies stable errors including `workflow script does not parse: <error>`, `invalid meta: <violations>`, `agent() requires a non-empty prompt string`, `agent() could not start a child: <error>`, `child agent run failed: <error>`, the [confinement error](../../sandbox/sandbox/README.md#model-experience), `workflow worker broke the engine protocol: <detail>`, and its exact `parallel()`, `pipeline()`, `phase()`, option, schema, and JSON-boundary validation messages. Intermediate child outputs are available to the script but not the parent model.
 
 #### Token effect
 
@@ -115,8 +126,8 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 ## Known Limitations and Deferred Work
 
-- **The worker/vm is not a security boundary** — model-written code can escape `node:vm` and reach the worker's process authority; a hostile-code deployment needs a separate-process or container engine.
-- **One worker thread is paid per run** — there is no pool, warm runtime, or cross-run script cache.
+- **The barrier covers file writes only** — a script that leaves `node:vm` can still read files, use the network, and start programs in every mode; under `danger-full-access`, or without `ctx.sandboxPolicy`, it also has the harness process's memory and authority. Hostile code needs an isolated environment.
+- **One worker is paid per run** — there is no pool, warm runtime, or cross-run script cache; a confined run also pays for one process.
 - **No ambient timers, filesystem, or network are injected, but escaped code can still reach Node** — the missing globals are portability API, not containment.
 - **Termination can only report host-observed starts** — `agentsStarted` excludes worker-side calls still queued behind concurrency when a forced termination makes them unknowable.
 - **Cross-realm errors fail `instanceof Error` inside scripts** — workflow authors must branch on stable fields such as `name` and `code`.

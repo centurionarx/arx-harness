@@ -1,0 +1,28 @@
+# Temporary: removed before review. Runs the confinement cases on the native Windows and macOS runners.
+name: tmp confinement probe
+
+on:
+  push:
+    branches: [claude/project-thread-hkb9en]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run packages/sandbox/sandbox/tests/confined-worker.spec.ts packages/workflow/workflow-worker-thread/tests
+        env:
+          NO_COLOR: 1

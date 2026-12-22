@@ -3,23 +3,26 @@
  * cancellation-grace expiry owns settlement and closes message admission.
  * Pending starts share one abort signal; published children share idempotent
  * cleanup, and quiescence waits for both while synthesizing any missing end events.
+ *
+ * The script can forge any worker message, so the host validates each one and repeats the checks that
+ * the worker-side runtime makes. A message that the runtime never sends ends the run as an error.
  * @module @arx-ai/arx-workflow-worker-thread/host
  */
 
-import { Worker } from 'node:worker_threads'
 import type { Context } from '@arx-ai/cordis'
 import type { Agent } from '@arx-ai/arx-agent'
 import { assertNever } from '@arx-ai/arx-llm'
 import { snapshotJsonValue } from '@arx-ai/arx-session'
+import { SandboxUnavailableError } from '@arx-ai/arx-sandbox'
+import type { WorkerHandle } from '@arx-ai/arx-sandbox'
 import type SubagentRuntime from '@arx-ai/arx-subagent'
 import type { SubagentRun } from '@arx-ai/arx-subagent'
-import type { WorkflowAgentEndInfo, WorkflowAgentInfo, WorkflowMeta, WorkflowResult, WorkflowRun, WorkflowRunId } from '@arx-ai/arx-workflow'
-import type { WorkerEntry } from './entry.ts'
+import type { WorkflowAgentInfo, WorkflowAgentOutcome, WorkflowMeta, WorkflowResult, WorkflowRun, WorkflowRunId } from '@arx-ai/arx-workflow'
 import { renderThrown } from './realm.ts'
 import type { ExecutionObserver } from './runtime.ts'
-import { HostToWorkerType, WorkerToHostType } from './protocol.ts'
-import type { HostToWorkerPayloads, WorkerToHostMessage } from './protocol.ts'
-import type { ChildResult, ChildStartRequest, WorkerInit } from './types.ts'
+import { HostToWorkerType, WorkerToHostType, parseWorkerMessage } from './protocol.ts'
+import type { HostToWorkerPayloads } from './protocol.ts'
+import type { ChildResult, ChildStartRequest, WorkerLimits } from './types.ts'
 
 /** One published child and its shared quiescent-disposal transaction. */
 interface ChildRecord {
@@ -47,11 +50,14 @@ export class WorkerRun implements WorkflowRun {
   private workerDeathObserved = false
   private cancelReason: string | undefined
   private graceTimer: NodeJS.Timeout | undefined
-  private readonly worker: Worker
   /** Set on `exit`: the thread is gone, so posting has nowhere to go. */
   private workerGone = false
   /** Accepted `child-start` messages — the terminate-path `agentsStarted` (see module doc). */
   private hostStarted = 0
+  /** Largest callId received; the runtime counts up, so a repeated id is a violation. */
+  private lastCallId = 0
+  /** Published children whose `agent-start` has not arrived; each permits one start event. */
+  private readonly unreportedChildren = new Set<string>()
   /** Published children by callId; an entry leaves only after disposal settles. */
   private readonly children = new Map<number, ChildRecord>()
   /** Provider starts that have not yet fulfilled or rejected. */
@@ -72,23 +78,18 @@ export class WorkerRun implements WorkflowRun {
     readonly id: WorkflowRunId,
     readonly meta: WorkflowMeta,
     private readonly parent: Agent,
-    entry: WorkerEntry,
-    init: WorkerInit,
+    private readonly worker: WorkerHandle,
+    private readonly limits: WorkerLimits,
     private readonly provider: string,
     private readonly disposeGraceMs: number,
     private readonly observer: ExecutionObserver,
     signal: AbortSignal | undefined,
   ) {
     this.result = new Promise<WorkflowResult>((resolve) => { this.settleResolve = resolve })
-    // workerData rides the structured clone: args are plain JSON by the seam
-    // contract, so the clone is total and doubles as the caller-isolation
-    // copy (a clone failure throws loud out of start()). The worker gets no
-    // ambient environment and none of the host's loader flags.
-    this.worker = new Worker(entry, { workerData: init, env: {}, execArgv: [] })
-    this.worker.on('message', (message: WorkerToHostMessage) => { this.onMessage(message) })
-    this.worker.on('error', (error) => { this.onWorkerDeath(`workflow worker failed: ${renderThrown(error)}`, false) })
-    /* v8 ignore next -- messageerror: not constructible from the engine's own protocol (every payload is JSON data) */
-    this.worker.on('messageerror', (error) => { this.onWorkerDeath(`workflow worker message failed to deserialize: ${renderThrown(error)}`, false) })
+    this.worker.on('message', (message) => { this.onMessage(message) })
+    this.worker.on('error', (error) => {
+      this.onWorkerDeath(error instanceof SandboxUnavailableError ? error.message : `workflow worker failed: ${renderThrown(error)}`, false)
+    })
     this.worker.on('exit', (code) => {
       this.workerGone = true
       this.onWorkerDeath(`workflow worker exited before the run settled (exit code ${code})`, true)
@@ -203,12 +204,23 @@ export class WorkerRun implements WorkflowRun {
     }
   }
 
-  private onMessage(message: WorkerToHostMessage): void {
+  /** End the run because the worker sent something the engine's runtime never sends. */
+  private onViolation(detail: string): void {
+    this.onWorkerDeath(`workflow worker broke the engine protocol: ${detail}`, false)
+    void this.worker.terminate()
+  }
+
+  private onMessage(received: unknown): void {
     // Node may emit `error`, then deliver an already-queued `message`, then
     // emit `exit`. The first death signal is the host's logical delivery
     // barrier: nothing arriving afterward may create a child, narrate after
     // workflow/end, or compete with the chosen outcome.
     if (this.workerDeathObserved) return
+    const message = parseWorkerMessage(received)
+    if (message === undefined) {
+      this.onViolation('invalid message')
+      return
+    }
     switch (message.type) {
       case WorkerToHostType.Ready:
         this.post(HostToWorkerType.Go, {})
@@ -225,6 +237,10 @@ export class WorkerRun implements WorkflowRun {
         if (this.cancelReason === undefined) this.observer.log(message.message)
         break
       case WorkerToHostType.AgentStart:
+        if (!this.unreportedChildren.delete(message.info.childId) || this.liveAgents.has(message.info.seq)) {
+          this.onViolation('agent start without a new child')
+          return
+        }
         this.liveAgents.set(message.info.seq, message.info)
         this.observer.agentStart(message.info)
         break
@@ -233,7 +249,7 @@ export class WorkerRun implements WorkflowRun {
         // agent-end with outcome 'cancelled'. The gate (with the termination
         // paths' synthesis) is what makes the one-pair-per-started-child
         // contract hold on every stop path.
-        this.endAgent(message.info)
+        this.endAgent(message.info.seq, message.info.outcome)
         break
       case WorkerToHostType.ChildStart:
         this.onChildStart(message.callId, message.request)
@@ -265,12 +281,22 @@ export class WorkerRun implements WorkflowRun {
   }
 
   private onChildStart(callId: number, request: ChildStartRequest): void {
+    if (callId <= this.lastCallId) {
+      this.onViolation('repeated child call')
+      return
+    }
+    this.lastCallId = callId
     const initialFailure = this.childAdmissionFailure()
     if (initialFailure !== undefined) {
       // Refuse after a terminal boundary: a child must never start on an
       // already-aborted signal (a provider subscribing only to future abort
       // events would never observe it).
       this.post(HostToWorkerType.ChildStartError, { callId, rendered: initialFailure.rendered })
+      return
+    }
+    if (this.hostStarted >= this.limits.maxTotalAgents
+      || this.pendingStarts.size + this.children.size >= this.limits.maxConcurrentAgents) {
+      this.onViolation('agent limit exceeded')
       return
     }
     this.hostStarted += 1
@@ -322,6 +348,7 @@ export class WorkerRun implements WorkflowRun {
 
     const record: ChildRecord = { run }
     this.children.set(callId, record)
+    this.unreportedChildren.add(run.id)
     // Attach result forwarding before publishing the child handle. Because the
     // callback itself runs in a later microtask, ChildStarted is still posted
     // first even for an already-settled scripted provider.
@@ -493,12 +520,15 @@ export class WorkerRun implements WorkflowRun {
    * unpaired in the ledger, so every forwarded `workflow/agent-start` gets
    * EXACTLY one `workflow/agent-end` — the worker's own report where it can
    * speak, a host-synthesized one where it cannot ({@link endStrandedAgents}).
-   * @param end - the settlement to emit (worker-reported or synthesized).
+   * The identity comes from the recorded start, not from the end message.
+   * @param seq - sequence number of the reported start.
+   * @param outcome - the settlement to emit (worker-reported or synthesized).
    */
-  private endAgent(end: WorkflowAgentEndInfo): void {
-    /* v8 ignore next -- a real end still in flight across the grace force-settle: not orderable in-process */
-    if (!this.liveAgents.delete(end.seq)) return
-    this.observer.agentEnd(end)
+  private endAgent(seq: number, outcome: WorkflowAgentOutcome): void {
+    const info = this.liveAgents.get(seq)
+    if (info === undefined) return
+    this.liveAgents.delete(seq)
+    this.observer.agentEnd({ ...info, outcome })
   }
 
   /**
@@ -514,9 +544,7 @@ export class WorkerRun implements WorkflowRun {
    * The ledger preserves exactly-once pairing in both orders.
    */
   private endStrandedAgents(): void {
-    for (const info of [...this.liveAgents.values()]) {
-      this.endAgent({ ...info, outcome: 'cancelled' })
-    }
+    for (const seq of [...this.liveAgents.keys()]) this.endAgent(seq, 'cancelled')
   }
 
   private cancelledResult(agentsStarted: number): WorkflowResult {

@@ -33,6 +33,15 @@
       "path": "../../subagent/subagent"
     },
     {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
       "path": "../../core/tools"
     },
     {

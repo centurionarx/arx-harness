@@ -1,6 +1,6 @@
 # @arx-ai/arx-sandbox
 
-Process-sandbox Service Definition. Owns the `ctx.sandbox` service contract ([`SandboxProvider`](src/index.ts)) and the confinement vocabulary the harness shares: `SandboxMode` (`read-only` / `workspace-write` / `danger-full-access`, file effects only), `SandboxEnforcement` (`full` / `partial`, per kernel ABI), `SandboxExecutionPolicy` (the complete per-call mode + workspace root), `SandboxPolicy` (its confined subset), and the fail-closed `SANDBOX_UNAVAILABLE` error. As the Service Definition role of the [capability-seam split](../../../.agents/notes/implemented/architecture/2026-06-13-capability-seams.md), it depends only on cordis (+ the harness error base), never on a backend.
+Process-sandbox Service Definition. Owns the `ctx.sandbox` service contract ([`SandboxProvider`](src/index.ts)) and the confinement vocabulary the harness shares: `SandboxMode` (`read-only` / `workspace-write` / `danger-full-access`, file effects only), `SandboxEnforcement` (`full` / `partial`, per kernel ABI), `SandboxExecutionPolicy` (the complete per-call mode + workspace root), `SandboxPolicy` (its confined subset), and the fail-closed `SANDBOX_UNAVAILABLE` error. As the Service Definition role of the [capability-seam split](../../../.agents/notes/implemented/architecture/2026-06-13-capability-seams.md), it depends only on cordis, the harness error base, and the `ctx.subprocess` service types, never on a backend.
 
 The contract in one line: `ctx.sandbox.confine(argv, policy)` returns the argv to spawn INSTEAD of your own — wrapped so the process (and everything it spawns) runs confined — plus the selected backend's enforcement completeness, denial dialect (`denialSignatures`), and structured runner-failure evidence (`runnerFailureRules`); when no backend is usable it throws rather than passing the argv through unconfined. The [core type catalog](../../../docs/subsystems/sandbox.md#wrapped-argv-and-classification-dialects) owns the exact classifier shape.
 
@@ -8,7 +8,17 @@ Policy rides the call, not the provider: two consumers may confine under differe
 
 **Same-world confinement only.** A backend shares the host's filesystem and kernel (`bwrap`, Landlock, Seatbelt); `workspaceRoot` names the filesystem-canonical real host directory. Workspace identity is resolved before lexical normalization, so a valid cwd containing `symlink/..` grants the directory where `chdir` actually lands rather than an unrelated lexical parent. Containers, microVMs, and remote executors are NOT backends of this seam — they replace the Service Providers for whole capability seams (`ctx.shell`, `ctx.fs`) as environment-coherent groups. The boundary and its rationale: [the sandbox Agent Note](../../../.agents/notes/implemented/feature/2026-07-06-sandbox.md).
 
-Implementations: [`@arx-ai/arx-sandbox-local`](../sandbox-local/) (Linux: `bwrap`, else the per-platform Landlock launcher; macOS: `sandbox-exec`/Seatbelt). Consumers: [`@arx-ai/arx-bash-sandbox`](../../shell/bash-sandbox/) (wraps `['bash', '-c', command]`).
+Implementations: [`@arx-ai/arx-sandbox-local`](../sandbox-local/) (Linux: `bwrap`, else the per-platform Landlock launcher; macOS: `sandbox-exec`/Seatbelt). Consumers: [`@arx-ai/arx-bash-sandbox`](../../shell/bash-sandbox/) (wraps `['bash', '-c', command]`) and [`@arx-ai/arx-workflow-worker-thread`](../../workflow/workflow-worker-thread/) (through `ConfinedWorker`).
+
+## Confined workers
+
+A worker thread shares its process's file access, so an engine that runs model-written code in a worker needs another process to apply a file policy. [`ConfinedWorker`](src/confined-worker.ts) starts Node under `ctx.sandbox`, runs the engine's unchanged worker entry in a thread of that child, and offers the `Worker` members that both locations share (`WorkerHandle`). The child runs `./confined-worker-relay`, which copies messages between the worker and JSON lines on stdin and stdout; the Windows runner passes only the three standard handles, so no other channel is available.
+
+- The child is not trusted. Lines are bounded by `maxMessageBytes`, lines that are not frames are dropped, and `message` delivers `unknown`: the consumer validates it.
+- `confine()` throws when no backend is usable. A runner that exits before the relay answers emits `error` with a `SandboxUnavailableError` that carries the runner's diagnostics. There is no unconfined fallback.
+- The child starts in the policy's workspace root and receives only the environment variables that a runner and Node need to start. The worker itself sees an empty environment.
+- `exit` stops every program left in the child's process tree. The child exits when its host closes stdin.
+- `workerData` and messages are JSON values, not structured clones: `-0`, `undefined` members, and non-JSON types are not preserved.
 
 ## Model Experience
 

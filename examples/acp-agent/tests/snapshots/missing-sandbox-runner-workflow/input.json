@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "op": "initialize" },
+    { "op": "newSession" },
+    { "op": "prompt", "text": "Run a workflow whose script is exactly: return 1. Then reply with exactly WORKFLOW_REFUSED and stop." }
+  ]
+}

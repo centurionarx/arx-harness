@@ -1,0 +1,207 @@
+/**
+ * Behavior of {@link ConfinedWorker} over real child processes. A pass-through provider stands in for
+ * the kernel barrier, so these tests run on every host; `arx-workflow-worker-thread` proves the
+ * barrier itself with the real provider.
+ */
+
+import { spawn } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@arx-ai/cordis'
+import { ConfinedWorker, SandboxUnavailableError, confinedWorkerRelayPath } from '@arx-ai/arx-sandbox'
+import type { ConfinedArgv, ConfinedWorkerSpec, SandboxPolicy } from '@arx-ai/arx-sandbox'
+import { SandboxProvider } from '@arx-ai/arx-sandbox'
+import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
+
+vi.setConfig({ testTimeout: 30_000 })
+
+type Wrap = (argv: readonly string[]) => string[]
+
+class FakeSandbox extends SandboxProvider {
+  wrap: Wrap = argv => [...argv]
+  readonly calls: { argv: readonly string[]; policy: SandboxPolicy }[] = []
+
+  confine(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
+    this.calls.push({ argv, policy })
+    return { argv: this.wrap(argv), enforcement: 'full', denialSignatures: [], runnerFailureRules: [] }
+  }
+}
+
+const entry = (body: string): URL =>
+  new URL(`data:text/javascript,${encodeURIComponent(`import { parentPort, workerData } from 'node:worker_threads'\n${body}`)}`)
+
+const ECHO = 'parentPort.on("message", message => parentPort.postMessage({ message, workerData, env: process.env }))'
+
+let ctx: Context
+let sandbox: FakeSandbox
+let workspace: string
+const workers: ConfinedWorker[] = []
+
+beforeEach(async () => {
+  ctx = new Context()
+  await ctx.plugin(FakeSandbox)
+  await ctx.plugin(LocalSubprocessRuntime)
+  sandbox = ctx.sandbox as FakeSandbox
+  workspace = realpathSync(mkdtempSync(join(tmpdir(), 'arx-confined-worker-')))
+})
+
+afterEach(async () => {
+  await Promise.all(workers.splice(0).map(worker => worker.terminate()))
+  await ctx.fiber.dispose()
+  vi.unstubAllEnvs()
+  rmSync(workspace, { recursive: true, force: true })
+})
+
+function start(body: string, over: Partial<ConfinedWorkerSpec> = {}) {
+  const worker = new ConfinedWorker({
+    sandbox,
+    subprocess: ctx.subprocess,
+    policy: { mode: 'read-only', workspaceRoot: workspace },
+    entry: entry(body),
+    workerData: null,
+    graceMs: 1000,
+    maxMessageBytes: 8 * 1024 * 1024,
+    ...over,
+  })
+  workers.push(worker)
+  const messages: unknown[] = []
+  const errors: unknown[] = []
+  worker.on('message', (message) => { messages.push(message) })
+  worker.on('error', (error) => { errors.push(error) })
+  const exit = new Promise<number>((resolve) => { worker.on('exit', resolve) })
+  return { worker, messages, errors, exit }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    // Signal 0 only fails when the process is gone.
+    return false
+  }
+}
+
+describe('ConfinedWorker', () => {
+  it('exchanges workerData and messages with the entry, which sees no environment', async () => {
+    const { worker, messages, errors, exit } = start(ECHO, { workerData: { prompt: 'line\u2028separator' } })
+    const large = 'x'.repeat(2_000_000)
+    worker.postMessage('a\u2028b\u2029c\nd')
+    worker.postMessage(large)
+    await vi.waitFor(() => { expect(messages).toHaveLength(2) }, 20_000)
+    expect(messages).toEqual([
+      { message: 'a\u2028b\u2029c\nd', workerData: { prompt: 'line\u2028separator' }, env: {} },
+      { message: large, workerData: { prompt: 'line\u2028separator' }, env: {} },
+    ])
+    await worker.terminate()
+    await exit
+    expect(errors).toEqual([])
+  })
+
+  it('wraps the relay under the given policy and starts it in the workspace with a minimal environment', async () => {
+    vi.stubEnv('NODE_OPTIONS', '--no-warnings')
+    vi.stubEnv('HARMLESS_SETTING', 'value')
+    const spawned = vi.spyOn(ctx.subprocess, 'spawn')
+    const { exit } = start('')
+    expect(await exit).toBe(0)
+    expect(sandbox.calls).toEqual([{
+      argv: [process.execPath, confinedWorkerRelayPath],
+      policy: { mode: 'read-only', workspaceRoot: workspace },
+    }])
+    const spec = spawned.mock.calls[0]![0]
+    expect(spec.cwd).toBe(workspace)
+    expect(Object.values(spec.env!).every(value => value === undefined)).toBe(true)
+    expect(Object.keys(spec.env!)).toEqual(expect.arrayContaining(['NODE_OPTIONS', 'HARMLESS_SETTING']))
+    expect(Object.keys(spec.env!).map(key => key.toUpperCase())).not.toContain('PATH')
+  })
+
+  it('reports an uncaught worker error with the worker stack, then the exit code', async () => {
+    const { errors, exit } = start('parentPort.postMessage(1); throw new Error("boom in worker")')
+    expect(await exit).toBe(1)
+    expect(errors).toHaveLength(1)
+    expect((errors[0] as Error).stack).toMatch(/^Error: boom in worker\n {4}at data:text/)
+  })
+
+  it('refuses when the runner exits before the relay starts, and carries its diagnostics', async () => {
+    sandbox.wrap = () => [process.execPath, '-e', 'console.error("runner: no barrier"); process.exit(9)']
+    const { worker, messages, errors, exit } = start(ECHO)
+    // Nothing reads this message, so the write fails; the exit is what the consumer must see.
+    worker.postMessage('x'.repeat(2_000_000))
+    expect(await exit).toBe(9)
+    expect(messages).toEqual([])
+    expect(errors).toEqual([expect.any(SandboxUnavailableError)])
+    expect((errors[0] as Error).message).toContain('exit code 9: runner: no barrier')
+  })
+
+  it('refuses when the runner cannot be spawned or dies without diagnostics', async () => {
+    sandbox.wrap = () => [join(workspace, 'missing-runner')]
+    const missing = start(ECHO)
+    expect(await missing.exit).toBe(1)
+    expect(missing.errors).toEqual([expect.any(SandboxUnavailableError)])
+    expect((missing.errors[0] as Error).message).toContain('ENOENT')
+
+    sandbox.wrap = () => [process.execPath, '-e', 'process.kill(process.pid, "SIGKILL")']
+    const killed = start(ECHO)
+    expect(await killed.exit).toBe(1)
+    expect(killed.errors).toEqual([expect.any(SandboxUnavailableError)])
+  })
+
+  it('ignores output that is not a frame, including a partial line before one', async () => {
+    const { messages, errors, exit } = start(`
+      const { writeSync } = process.getBuiltinModule('node:fs')
+      writeSync(1, 'plain text\\n42\\nnull\\n{"other":1}\\nno newline')
+      console.log('worker stdout')
+      parentPort.postMessage('kept')
+    `)
+    expect(await exit).toBe(0)
+    expect(messages).toEqual(['kept'])
+    expect(errors).toEqual([])
+  })
+
+  it('stops a worker whose message is longer than the limit', async () => {
+    const { messages, errors, exit } = start(`
+      parentPort.postMessage('small')
+      parentPort.postMessage('x'.repeat(100_000))
+      parentPort.on('message', () => {})
+    `, { maxMessageBytes: 50_000 })
+    await exit
+    expect(messages).toEqual(['small'])
+    expect(errors).toEqual([new Error('confined worker sent a message over 50000 bytes')])
+  })
+
+  it('delivers nothing after terminate(), also from a listener', async () => {
+    const { worker, messages, errors, exit } = start(`
+      process.getBuiltinModule('node:fs').writeSync(1, '{"message":1}\\n{"message":2}\\n')
+      parentPort.on('message', () => {})
+    `)
+    worker.on('message', () => { void worker.terminate() })
+    await exit
+    expect(messages).toEqual([1])
+    expect(errors).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('stops programs that the worker left running', async () => {
+    const { messages, exit } = start(`
+      const { spawn } = process.getBuiltinModule('node:child_process')
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+      parentPort.postMessage(child.pid)
+      child.unref()
+    `)
+    expect(await exit).toBe(0)
+    const pid = messages[0] as number
+    await vi.waitFor(() => { expect(isAlive(pid)).toBe(false) }, 10_000)
+  })
+})
+
+describe('the relay', () => {
+  it('exits when its host closes stdin, even while the worker spins', async () => {
+    const relay = spawn(process.execPath, [confinedWorkerRelayPath], { stdio: ['pipe', 'pipe', 'ignore'] })
+    const exit = new Promise<number | null>((resolve) => { relay.on('exit', resolve) })
+    relay.stdin.write(`${JSON.stringify({ entry: entry('parentPort.postMessage(1); for (;;);').href, workerData: null })}\n`)
+    await new Promise((resolve) => { relay.stdout.once('data', resolve) })
+    relay.stdin.end()
+    expect(await exit).toBe(0)
+  })
+})

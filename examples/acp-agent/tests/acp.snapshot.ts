@@ -352,6 +352,20 @@ const SCENARIOS: Scenario[] = [
     },
     posixOnly: true,
   },
+  // The same missing runner refuses a workflow: its script must not fall back to
+  // a thread of the unconfined host.
+  {
+    name: 'missing-sandbox-runner-workflow',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'sandbox',
+    configPath: PARTIAL_LANDLOCK_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
   { name: 'todo-write', hasModelTurn: true, recorded: true },
   {
     name: 'skill-load',

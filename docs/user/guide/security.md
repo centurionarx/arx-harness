@@ -47,4 +47,6 @@ These controls are deployment responsibilities, not features enabled by a harnes
 
 Choose the narrowest filesystem policy that permits the task, review requested permission changes, and install only trusted plugins and presets. [Sandbox modes](../../../packages/sandbox/sandbox/README.md#known-limitations-and-deferred-work) describe file effects; they do not promise network isolation or credential isolation. Use an independently isolated environment when those restrictions are required.
 
+The `workflow` and `ralph` tools run a script in a program of its own. In the read-only and workspace-write modes that program is under the same barrier as a shell command, and the script does not run when the barrier is unavailable. The barrier prevents changes to files that the mode does not permit. It does not prevent a command or a script from reading your files or using the network. On Windows the barrier is partial. Under full access there is no barrier, and a script can do everything the harness can do.
+
 Store credentials through the configured credential provider rather than in prompts or repository files. Protect the harness home directory and backups with operating-system access controls. Secret fields being hidden in settings responses does not prevent a trusted plugin or an authorized tool from using credentials available to the process.
