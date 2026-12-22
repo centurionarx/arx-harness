@@ -31,6 +31,7 @@ updates:
       # The pin matches the exact version @earendil-works/pi-ai depends on, so one copy
       # is installed. Move it together with pi-ai.
       - dependency-name: "@anthropic-ai/sdk"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     labels:
       - "kind/dependency"
       - "area/infra"
