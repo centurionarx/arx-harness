@@ -96,25 +96,17 @@ describe('asynchronous agent/created contributions', () => {
     expect(adapter.requests).toHaveLength(0)
   })
 
-  it('keep the waiting prompt queued when a cancellation keeps the inbox', async () => {
-    const { ctx, adapter } = await harness(2)
-    const release = Promise.withResolvers<undefined>()
-    ctx.on('agent/created', async ({ agent }) => {
-      await release.promise
-      contribute(agent)
-    })
-    const { agent } = await ctx.agents.create({ sessionId: SessionId('stopped'), agentOptions: ROUTE })
+  it('do not hold a turn that was cancelled while it claimed its input', async () => {
+    const { ctx, adapter } = await harness(1)
+    ctx.on('agent/created', () => new Promise<void>(() => {}))
+    ctx.on('agent/inbox/claimed', ({ agent }) => { agent.cancel({ kind: 'user' }) })
+    const { agent } = await ctx.agents.create({ sessionId: SessionId('claimed'), agentOptions: ROUTE })
 
-    agent.followup(createUserMessage({ content: userText('first'), source: { kind: 'user' } }))
-    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    agent.followup(createUserMessage({ content: userText('hi'), source: { kind: 'user' } }))
     await agent.whenIdle()
-    expect(agent.inbox.nextTurn.map(message => message.content)).toEqual([userText('first')])
 
-    release.resolve(undefined)
-    agent.followup(createUserMessage({ content: userText('second'), source: { kind: 'user' } }))
-    await agent.whenIdle()
-    expect(adapter.requests.map(request => request.messages.at(-1)?.content))
-      .toEqual([userText('first'), userText('second')])
-    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['late_tool'])
+    expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason)
+      .toEqual({ kind: 'aborted', reason: { kind: 'user' } })
+    expect(adapter.requests).toHaveLength(0)
   })
 })
