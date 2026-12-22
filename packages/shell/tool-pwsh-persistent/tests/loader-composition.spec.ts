@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
 import Loader from '@arx-ai/cordis-plugin-loader'
 import Include from '@arx-ai/cordis-plugin-include'
@@ -91,11 +91,10 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
       '  config:',
       '    shellDialect: pwsh',
       '    pollIntervalMs: 10',
-      '    exactProbeAfterMs: 20',
-      '    idleSilenceMs: 300',
-      '    handoffGraceMs: 300',
+      // Past the send bound: only the prompt or silence settles, as on Windows.
+      '    exactProbeAfterMs: 60000',
       '    scrollbackLines: 20000',
-      '    timeoutMs: 8000',
+      '    timeoutMs: 30000',
       '    disposeGraceMs: 500',
       "- name: '@arx-ai/arx-tool-pwsh-persistent'",
       '  config:',
@@ -145,6 +144,28 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     const observed = text(await execute('observe', 'Write-Output "cwd=$PWD keep=$env:KEEP"'))
     expect(observed).toContain(`cwd=${join(root, 'nested')} keep=loader`)
     expect(observed).not.toContain('ARX_PERSISTENT_PWSH')
+
+    // The default silence bound (3 s) is in force, so a send that waited for
+    // it settles as inferred_idle; only the backend's prompt settles sooner.
+    const waitReasons: string[] = []
+    const startSend = context.terminals.startSend.bind(context.terminals)
+    const sends = vi.spyOn(context.terminals, 'startSend').mockImplementation((...args) => {
+      const operation = startSend(...args)
+      void operation.done.then(result => waitReasons.push(result.waitReason), () => {})
+      return operation
+    })
+    expect(text(await execute('prompt-ready', 'Write-Output ready'))).toBe('ready')
+    expect(waitReasons.at(-1)).toBe('stdin_read')
+    sends.mockRestore()
+
+    // `break` outside a loop ends the submitted line before the END marker.
+    expect(text(await execute('no-end-marker', 'Write-Output before; break'))).toBe('before')
+
+    const forged = text(await execute(
+      'forged-prompt',
+      '[Console]::Write([char]27 + "]133;D;0" + [char]7 + "arx> "); Start-Sleep 1; Write-Output after',
+    ))
+    expect(forged).toMatch(/after$/)
 
     const multiline = text(await execute(
       'multiline',

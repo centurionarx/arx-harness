@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import type { Agent } from '@arx-ai/arx-agent'
-import type { TerminalReadResult, TerminalSendResult, TerminalSessionId } from '@arx-ai/arx-terminal'
+import type { TerminalReadResult, TerminalSessionId } from '@arx-ai/arx-terminal'
 import { deadline, timeoutOf } from '@arx-ai/arx-timeout'
 import { defineTool } from '@arx-ai/arx-tools'
 
@@ -17,7 +17,7 @@ import { defineTool } from '@arx-ai/arx-tools'
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with Select-String in order to find the line numbers of what you are looking for.</NOTE>'
 const LOST_PREFIX_MESSAGE = '<response clipped><NOTE>The beginning of this command output was dropped by the terminal scrollback limit. The following text is the earliest retained output.</NOTE>\n'
 const SHELL_RESET_MESSAGE = 'The persistent pwsh shell was reset; the next pwsh call starts from the workspace with a fresh current directory and environment.'
-const SHELL_PROMPT = '__ARX_PERSISTENT_PWSH_PROMPT__ '
+const PROMPT_LINE_PREFIX = '__ARX_PERSISTENT_PWSH_PROMPT_'
 const TIMEOUT_CODE = 'PERSISTENT_PWSH_TIMEOUT'
 // One page is enough to find a just-emitted completion marker; the full
 // scrollback is assembled only when a command settles or needs partial output.
@@ -34,8 +34,11 @@ interface ResolvedConfig {
 }
 
 interface CommandMarkers {
+  nonce: string
   start: string
   end: string
+  /** Line the prompt function prints before the first prompt after this command; see {@link PWSH_PROMPT_SETUP}. */
+  prompt: string
 }
 
 interface RetainedOutput {
@@ -64,8 +67,10 @@ function maybeTruncate(content: string, maxOutputChars: number, incomplete = fal
 function markers(): CommandMarkers {
   const nonce = randomUUID()
   return {
+    nonce,
     start: `__ARX_PERSISTENT_PWSH_START_${nonce}__`,
     end: `__ARX_PERSISTENT_PWSH_END_${nonce}:`,
+    prompt: `${PROMPT_LINE_PREFIX}${nonce}__`,
   }
 }
 
@@ -95,15 +100,13 @@ function wrapCommand(command: string, marker: CommandMarkers): string {
   // regex needs digits immediately after it and the echo continues with
   // quote characters.
   const body = quoteForPwsh(command)
-  return `Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
+  return `$global:__arxNonce = '${marker.nonce}'; Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
 }
 
-function stripPrompt(text: string): string {
-  let result = text.replace(/\r?\n$/, '')
-  while (result.endsWith(SHELL_PROMPT)) {
-    result = result.slice(0, -SHELL_PROMPT.length)
-  }
-  return result.endsWith('\n') ? result.slice(0, -1) : result
+/** Drop the shell's prompt, its marker line, and the line break before them from the end of partial output. */
+function stripPrompt(text: string, marker: CommandMarkers): string {
+  const prompt = text.lastIndexOf(marker.prompt)
+  return (prompt < 0 ? text : text.slice(0, prompt)).replace(/\r?\n$/, '')
 }
 
 function commandOutput(
@@ -130,10 +133,16 @@ function commandOutput(
   }
 }
 
-function promptCompleted(result: TerminalSendResult): boolean {
-  return result.viewport.endsWith(SHELL_PROMPT)
-    || result.viewport.endsWith(`${SHELL_PROMPT}\r\n`)
-    || result.viewport.endsWith(`${SHELL_PROMPT}\n`)
+/**
+ * Whether the shell returned to its prompt after this command: the output ends
+ * with this command's prompt line and one unterminated line after it. A
+ * command that prints prompt text cannot match, because only the installed
+ * prompt function prints the line, and a command that calls `prompt` itself
+ * ends the returned text with a line break.
+ */
+function promptReturned(text: string, marker: CommandMarkers): boolean {
+  const prompt = text.lastIndexOf(marker.prompt)
+  return prompt >= 0 && /^\r?\n[^\n]+$/.test(text.slice(prompt + marker.prompt.length))
 }
 
 function partialOutput(
@@ -146,7 +155,7 @@ function partialOutput(
   const startMarker = snapshot.text.lastIndexOf(marker.start)
   if (startMarker >= 0) {
     return {
-      text: stripPrompt(snapshot.text.slice(startMarker + marker.start.length).replace(/^\r?\n/, '')),
+      text: stripPrompt(snapshot.text.slice(startMarker + marker.start.length).replace(/^\r?\n/, ''), marker),
       incomplete: false,
     }
   }
@@ -157,7 +166,7 @@ function partialOutput(
   const fallbackEnd = afterStart.lastIndexOf(marker.end)
   const beforeEnd = fallbackEnd < 0 ? afterStart : afterStart.slice(0, fallbackEnd)
   return {
-    text: stripPrompt(beforeEnd.replaceAll(SHELL_PROMPT, '').replaceAll(wrapper, '')),
+    text: stripPrompt(beforeEnd.replaceAll(wrapper, ''), marker),
     incomplete: fallbackTruncated || fallbackStart < 0,
   }
 }
@@ -253,13 +262,13 @@ async function respondToSessionExit(
 }
 
 /**
- * The pwsh prompt function that overrides the backend bootstrap value with
- * this tool's own prompt. `[char]27`/`[char]7` build the OSC bytes at runtime
- * because raw ESC characters in submitted input are unreliable under
- * PSReadLine.
+ * Wraps the backend's own prompt function so that every prompt first prints a
+ * line naming the latest command. The backend's marker and prompt text stay
+ * unchanged after that line, because its readiness check compares them
+ * exactly; replacing the prompt text would leave only its silence bound.
  */
 const PWSH_PROMPT_SETUP =
-  "function prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); '" + SHELL_PROMPT + "' }"
+  `$global:__arxPrompt = $function:prompt; function prompt { Write-Host "${PROMPT_LINE_PREFIX}\${global:__arxNonce}__"; & $global:__arxPrompt }`
 
 function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShells {
   const pending = new WeakMap<Agent, Promise<TerminalSessionId>>()
@@ -406,7 +415,7 @@ async function executeCommand(
         ctx, shells, owner, id, result.sessionStatus, marker, wrapped, fallback, fallbackTruncated, config,
       )
     }
-    if (promptCompleted(result)) {
+    if (promptReturned(latest.text, marker)) {
       const snapshot = retainedScrollback(ctx, owner, id, latest)
       return renderCaptured(
         partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
