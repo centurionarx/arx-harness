@@ -236,7 +236,7 @@ async function localIdentity(): Promise<LockIdentity> {
   const bootTime = Math.round(Date.now() / 1000 - uptime())
   const machine = { pid: process.pid, host: hostname(), platform: process.platform, bootTime, windowsStart: null }
   /* v8 ignore next -- the Linux peer reads /proc; linux-identity.ts is measured on the Linux lane. */
-  if (process.platform === 'linux') return { ...machine, ...await linuxIdentity() }
+  if (process.platform === 'linux') return { ...machine, ...linuxIdentity() }
   if (process.platform === 'win32') return { ...machine, ...NO_LINUX_IDENTITY, windowsStart: await processStartWin32(process.pid) ?? null }
   return { ...machine, ...NO_LINUX_IDENTITY }
 }

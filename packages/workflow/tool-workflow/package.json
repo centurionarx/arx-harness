@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-workflow",
   "description": "Model-facing workflow tool: run a JavaScript orchestration script over ctx.workflowEngine",
-  "version": "1.0.144",
+  "version": "1.0.145",
   "publishConfig": {
     "access": "public"
   },
