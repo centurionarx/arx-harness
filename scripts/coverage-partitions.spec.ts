@@ -91,7 +91,7 @@ describe('coverage partition timeout', () => {
   })
 
   it('lets the lane raise an explicit timeout and never lower it', () => {
-    expect(laneTimeoutAtLeast(30_000, undefined)).toBe(30_000)
+    expect(laneTimeoutAtLeast(30_000, '')).toBe(30_000)
     expect(laneTimeoutAtLeast(30_000, '15000')).toBe(30_000)
     expect(laneTimeoutAtLeast(30_000, '60000')).toBe(60_000)
     expect(() => laneTimeoutAtLeast(30_000, '30s'))

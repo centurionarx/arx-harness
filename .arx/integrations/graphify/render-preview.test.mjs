@@ -98,6 +98,12 @@ test('a host without the pinned Chromium launches the newest installed revision 
     { headless: true, executablePath: join(chromium.browsers, 'chromium-1243', 'chrome-host', 'chrome') }]);
 });
 
+test('a host without the headless shell prefers the pinned full Chromium over a newer one', async (t) => {
+  const chromium = launcher(t, [['chromium-1228', 'chrome'], ['chromium-1243', 'chrome']]);
+  await launchChromium(chromium, {});
+  assert.equal(chromium.launches.at(-1).executablePath, chromium.executablePath());
+});
+
 test('an installed Chromium that fails to start is not replaced by another revision', async (t) => {
   const chromium = launcher(t, [['chromium-1243', 'chrome']], 'browserType.launch: Target page, context or browser has been closed');
   await assert.rejects(launchChromium(chromium, {}), /has been closed/);

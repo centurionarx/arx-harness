@@ -1156,6 +1156,30 @@ describe('ChatView', () => {
     expect(scroller.scrollTop).toBe(900)
   })
 
+  it('releases follow for a reader scroll while an opening pane changes the scrollport width', () => {
+    let notify: (() => void) | undefined
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        notify = () => { callback([], this as unknown as ResizeObserver) }
+      }
+
+      observe = vi.fn()
+      disconnect = vi.fn()
+    })
+    const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    installScrollMetrics(scroller, 816, 444)
+    let clientWidth = 900
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => clientWidth })
+    act(() => { notify?.() })
+
+    clientWidth = 880
+    readerScroll(scroller, 100)
+    expect(scroller.scrollTop).toBe(100)
+    expect(view.getByLabelText('Back to bottom')).toBeTruthy()
+  })
+
   it('keeps the follow state when a scrollport resize moves the position, and attributes the next scroll again', () => {
     let notify: (() => void) | undefined
     vi.stubGlobal('ResizeObserver', class {

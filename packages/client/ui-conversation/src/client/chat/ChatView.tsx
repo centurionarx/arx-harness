@@ -29,11 +29,6 @@ function scrollerOf(from: HTMLElement): HTMLElement {
   return (from.closest('[data-conversation-scroll]')) ?? from
 }
 
-/** Scrollport viewport size as one comparable value. */
-function sizeOf(scrollport: HTMLElement): string {
-  return `${scrollport.clientWidth}x${scrollport.clientHeight}`
-}
-
 interface PagingAnchor {
   /** Stable node/call identity, independent of boundary-spanning group keys. */
   key: string
@@ -228,8 +223,8 @@ export function ChatView({
   const [atBottom, setAtBottom] = useState(true)
   /** Last position delivered or written on the main thread. */
   const observedTopRef = useRef(0)
-  /** Scrollport size at the last resize observation; null until one is delivered. */
-  const observedSizeRef = useRef<string | null>(null)
+  /** Scrollport height at the last resize observation; null until one is delivered. */
+  const observedHeightRef = useRef<number | null>(null)
   /** Paging anchor: semantic row/position at click, updated by reader scrolls
    * while the request is pending and restored after the prepend lands. */
   const anchorRef = useRef<PagingAnchor | null>(null)
@@ -350,11 +345,13 @@ export function ChatView({
     // Browser shrink-clamps land exactly on the floor min and delayed
     // programmatic deliveries land on the ledger itself, so both preserve
     // the current ownership state. So does a scroll that arrives with a new
-    // scrollport size: the browser delivers scrolls before resize observations,
-    // and a resize can clamp the position against an intermediate layout whose
-    // floor differs from both the ledger and the final floor.
+    // scrollport height: the browser delivers scrolls before resize observations,
+    // and a height change moves the floor after a clamp against the old one, so
+    // the position matches neither the ledger nor the final floor. A width
+    // change does not count, because opening a pane animates the width and the
+    // reader can scroll meanwhile.
     const floor = Math.max(0, el.scrollHeight - el.clientHeight)
-    const resized = observedSizeRef.current !== null && observedSizeRef.current !== sizeOf(el)
+    const resized = observedHeightRef.current !== null && observedHeightRef.current !== el.clientHeight
     const movedByReader = !resized && Math.abs(el.scrollTop - Math.min(observedTopRef.current, floor)) > 0.5
     const isAtBottom = movedByReader
       ? floor - el.scrollTop <= FOLLOW_THRESHOLD + 1
@@ -416,7 +413,7 @@ export function ChatView({
     const scrollport = scrollerOf(local)
     const composer = scrollport.querySelector<HTMLElement>('[data-composer-seat]')
     const observer = new ResizeObserver(() => {
-      observedSizeRef.current = sizeOf(scrollport)
+      observedHeightRef.current = scrollport.clientHeight
       followRef.current?.()
     })
     observer.observe(scrollport)

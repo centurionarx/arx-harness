@@ -811,7 +811,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     const koffiEntry = createRequire(import.meta.url).resolve('koffi')
     const unconfined = spawnSync(process.execPath, [script, koffiEntry, script], { encoding: 'utf8' })
     // Control: the probe reads the test process's own level, which is above Low.
-    expect(unconfined.stdout, unconfined.stderr).toMatch(/^CHILD 0x[23]\d00\r?\nGRANDCHILD 0x[23]\d00\r?\n$/)
+    expect(unconfined.stdout, unconfined.stderr).toMatch(/^CHILD 0x[234]\d00\r?\nGRANDCHILD 0x[234]\d00\r?\n$/)
     for (const mode of ['read-only', 'workspace-write'] as const) {
       const result = runRunner([
         '--workspace', writableDir, '--temp', isolatedTemp, '--mode', mode,

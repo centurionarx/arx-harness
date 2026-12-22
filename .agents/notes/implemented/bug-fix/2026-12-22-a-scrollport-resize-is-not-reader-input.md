@@ -10,18 +10,19 @@ The transcript was at 372 of 372. A message row re-wrapped and lost 24 px, so th
 
 ## Decision
 
-ChatView records the scrollport's client size in its `ResizeObserver` callback, and the observer now also observes the scrollport. A scroll event that arrives while the client size differs from the recorded one belongs to the resize, so it preserves the current ownership state. The browser delivers scroll events before resize observations in a rendering update, so the recorded size is still the old one at exactly those events. The observer callback that follows records the new size and moves a pinned transcript to its floor.
+ChatView records the scrollport's client height in its `ResizeObserver` callback, and the observer now also observes the scrollport. A scroll event that arrives while the client height differs from the recorded one belongs to the resize, so it preserves the current ownership state. The browser delivers scroll events before resize observations in a rendering update, so the recorded height is still the old one at exactly those events. The observer callback that follows records the new height and moves a pinned transcript to its floor.
 
 ## Alternatives considered
 
+- **Compare the width as well.** Opening or closing a pane animates the width for 0.3 s, so every scroll event in that time would belong to a resize, and a wheel turn or a PageUp made meanwhile would be lost. The misread position comes from a floor that a height change moves.
 - **Compare the position with every floor seen since the last delivery.** The intermediate floor of 348 is never visible to the component: it exists only inside one layout pass of the browser.
 - **Release follow only when overflow remains.** It hides the button at the final size but leaves the transcript unpinned, so the next streamed row does not follow.
 - **Wait longer in the scenario.** The state does not recover, because no scroll event follows; a longer wait fails later.
 
 ## Consequences
 
-A reader's own scroll that shares a rendering update with a resize does not release follow; the next scroll event does. Reflows that shrink and regrow the content without a scrollport size change keep the accepted behavior of the ledger note.
+A reader's own scroll that shares a rendering update with a height change does not release follow; the next scroll event at a settled height does. While the height changes on every frame, as when a mobile keyboard slides in, a pinned transcript keeps following. Reflows that shrink and regrow the content without a height change keep the accepted behavior of the ledger note.
 
 ## Verification
 
-A unit case in [chat-view.client.spec.tsx](../../../../packages/client/ui-conversation/tests/chat-view.client.spec.tsx) delivers the recorded positions with a changed client size, and fails against the previous attribution. It also proves that the next scroll event at the settled size is attributed to the reader again. Under the load that produced 9 failures in 48 runs, the scenario passed 53 of 53 runs with the change. The [browser scenario](../../../../apps/web/tests/question-composer.e2e.ts) now asserts after each resize that the transcript is at its floor without the button. The overlap of the two layouts within one update cannot be forced from the browser test, so the unit case is the deterministic regression.
+A unit case in [chat-view.client.spec.tsx](../../../../packages/client/ui-conversation/tests/chat-view.client.spec.tsx) delivers the recorded positions with a changed client height, and fails against the previous attribution. It also proves that the next scroll event at the settled height is attributed to the reader again. A second case proves that a reader scroll during a width change releases follow. Under the load that produced 9 failures in 48 runs, the scenario passed 53 of 53 runs with the change. The [browser scenario](../../../../apps/web/tests/question-composer.e2e.ts) now asserts after each resize that the transcript is at its floor without the button. The overlap of the two layouts within one update cannot be forced from the browser test, so the unit case is the deterministic regression.

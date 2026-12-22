@@ -2,7 +2,7 @@
  * Generate a static community-graph poster and embed it as a CSS-only fallback in Graphify HTML.
  * Run from the repository root after cluster-only: node .arx/integrations/graphify/render-preview.mjs
  * Uses the existing apps/web Playwright dependency and browser; changes no GUI security policy.
- * A host without the Chromium revision Playwright pins renders with the newest installed revision.
+ * A host without the headless browser Playwright pins renders with an installed full Chromium.
  * The preview strips scripts and image src attributes, but its CSP permits data-image CSS backgrounds.
  * ARX_GRAPHIFY_TIMEOUT_SCALE multiplies the asset-download, browser-launch, and page bounds, including the page default.
  */
@@ -64,11 +64,13 @@ export function withStaticPreview(html, jpegBase64, counts) {
     .replace("network.once('stabilizationIterationsDone'", "container.classList.remove('graphify-static-preview');\nnetwork.once('stabilizationIterationsDone'");
 }
 
-/** Find another installed revision of the Chromium that Playwright pins.
+/** Find an installed full Chromium: the pinned revision, or else the newest one.
+ * A headless launch needs Playwright's separate headless shell, which can be absent while either is installed.
  * @param {string} pinned Playwright's executable path, inside a browsers directory entry named chromium-<revision>.
- * @returns {string | undefined} The same executable of the newest installed revision, or undefined when none exists.
+ * @returns {string | undefined} The executable to launch, or undefined when no revision is installed.
  */
 export function installedChromium(pinned) {
+  if (existsSync(pinned)) return pinned;
   const match = /^(.*[\\/])chromium-\d+([\\/].+)$/.exec(pinned);
   if (match === null || !existsSync(match[1])) return undefined;
   return readdirSync(match[1])
@@ -79,8 +81,8 @@ export function installedChromium(pinned) {
     .find(path => existsSync(path));
 }
 
-/** Launch the pinned Chromium, or another installed revision when the host lacks the pinned one.
- * Only a missing executable selects another revision: an installed browser that fails to start still rejects.
+/** Launch Playwright's pinned headless browser, or an installed full Chromium when the host lacks it.
+ * Only a missing executable selects another browser: an installed browser that fails to start still rejects.
  * @param {import('playwright').BrowserType} chromium Playwright's Chromium launcher.
  * @param {import('playwright').LaunchOptions} options Launch options for either revision.
  * @returns {Promise<import('playwright').Browser>} The running browser; rejects when no revision is installed.

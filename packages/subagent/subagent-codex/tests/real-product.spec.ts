@@ -47,10 +47,13 @@ const fixtures: ResponsesFixture[] = []
 const contexts: Context[] = []
 
 afterEach(async () => {
-  await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
-  await Promise.all(fixtures.splice(0).map(fixture => fixture.close()))
-  for (const root of roots.splice(0)) {
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  try {
+    await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+    await Promise.all(fixtures.splice(0).map(fixture => fixture.close()))
+  } finally {
+    for (const root of roots.splice(0)) {
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
   }
 })
 
