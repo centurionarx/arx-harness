@@ -1,13 +1,18 @@
 import { Context, Service } from '@arx-ai/cordis'
-import { mkdtemp, readFile, rm, realpath } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, realpath, writeFile } from 'node:fs/promises'
 import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { writeFileAtomic } from '@arx-ai/arx-atomic-write'
 import Journal from '../src/index.ts'
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return { ...actual, lstat: vi.fn(actual.lstat), open: vi.fn(actual.open) }
+})
+vi.mock('@arx-ai/arx-atomic-write', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@arx-ai/arx-atomic-write')>()
+  return { ...actual, writeFileAtomic: vi.fn(actual.writeFileAtomic) }
 })
 let ctx: Context | undefined, root: string | undefined
 afterEach(async () => { vi.restoreAllMocks(); await ctx?.fiber.dispose(); ctx = undefined; if (root !== undefined)
@@ -29,11 +34,16 @@ async function direct(path: string, initialize: boolean) {
   }
 }
 describe('native authority I/O failure boundaries', () => {
-  it('supports minimal direct configuration and the platform-specific directory flush branch without a fake journal', async () => {
+  it('supports minimal direct configuration and publishes the watermark through the retried replacement on win32', async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-minimal-')))
     const path = join(root, 'authority')
     ctx = await direct(path, true)
-    // Only the publication runs as win32: on another platform the startup access check would read a Windows ACL.
+    // Only the publication runs as win32: on another platform the startup access check would read a Windows ACL,
+    // and the replacement would load a Windows DLL, so a plain write stands in for it there.
+    const replace = vi.mocked(writeFileAtomic)
+    replace.mockClear()
+    if (process.platform !== 'win32')
+      replace.mockImplementationOnce((path, content, { mode }) => writeFile(path, content, { mode }))
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     Object.defineProperty(process, 'platform', { value: 'win32' })
     try {
@@ -42,6 +52,7 @@ describe('native authority I/O failure boundaries', () => {
     finally {
       Object.defineProperty(process, 'platform', platform)
     }
+    expect(replace.mock.calls).toEqual([[join(path, 'watermark.json'), expect.stringContaining('"sequence":1') as string, { mode: 0o600 }]])
     await ctx.fiber.dispose()
     ctx = undefined
     ctx = await direct(path, false)
