@@ -198,12 +198,16 @@ describe('llm-pi-ai real dormant composition', () => {
 
     // A write that leaves the broken route unchanged is accepted, and the
     // route keeps serving its last serviceable profile.
+    errors.length = 0
     await ctx.settings.mutate(settingsNamespace('llm-pi-ai'), [
       { op: 'set', path: ['providers', 'openai', 'displayName'], value: 'OpenAI' },
     ])
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
     const third = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(third.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.headers[2]?.authorization).toBe('Bearer key-from-store')
+    expect(errors.at(-1)).toContain('keeps its last serviceable profile')
+    expect(errors.at(-1)).toContain('retired-model')
 
     // The next document is resolved as stored: the route it no longer names
     // loses its last serviceable profile.
