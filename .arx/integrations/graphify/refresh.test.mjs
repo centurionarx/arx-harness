@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,7 +76,7 @@ test('the live smoke and the poster scale every time bound they set', () => {
     assert.doesNotMatch(text.replace(/bound\(\d[\d_]*, scale\)/g, ''), /\b\d+_000\b/, file);
   }
   const preview = readFileSync(new URL('./render-preview.mjs', import.meta.url), 'utf8');
-  assert.match(preview, /chromium\.launch\(\{ headless: true, timeout: bound\(\d[\d_]*, scale\) \}\)/);
+  assert.match(preview, /launchChromium\(chromium, \{ headless: true, timeout: bound\(\d[\d_]*, scale\) \}\)/);
   assert.match(preview, /page\.setDefaultTimeout\(bound\(\d[\d_]*, scale\)\)/);
 });
 
@@ -95,7 +95,14 @@ test('missing repository prerequisites remove stale success and release lock', t
 test('missing Python cannot retain stale success', t => {
   const cwd = temporary(t);
   prerequisites(cwd);
-  assert.match(launch(cwd, resolve(cwd, 'missing-python')), /missing-python/);
+  assert.match(launch(cwd, resolve(cwd, 'missing-python')), /Missing Graphify Python: .*missing-python; create it with section 2 of docs\/cookbook\/project-analysis-integrations\.md/);
+});
+
+test('missing workspace dependencies name the install command', t => {
+  const cwd = temporary(t);
+  prerequisites(cwd);
+  unlinkSync(resolve(cwd, 'packages/mcp/mcp-client/node_modules'));
+  assert.match(launch(cwd, process.execPath), /Missing workspace dependencies; run: pnpm install/);
 });
 
 test('a real failed subprocess is not reported as a successful refresh', t => {

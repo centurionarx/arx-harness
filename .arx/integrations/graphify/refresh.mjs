@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +59,17 @@ export function bound(milliseconds, scale) {
   return Math.round(milliseconds * scale);
 }
 
+/** Require the local installs a refresh uses, naming the command that creates a missing one.
+ * @param {string} root Repository root.
+ * @param {string} python Interpreter of the Graphify environment.
+ * @returns {void} Throws when the workspace dependencies or the interpreter is missing.
+ */
+function requireInstalls(root, python) {
+  try { createRequire(resolve(root, 'packages/mcp/mcp-client/package.json')).resolve('@modelcontextprotocol/sdk/client/index.js'); }
+  catch (error) { throw new Error('Missing workspace dependencies; run: pnpm install', { cause: error }); }
+  assert(existsSync(python), 'Missing Graphify Python: ' + python + '; create it with section 2 of docs/cookbook/project-analysis-integrations.md');
+}
+
 /** Refresh all artifacts from cwd; publish success only after live counts and required outputs pass.
  * @returns {void} Throws on missing prerequisites, lock contention, or any failed subprocess/output.
  */
@@ -85,8 +96,7 @@ export function refresh() {
     for (const path of ['AGENTS.md', 'packages/mcp/mcp-client/package.json', '.arx/integrations/graphify/check.mjs', '.arx/integrations/graphify/render-preview.mjs']) {
       assert(statSync(resolve(root, path)).isFile(), 'Missing prerequisite: ' + path);
     }
-    assert(statSync(python).isFile(), 'Missing Graphify Python: ' + python);
-    createRequire(resolve(root, 'packages/mcp/mcp-client/package.json')).resolve('@modelcontextprotocol/sdk/client/index.js');
+    requireInstalls(root, python);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD/i.test(key)));
     Object.assign(env, { GRAPHIFY_OUT: out, GRAPHIFY_QUERY_LOG_DISABLE: '1', PYTHONDONTWRITEBYTECODE: '1' });
     const run = (command, args, timeout) => {
