@@ -196,7 +196,7 @@ describe.skipIf(!await barrierUsable())('a script that leaves its vm context, un
       answer: await agent('still works'),
       outside: attempt(() => fs.writeFileSync(args.outside, 'attack')),
       existing: attempt(() => fs.writeFileSync(args.existing, 'attack')),
-      program: spawnSync(proc.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], "attack")', args.program]).status,
+      program: spawnSync(proc.execPath, ['-e', 'require("fs").writeFileSync(process.argv[1], "attack")', args.program], { stdio: 'ignore' }).status,
       inside: attempt(() => fs.writeFileSync(args.inside, 'allowed')),
     }`
 
@@ -211,11 +211,12 @@ describe.skipIf(!await barrierUsable())('a script that leaves its vm context, un
     writeFileSync(args.existing, 'original')
     const result = await run(parent, ATTACK, args)
     const denied = expect.stringMatching(/^(?:EROFS|EACCES|EPERM)$/) as string
+    expect(result.error).toBeUndefined()
     expect(result).toMatchObject({
       stopReason: 'completed',
       value: { answer: 'answer 1', outside: denied, existing: denied, inside: mode === 'read-only' ? denied : 'written' },
     })
-    expect((result.value as { program: number }).program).not.toBe(0)
+    expect((result.value as { program: number }).program).toBe(1)
     expect(existsSync(args.outside)).toBe(false)
     expect(existsSync(args.program)).toBe(false)
     expect(readFileSync(args.existing, 'utf8')).toBe('original')

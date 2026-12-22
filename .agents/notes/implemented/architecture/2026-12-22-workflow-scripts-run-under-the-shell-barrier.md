@@ -33,7 +33,7 @@ The barrier is the shell's. It governs file writes. It does not prevent reads, n
 
 One process per confined run. On a 4-core Linux host with Node 22, median time from start to a trivial result over 25 runs was 79 ms for the thread, 128 to 133 ms under bubblewrap, and 122 to 124 ms under Landlock.
 
-## Rejected alternatives
+## Alternatives considered
 
 **Node's permission model (`--permission`) instead of an OS barrier.** It binds one process and does not constrain the programs that the script starts.
 
