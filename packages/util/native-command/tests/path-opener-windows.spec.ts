@@ -28,12 +28,17 @@ it.skipIf(process.platform !== 'win32')('opens a .yaml document in Notepad with 
   const dir = mkdtempSync(join(tmpdir(), "arx o'reilly files-"))
   const file = join(dir, 'settings.yaml')
   writeFileSync(file, 'locale: {}\n')
-  const opened = async () => (await notepads(signal)).filter(({ CommandLine }) => CommandLine?.includes(`"${file}"`))
+  const opened = async (listing: AbortSignal) =>
+    (await notepads(listing)).filter(({ CommandLine }) => CommandLine?.includes(`"${file}"`))
   try {
     await openNativeTextFile(file, signal)
-    await expect.poll(opened, { timeout: 30_000, interval: 500 }).toHaveLength(1)
+    await expect.poll(() => opened(signal), { timeout: 30_000, interval: 500 }).toHaveLength(1)
   } finally {
-    for (const { ProcessId } of await opened()) process.kill(ProcessId)
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    // A timed-out test has already aborted its own signal.
+    try {
+      for (const { ProcessId } of await opened(AbortSignal.timeout(15_000))) process.kill(ProcessId)
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
   }
 }, 60_000)

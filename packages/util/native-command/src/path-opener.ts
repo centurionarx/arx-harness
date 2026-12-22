@@ -80,9 +80,12 @@ async function openInBrowser(
 /** Native path-open intent; macOS and Windows distinguish text editing from file association. */
 type PathOpenIntent = 'default' | 'text-editor'
 
-/** PowerShell single-quoted literal (doubles embedded quotes). */
+/**
+ * PowerShell single-quoted literal (doubles embedded quotes). PowerShell also
+ * ends the literal at U+2018 through U+201B, so those are doubled too.
+ */
 function powershellLiteral(path: string): string {
-  return `'${path.replace(/'/g, "''")}'`
+  return `'${path.replace(/['\u2018-\u201b]/g, '$&$&')}'`
 }
 
 /** Whether one environment marker is set to a non-empty value. */

@@ -97,6 +97,13 @@ describe('native path opener', () => {
     )
   })
 
+  it('doubles the typographic quotes that PowerShell reads as single quotes', async () => {
+    const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: '', stderr: '' }))
+    await openNativePath('C:\\\u2018a\u2019; b\u201a\u201b\u201c', signal(), { platform: 'win32', run })
+    expect(run.mock.calls[0]?.[1].at(-1))
+      .toBe("Invoke-Item -LiteralPath 'C:\\\u2018\u2018a\u2019\u2019; b\u201a\u201a\u201b\u201b\u201c'")
+  })
+
   it('opens text documents in Notepad on Windows without consulting the file association', async () => {
     const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: '', stderr: '' }))
     await openNativeTextFile("C:\\work\\o'reilly files\\settings.yaml", signal(), { platform: 'win32', run })
