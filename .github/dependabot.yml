@@ -25,6 +25,12 @@ updates:
       # @types/node tracks the oldest supported Node major in package.json engines.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # @vitejs/plugin-react 6 requires Vite 8; apps/web builds with Vite 6.
+      - dependency-name: "@vitejs/plugin-react"
+        versions: [">=6"]
+      # The pin matches the exact version @earendil-works/pi-ai depends on, so one copy
+      # is installed. Move it together with pi-ai.
+      - dependency-name: "@anthropic-ai/sdk"
     labels:
       - "kind/dependency"
       - "area/infra"
