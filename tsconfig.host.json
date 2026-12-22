@@ -21,6 +21,7 @@
     "apps/web/tests/scaffold.ts",
     "apps/web/tests/default-model.e2e.ts",
     "apps/web/tests/declared-reasoning.e2e.ts",
+    "apps/web/tests/model-command-popup.e2e.ts",
     "apps/web/tests/model-selection-during-open.e2e.ts",
     "apps/web/tests/auth-scaffold.ts",
     "apps/web/tests/auth-resume-before-list.e2e.ts",

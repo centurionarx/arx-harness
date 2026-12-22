@@ -1,0 +1,6 @@
+- textbox "Filter options":
+  - /placeholder: Search…
+- listbox "/model matches":
+  - option "DeepSeek-V4-Flash DeepSeek" [selected]:
+    - text: DeepSeek-V4-Flash DeepSeek
+    - img

@@ -5,9 +5,10 @@
  * inner search input takes focus, plain typing filters the loaded options
  * locally, Enter/↑↓ drive the filtered highlight (scrolled into view), Escape
  * dismisses back to the composer, and ←→ keep the search input's native
- * caret. Any pointer interaction outside the box dismisses (the click's own
- * target takes focus). Closed state renders null; the overlay slot stays
- * mounted. The card height clamps to the space above the composer.
+ * caret. Any pointer interaction outside the box, or focus moving out of it
+ * (Tab, Shift+Tab), dismisses and leaves focus on the new target. Closed state
+ * renders null; the overlay slot stays mounted. The card height clamps to the
+ * space above the composer.
  */
 import { useEffect, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
@@ -58,21 +59,33 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // pointer interaction dismisses —
   // capture phase so a click landing anywhere else (textarea included)
   // closes the shell before its own handlers run; that click's target then
-  // takes focus naturally, so no focusComposer here.
+  // takes focus naturally, so no focusComposer here. Escape listens on the
+  // document because a press on a row or on plain card text moves focus to the
+  // page body, where the card's own key handler no longer runs.
   useEffect(() => {
     if (!state.open || state.confirming !== null) return
     const onPointerDown = (ev: PointerEvent): void => {
       if (cardRef.current !== null && ev.target instanceof Node && cardRef.current.contains(ev.target)) return
       popup.dismiss()
     }
+    const onEscape = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape') return
+      ev.preventDefault()
+      popup.dismiss({ focusComposer: true })
+    }
     document.addEventListener('pointerdown', onPointerDown, true)
-    return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
+    document.addEventListener('keydown', onEscape)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onEscape)
+    }
   }, [state.open, state.confirming, popup])
 
-  // Focus the search input after it mounts (separate effect so the ref is populated).
+  // Focus the search input after it mounts (separate effect so the ref is populated), and again
+  // when a retry starts, because the focused retry button unmounts.
   useEffect(() => {
     if (state.open && state.confirming === null) searchRef.current?.focus()
-  }, [state.open, state.confirming])
+  }, [state.open, state.confirming, state.status])
 
   if (!state.open) return null
 
@@ -95,10 +108,6 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
         ev.preventDefault()
         void popup.select(state.active)
         return
-      case 'Escape':
-        ev.preventDefault()
-        popup.dismiss({ focusComposer: true })
-        return
       default:
     }
   }
@@ -112,6 +121,10 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           style={{ maxHeight }}
           aria-label={t('overlay.aria', { command: String(state.command) })}
           onKeyDown={onKeyDown}
+          onBlur={(ev) => {
+            // A null target is a window losing focus or a press on plain card content, not a move to another control.
+            if (ev.relatedTarget !== null && !ev.currentTarget.contains(ev.relatedTarget)) popup.dismiss()
+          }}
         >
           <input
             ref={searchRef}
