@@ -114,10 +114,10 @@ class TestPersistence extends SessionPersistence {
   }
 
 
-  async listSnapshots() {
-    return [...TestPersistence.entries.values()].map(entry => ({
-      header: structuredClone(entry.meta),
-      revision: SessionPersistenceRevision(`events:${entry.events.length}`),
+  async listSnapshots(signal?: AbortSignal) {
+    return (await this.list(signal)).map(meta => ({
+      header: meta,
+      revision: SessionPersistenceRevision(`events:${TestPersistence.entries.get(meta.id)?.events.length}`),
     }))
   }
 }
@@ -545,6 +545,101 @@ describe('session-query exact reads', () => {
     expect(TestPersistence.inspectCalls).toEqual([second.id, first.id])
     expect(TestPersistence.listSignals).toEqual([signal])
     expect(TestPersistence.inspectSignals).toEqual([signal, signal])
+  })
+
+  it('rereads a persisted title only after its log revision changes', async () => {
+    const changed = header('memo-title-changed', 1)
+    const steady = header('memo-title-steady', 2)
+    const untitled = header('memo-title-untitled', 3)
+    const removed = header('memo-title-removed', 4)
+    const titleEvent = (title: string, seq: number): SessionEvent => ({
+      type: 'session/title', seq, time: 10, data: { title, messageSeqs: [], source: { kind: 'fallback' } },
+    })
+    const removedEntry = { meta: removed, events: [titleEvent('Removed', 0)] }
+    TestPersistence.reset([
+      { meta: changed, events: [titleEvent('Before', 0)] },
+      { meta: steady, events: [titleEvent('Steady', 0)] },
+      { meta: untitled, events: [] },
+      removedEntry,
+    ])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    const ids = [changed.id, steady.id, untitled.id, removed.id]
+    const titles = async (): Promise<(string | undefined)[]> =>
+      (await ctx.sessionQuery.readTitleSnapshots(ids)).map(result =>
+        result.status === 'fulfilled' ? result.value.title?.title : result.status)
+
+    const first = await ctx.sessionQuery.readTitleSnapshots(ids)
+    expect(TestPersistence.inspectCalls).toEqual(ids)
+    // Results are detached: a caller cannot change what the next read returns.
+    for (const result of first) {
+      if (result.status === 'fulfilled') (result.value.session as { cwd?: string }).cwd = '/changed-by-caller'
+    }
+
+    TestPersistence.inspectCalls = []
+    const second = await ctx.sessionQuery.readTitleSnapshots(ids)
+    expect(second).toMatchObject([
+      { status: 'fulfilled', value: { session: changed, title: { title: 'Before' } } },
+      { status: 'fulfilled', value: { session: steady, title: { title: 'Steady' } } },
+      { status: 'fulfilled', value: { session: untitled } },
+      { status: 'fulfilled', value: { session: removed, title: { title: 'Removed' } } },
+    ])
+    expect(JSON.stringify(second)).not.toContain('/changed-by-caller')
+    expect(TestPersistence.inspectCalls).toEqual([])
+
+    TestPersistence.entries.get(changed.id)!.events.push(titleEvent('After', 1))
+    TestPersistence.entries.delete(removed.id)
+    await expect(titles()).resolves.toEqual(['After', 'Steady', undefined, 'rejected'])
+    expect(TestPersistence.inspectCalls).toEqual([changed.id])
+
+    // A removed session is forgotten, so the same id and revision is read again.
+    TestPersistence.entries.set(removed.id, removedEntry)
+    TestPersistence.inspectCalls = []
+    await expect(titles()).resolves.toEqual(['After', 'Steady', undefined, 'Removed'])
+    expect(TestPersistence.inspectCalls).toEqual([removed.id])
+  })
+
+  it('keeps the titles read before a batch was cancelled', async () => {
+    const entries = ['memo-cancel-read', 'memo-cancel-stalled'].map((id, index) => ({
+      meta: header(id, index), events: [],
+    }))
+    const [read, stalled] = entries.map(entry => entry.meta.id) as [SessionIdType, SessionIdType]
+    TestPersistence.reset(entries)
+    const ctx = await liveContext({ persistedInspectConcurrency: 1 })
+    await ctx.plugin(TestPersistence)
+    const controller = new AbortController()
+    TestPersistence.inspectOverride = (id, signal) => id === read
+      ? Promise.resolve(structuredClone(entries[0]!))
+      : new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => { reject(new Error('stopped')) }, { once: true })
+        controller.abort(new Error('next keystroke'))
+      })
+
+    await expect(ctx.sessionQuery.readTitleSnapshots([read, stalled], controller.signal)).rejects.toThrow('next keystroke')
+    TestPersistence.inspectOverride = undefined
+    TestPersistence.inspectCalls = []
+    await ctx.sessionQuery.readTitleSnapshots([read, stalled])
+    expect(TestPersistence.inspectCalls).toEqual([stalled])
+  })
+
+  it('reuses no stored title for a failed read or for a session that is live', async () => {
+    const meta = header('memo-title-live', 1)
+    TestPersistence.reset([{ meta, events: [] }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    TestPersistence.inspectFailure = new Error('transient read failure')
+    await expect(ctx.sessionQuery.readTitle(meta.id)).rejects.toThrow('transient read failure')
+    TestPersistence.inspectFailure = undefined
+    await expect(ctx.sessionQuery.readTitle(meta.id)).resolves.toBeUndefined()
+
+    // The session attaches between the listing and the per-id resolution.
+    TestPersistence.afterList = () => {
+      TestPersistence.afterList = undefined
+      ctx.sessions.create(meta.id, { meta: { createdAt: meta.createdAt } }).append('session/title', {
+        title: 'Live title', messageSeqs: [], source: { kind: 'fallback' },
+      })
+    }
+    await expect(ctx.sessionQuery.readTitle(meta.id)).resolves.toMatchObject({ title: 'Live title' })
   })
 
   it('bounds persisted title inspection concurrency while preserving ordered results', async () => {
