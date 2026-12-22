@@ -90,6 +90,30 @@ describe('shipped preset root at boot', () => {
     })
   })
 
+  it.each(['shared // team roots', 'shared;'])('keeps the !!js roots expression %j valid', (expression) => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { roots: { __jsExpr: expression } } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ shared: [TEAM_ROOT] }, config))
+      .toEqual({ roots: [{ path: '/shipped', trust: 'system' }, TEAM_ROOT] })
+  })
+
+  it.each([
+    ['roots of its own', { default: 'code', roots: [TEAM_ROOT] }, { default: 'code' }, [TEAM_ROOT]],
+    ['no roots', { default: 'code' }, { default: 'code' }, []],
+    ['no value', undefined, {}, []],
+  ])('prepends the shipped root to a !!js config that yields %s', (_case, whole, rest, roots) => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { __jsExpr: 'whole // team config' } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ whole }, config))
+      .toEqual({ ...rest, roots: [{ path: '/shipped', trust: 'system' }, ...roots] })
+  })
+
   it('patches nothing without a roster row, or over literal roots that are not a list', () => {
     expect(resolveAgentPresetsPatch([[]], '/shipped')).toBeUndefined()
     const malformed: PatchOptions[] = [{ insert: [{ id: 'agent-presets', name: 'x', config: { roots: 'nope' } }] }]
