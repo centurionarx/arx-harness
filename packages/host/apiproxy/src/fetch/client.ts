@@ -431,7 +431,8 @@ export abstract class AbstractApiClient implements IApiClient {
             full = serverRequestSchema.parse(JSON.parse(data))
             frame = frameSchema.parse(full.payload)
           } catch (error) {
-            console.error(`[apiproxy] dropping malformed SSE frame on ${path}:`, error)
+            // Only the class: a parse error's message can quote the frame, which carries session content.
+            console.error(`[apiproxy] dropping malformed SSE frame on ${path}: ${(error as Error).name}`)
             continue
           }
           this.onEnvelope(full)
