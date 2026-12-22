@@ -12,15 +12,17 @@ The picker that `/model` and `/permission` open (`PopupSelectView` in `arx-clien
 ## Decision
 
 - `submit()` dismisses the previous popup before the dispatch. The menu still freezes after it, once the phase is known.
-- `PopupSelectView` records the focused control when the card opens, before the search input takes focus, and binds a callback that focuses that control again. `Modal` also returns focus to the control that opened it.
+- When the card opens, `PopupSelectView` finds the textarea of the enclosing `[data-composer-card]`, as the command menu does to measure that card, and binds a callback that focuses it. It resolves the textarea at opening because the risk confirmation removes the card before a gated selection completes.
 
 ## Alternatives considered
 
 **Bind the textarea from `InputBar`.** That needs a new composer-bar prop and a lookup of an optional service that may mount after the bar. The picker already mounts in the composer with the service in hand.
 
+**Return focus to the control that had it when the picker opened.** Enter on the Send button also opens the picker. A selection then clears the draft, which disables Send, and focus goes to the page body.
+
 **Return focus from an effect cleanup and delete the hook.** That removes more code, but the controller could no longer distinguish Escape from an outside press, whose target takes the focus.
 
 ## Consequences
 
-- Focus returns to the control that had it when the picker opened. In the shipped composer that is the message box, because the command menu and the send button do not take focus on a press.
+- Escape and a completed selection focus the message box, whichever control opened the picker. An outside press still leaves focus on its own target.
 - `apps/web/tests/command-picker-focus.e2e.ts` pins the picker, the focus, and the draft after each gesture.

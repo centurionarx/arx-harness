@@ -25,7 +25,7 @@ const MAX_HEIGHT = 320
 export interface PopupSelectInjected {
   /** The session's shell controller (state store + verbs; the view never touches the open-context type). */
   popup: PopupSelectController
-  /** Bind the callback the controller runs to return focus; the disposer unbinds it. */
+  /** Bind the callback that focuses the message box; the disposer unbinds it. */
   bindComposerFocus: (focus: () => void) => () => void
 }
 
@@ -49,14 +49,14 @@ export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectView
   const maxHeight = useAnchoredMaxHeight(cardRef, MAX_HEIGHT, state)
   const active = state.open ? state.active : null
 
-  // The composer holds focus when the shell opens; remember it before the
-  // search input takes focus below, and give it back when the controller asks.
-  const openerRef = useRef<Element | null>(null)
+  // Resolve the message box when the card opens: the risk confirmation removes
+  // the card, so it cannot be reached from cardRef when a gated selection ends.
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
   useEffect(() => {
-    if (state.open) openerRef.current = document.activeElement
+    if (state.open) composerRef.current = cardRef.current?.closest('[data-composer-card]')?.querySelector('textarea') ?? null
   }, [state.open])
   useEffect(() => bindComposerFocus(() => {
-    if (openerRef.current instanceof HTMLElement) openerRef.current.focus({ preventScroll: true })
+    composerRef.current?.focus({ preventScroll: true })
   }), [bindComposerFocus])
 
   // The search input keeps focus while arrows move a virtual highlight, so

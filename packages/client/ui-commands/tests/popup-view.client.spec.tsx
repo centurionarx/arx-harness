@@ -136,23 +136,30 @@ describe('PopupSelectView', () => {
     expect(screen.getByLabelText('/theme options').style.maxHeight).toBe('188px')
   })
 
-  it.each(['Escape', 'Enter'])('%s gives focus back to the control that had it when the card opened', async (key) => {
+  /** Mount the view in a composer card, focus Send, and open the picker. */
+  async function mountInComposer(options: SelectOption[]) {
     let focus = (): void => {}
     const unbind = vi.fn()
     const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => { focus() } })
-    const view = render(<>
-      <textarea />
+    const view = render(<div data-composer-card>
       <PopupSelectView popup={popup} bindComposerFocus={(bound) => { focus = bound; return unbind }} t={t} />
-    </>)
-    focus() // nothing opened yet: no control to focus
-    const composer = view.container.querySelector('textarea')!
-    composer.focus()
+      <textarea />
+      <button type="button">Send</button>
+    </div>)
+    focus() // nothing opened yet: no message box to focus
+    expect(document.activeElement).toBe(document.body)
+    screen.getByRole('button', { name: 'Send' }).focus()
     await act(async () => {
-      popup.open('theme', spec(), 'ctx-A', SEGMENT)
+      popup.open('theme', spec({ options: () => Promise.resolve(options) }), 'ctx-A', SEGMENT)
       await Promise.resolve()
     })
     const search = screen.getByRole('textbox', { name: 'Filter options' })
     expect(document.activeElement).toBe(search)
+    return { popup, view, search, unbind, composer: view.container.querySelector('textarea')! }
+  }
+
+  it.each(['Escape', 'Enter'])('%s focuses the message box, whichever control opened the card', async (key) => {
+    const { popup, view, search, unbind, composer } = await mountInComposer(OPTIONS)
     await act(async () => {
       fireEvent.keyDown(search, { key })
       await Promise.resolve()
@@ -161,6 +168,21 @@ describe('PopupSelectView', () => {
     expect(document.activeElement).toBe(composer)
     view.unmount()
     expect(unbind).toHaveBeenCalled()
+  })
+
+  it('focuses the message box after a confirmed gated selection', async () => {
+    const { popup, search, composer } = await mountInComposer([GATED])
+    await act(async () => {
+      fireEvent.keyDown(search, { key: 'Enter' })
+      await Promise.resolve()
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I understand the risks' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enable Full access' }))
+      await Promise.resolve()
+    })
+    expect(popup.state.getSnapshot().open).toBe(false)
+    expect(document.activeElement).toBe(composer)
   })
 
   it('Enter selects the highlighted row: onSelect, consume, close, focusComposer', async () => {

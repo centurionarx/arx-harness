@@ -51,14 +51,14 @@ describe.skipIf(MODE === 'record')('web e2e: the /model picker and composer focu
       })
       rows.push(`${gesture}: picker ${await picker.count() === 0 ? 'closed' : 'open'}, focus ${JSON.stringify(focus)}, draft ${JSON.stringify(await composer.inputValue())}`)
     }
-    /** Type /model, close the command menu with Escape, and press Enter. */
-    const openWithMenuClosed = async (): Promise<void> => {
+    /** Type /model, close the command menu with Escape, and press Enter on `from`. */
+    const openWithMenuClosed = async (from = composer): Promise<void> => {
       await composer.fill('')
       await composer.fill('/model')
       await menuRow.waitFor({ timeout: 15_000 })
       await composer.press('Escape')
       await menuRow.waitFor({ state: 'detached', timeout: 10_000 })
-      await composer.press('Enter')
+      await from.press('Enter')
       await picker.getByRole('option').first().waitFor({ timeout: 10_000 })
     }
 
@@ -72,6 +72,12 @@ describe.skipIf(MODE === 'record')('web e2e: the /model picker and composer focu
     await page.keyboard.press('Enter')
     await picker.waitFor({ state: 'detached', timeout: 10_000 })
     await record('Model selected')
+
+    // Selecting clears the draft, which disables Send: focus must not depend on it.
+    await openWithMenuClosed(page.getByRole('button', { name: 'Send message' }))
+    await page.keyboard.press('Enter')
+    await picker.waitFor({ state: 'detached', timeout: 10_000 })
+    await record('Model selected after Enter on Send')
     await compareOrRefreshGolden(FOCUS_EXPECTED, rows.join('\n'), MODE)
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
