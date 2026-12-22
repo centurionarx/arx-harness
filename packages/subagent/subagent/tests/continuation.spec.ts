@@ -782,7 +782,7 @@ describe('live continuable limit', () => {
     await run.result
     const child = await ctx.subagents.startContinuable(startSpec(run.localAgent!))
     await run.dispose()
-    expect(ctx.agents.get(run.id as unknown as SessionId)).toBeUndefined()
+    expect(ctx.agents.get(run.id)).toBeUndefined()
 
     const childAgent = ctx.agents.get(child.childId)!
     await ctx.subagents.startContinuable(startSpec(childAgent))
