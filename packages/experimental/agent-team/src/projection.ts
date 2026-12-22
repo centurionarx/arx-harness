@@ -51,10 +51,12 @@ function mutableState(state: AgentTeamProjectionState): TeamFoldState {
 /** Projection definition reusing the Team domain's strict replay transition. */
 export const agentTeamProjectionDefinition = {
   key: 'agentTeam',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema,
   init: (header, _inheritedEventCount) => {
-    const leadId = header.parentSession ?? header.id
+    // An ordinary fork also records its source in `parentSession`; only the
+    // subagent origin marks a teammate of the parent's Team.
+    const leadId = (header.origin === 'subagent' ? header.parentSession : undefined) ?? header.id
     const empty = emptyTeamFoldState(leadId)
     return { teamId: empty.id, leadId, members: [], tasks: [], nextTaskNumber: 1 }
   },
