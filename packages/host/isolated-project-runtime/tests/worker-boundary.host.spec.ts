@@ -224,9 +224,13 @@ describe('native owned worker boundary with genuine authority and host frames', 
   })
 
   it('keeps flushing while each shared write is refused under a further request\'s released lease', async () => {
+    const retried = vi.spyOn(worker.ownedWorkerHistory, 'refusedAnotherLease')
     const response = await sharedFlush(await releasedCapability(),
       post('session.rename', { sessionId, title: 'Renamed after three refused shared writes' }), () => {}, 3)
     expect(response.status).toBe(200)
+    // More than one refusal reached the request; a write-batch timer that fired first would leave only later ones.
+    expect(retried.mock.results.filter(result => result.value === true).length).toBeGreaterThan(1)
+    retried.mockRestore()
     expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after three refused shared writes')
   })
 

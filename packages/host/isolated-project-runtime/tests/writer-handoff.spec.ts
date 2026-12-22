@@ -9,7 +9,7 @@ import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
 import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
-import { collectGarbage } from './collect-garbage.ts'
+import { collectGarbage, whileCollectingGarbage } from './collect-garbage.ts'
 import { supervisorFixture } from './supervisor.ts'
 
 const resources: { close(): Promise<void> }[] = []
@@ -149,6 +149,18 @@ describe('a restarted worker takes over a session writer only after the old leas
     expect(f.h.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
       .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s)',
         old.id, 'writer-handoff', 'TimeoutError']])
+    f.supervisor.cancellationGate()
+  })
+
+  it('closes the adapter at the cancellation deadline when the receipt headers arrive without the end of its body', async () => {
+    const f = await setup({ cancellationTimeoutMs: 500 })
+    const old = await f.retained()
+    f.supervisor.cancellationGate(new Promise<void>(() => {}), true)
+    await expect(whileCollectingGarbage(f.runtime.quiesce(f.authority.principal.userId))).rejects.toMatchObject({ status: 503 })
+    expect(await old.outcome).toBe('cancelled')
+    expect(f.h.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
+      .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s)',
+        old.id, 'quiesce-call', 'TimeoutError']])
     f.supervisor.cancellationGate()
   })
 

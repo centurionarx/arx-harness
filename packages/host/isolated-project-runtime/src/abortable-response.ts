@@ -9,8 +9,8 @@
  *
  * @param response The response as `fetch` resolved it, with an unread body.
  * @param signal The signal that the request was sent with.
- * @returns The response with its status, headers and body bytes. After an abort, body reads reject with the signal's reason
- * and the connection closes.
+ * @returns The response with its status, headers and body bytes. After an abort, body reads reject with the signal's reason,
+ * at the latest after one chunk that had already arrived, and the connection closes once that chunk is read.
  */
 export function abortableResponse(response: Response, signal: AbortSignal): Response {
   return response.body === null ? response : new Response(response.body.pipeThrough(new TransformStream(), { signal }), response)

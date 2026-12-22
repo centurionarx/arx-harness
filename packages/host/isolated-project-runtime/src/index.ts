@@ -205,6 +205,7 @@ export class IsolatedProjectRuntime extends Service {
   private readonly archives = new Map<WebUserId, Map<WorkspaceId, readonly unknown[]>>()
   private readonly archiveTails = new Map<WebUserId, Promise<void>>()
   // Worker that last hydrated or appended each session, and the lease it used; the entry outlives that lease.
+  // ponytail: one small entry per session this process served, never pruned; upgrade path as for `archives`.
   private readonly writers = new Map<ReturnType<typeof sessionId>, { workerId: string
     lease: Lease }>()
   private closing = false
