@@ -160,14 +160,19 @@ describe('bounded retry through the real HTTP/SSE adapter', () => {
     context.on('session/event', (session, event) => {
       if (session !== agent.session || event.type !== 'llm/retry' || event.data.retry !== 1) return
       recoveryServer = start(['success'], { port, apiKey: 'mock-key', successText: 'connected after retry' })
+      // A bind failure rejects while the turn still runs. It is handled here so
+      // that it is not also reported as an unhandled rejection; the `await`
+      // below still throws it.
+      recoveryServer.catch(() => {})
     })
 
     await sendAndWait(context, agent)
 
     // The first attempt must reach no listener. A first `connected` means that
-    // another process accepted it or that TCP connected the socket to itself;
-    // either way refusal was not misclassified. This runs before the recovery
-    // server is awaited, whose bind fails instead when the port is still taken.
+    // another process accepted it or, on a host whose ephemeral range includes
+    // the port, that TCP connected the socket to itself; either way refusal was
+    // not misclassified. This runs before the recovery server is awaited, whose
+    // bind fails instead when the port is still taken.
     expect(connections.outcomes).toEqual(['ECONNREFUSED', 'connected'])
     const server = await recoveryServer
     expect(server).toBeDefined()
