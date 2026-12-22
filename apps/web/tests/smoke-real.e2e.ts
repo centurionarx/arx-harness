@@ -523,7 +523,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-    baseUrl = await waitForReadyLine(child)
+    baseUrl = (await waitForReadyLine(child)).replace('0.0.0.0', '127.0.0.1')
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     page.on('pageerror', e => pageErrors.push(String(e)))
