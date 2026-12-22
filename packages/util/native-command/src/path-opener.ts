@@ -77,7 +77,7 @@ async function openInBrowser(
   return false
 }
 
-/** Native path-open intent; macOS distinguishes text editing from file association. */
+/** Native path-open intent; macOS and Windows distinguish text editing from file association. */
 type PathOpenIntent = 'default' | 'text-editor'
 
 /** PowerShell single-quoted literal (doubles embedded quotes). */
@@ -97,22 +97,34 @@ function isWsl(internals: PathOpenerInternals): boolean {
   return (internals.osRelease ?? osRelease()).toLowerCase().includes('microsoft')
 }
 
-/** Open one Windows-resolvable path through its registered desktop application. */
-async function openWindowsPath(path: string, signal: AbortSignal, run: PathOpenerRunner): Promise<void> {
+/**
+ * Open one Windows-resolvable path through its registered desktop application,
+ * or in Notepad for text editing: a stock Windows associates no application
+ * with `.yaml`. `Start-Process` returns while Notepad stays open and joins its
+ * arguments unquoted, so the path carries its own double quotes, which no
+ * Windows file name can contain.
+ */
+async function openWindowsPath(
+  path: string, signal: AbortSignal, intent: PathOpenIntent, run: PathOpenerRunner,
+): Promise<void> {
   await run('powershell.exe', [
     '-NoProfile',
     '-Command',
-    `Invoke-Item -LiteralPath ${powershellLiteral(path)}`,
+    intent === 'text-editor'
+      ? `Start-Process -FilePath notepad.exe -ArgumentList ${powershellLiteral(`"${path}"`)}`
+      : `Invoke-Item -LiteralPath ${powershellLiteral(path)}`,
   ], signal)
 }
 
 /** Translate a WSL path before handing it to the Windows desktop. */
-async function openWslPath(path: string, signal: AbortSignal, run: PathOpenerRunner): Promise<void> {
+async function openWslPath(
+  path: string, signal: AbortSignal, intent: PathOpenIntent, run: PathOpenerRunner,
+): Promise<void> {
   const translated = await run('wslpath', ['-w', path], signal)
   signal.throwIfAborted()
   const windowsPath = translated.stdout.replace(/[\r\n]+$/, '')
   if (windowsPath === '') throw new Error('wslpath returned no Windows path')
-  await openWindowsPath(windowsPath, signal, run)
+  await openWindowsPath(windowsPath, signal, intent, run)
 }
 
 /** Dispatch one shell-free platform command for the requested open intent. */
@@ -136,13 +148,13 @@ async function openNativePathWithIntent(
   }
 
   if (platform === 'win32') {
-    await openWindowsPath(path, signal, run)
+    await openWindowsPath(path, signal, intent, run)
     return
   }
 
   if (platform === 'linux') {
     if (wsl) {
-      await openWslPath(path, signal, run)
+      await openWslPath(path, signal, intent, run)
       return
     }
     await run('xdg-open', [path], signal)
@@ -187,8 +199,10 @@ export function openNativePath(
 }
 
 /**
- * Open a text document for editing; macOS bypasses the file-type association
- * so a YAML association with a browser cannot consume the gesture.
+ * Open a text document for editing. macOS uses the default text editor and
+ * Windows, including from WSL, uses Notepad, so a missing YAML association or
+ * one with a browser cannot consume the gesture. Desktop Linux uses the
+ * file-type association.
  * @param path - absolute or host-resolvable text-document path.
  * @param signal - caller/connection lifetime; abort terminates the native command.
  * @param internals - Platform and runner hooks for deterministic tests.
