@@ -1,14 +1,82 @@
 // Shared plumbing for the web smoke tests (dist location, free port, failure shots).
+import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Browser, Page } from 'playwright'
+import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright'
 
 /** The built page under test; `pnpm run test:web` rebuilds it before running. */
 export const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
+
+/** One launch's access, redeemed over its real exchange endpoint. */
+export interface LaunchGrant {
+  /** Origin the browser opens. */
+  readonly origin: string
+  readonly cookie: { readonly name: string; readonly value: string }
+  /** Page key the browser half reads from `localStorage`. */
+  readonly key: string
+  /** Both halves as headers, for a scenario that calls `/api` without a page. */
+  readonly headers: Readonly<Record<string, string>>
+}
+
+/**
+ * Redeem an access link the way the page does.
+ * @param link - link printed or built by the launch, with the code in its fragment.
+ * @param origin - origin the browser opens; defaults to the link's own.
+ * @returns the credential for API calls and {@link holdAccess}.
+ */
+export async function redeemAccess(link: string, origin = new URL(link).origin): Promise<LaunchGrant> {
+  const url = new URL(link)
+  const response = await fetch(new URL('/api/access', url), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: url.hash.slice('#access='.length) }),
+  })
+  if (!response.ok) throw new Error(`access link refused with HTTP ${response.status}`)
+  const { key } = await response.json() as { key: string }
+  const pair = response.headers.get('set-cookie')!.split(';')[0]!
+  const [name, value] = pair.split('=') as [string, string]
+  return { origin, key, cookie: { name, value }, headers: { cookie: pair, 'x-arx-access': key } }
+}
+
+const grants: LaunchGrant[] = []
+const contexts = new Set<BrowserContext>()
+
+async function install(context: BrowserContext, grant: LaunchGrant): Promise<void> {
+  await context.addCookies([{ ...grant.cookie, url: grant.origin, httpOnly: true, sameSite: 'Strict' }])
+  await context.addInitScript(({ origin, key }) => {
+    if (location.origin === origin) localStorage.setItem('arx.access', key)
+  }, { origin: grant.origin, key: grant.key })
+}
+
+/**
+ * Give every page opened by {@link newAuthorizedPage}, now or later, access to one launch.
+ * @param grant - redeemed credential of a running launch.
+ */
+export async function holdAccess(grant: LaunchGrant): Promise<void> {
+  grants.push(grant)
+  for (const context of contexts) await install(context, grant)
+}
+
+/**
+ * Open a page in its own context that already holds access to the launches of
+ * this test file, as a browser does after opening the access link. The link
+ * itself is covered by launch-access.e2e.ts.
+ * @param browser - Playwright browser owning the page.
+ * @param options - context options.
+ * @returns the page.
+ */
+export async function newAuthorizedPage(browser: Browser, options?: BrowserContextOptions): Promise<Page> {
+  const page = await browser.newPage(options)
+  const context = page.context()
+  contexts.add(context)
+  context.once('close', () => { contexts.delete(context) })
+  for (const grant of grants) await install(context, grant)
+  return page
+}
 
 /**
  * Open the standard browser-test page advertising English before client boot.
@@ -19,7 +87,33 @@ export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
  * @returns the initialized page.
  */
 export async function newEnglishPage(browser: Browser, height = 1000): Promise<Page> {
-  return await browser.newPage({ viewport: { width: 1680, height }, locale: 'en-US' })
+  return await newAuthorizedPage(browser, { viewport: { width: 1680, height }, locale: 'en-US' })
+}
+
+/**
+ * Wait for the line that a spawned `arx web` prints when it is ready.
+ * @param child - the spawned process, with piped output.
+ * @returns the access link.
+ */
+export function waitForReadyLine(child: ChildProcess): Promise<string> {
+  return new Promise((resolveReady, reject) => {
+    let out = ''
+    const timer = setTimeout(() => { reject(new Error(`arx web not ready in 90s; output:\n${out}`)) }, 90_000)
+    const onData = (chunk: Buffer): void => {
+      out += chunk.toString()
+      const match = /arx web: (http:\/\/[^\s]+)/.exec(out)
+      if (match?.[1] !== undefined) {
+        clearTimeout(timer)
+        resolveReady(match[1])
+      }
+    }
+    child.stdout?.on('data', onData)
+    child.stderr?.on('data', onData)
+    child.once('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`arx web exited early (code ${code}); output:\n${out}`))
+    })
+  })
 }
 
 /** Fail loud on a stale checkout instead of testing yesterday's bundle. */

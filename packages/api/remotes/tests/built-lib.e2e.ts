@@ -118,10 +118,17 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       host.agents.register(rootAgent)
       host.agents.register(scopedAgent)
 
-      if (routes.length !== 1 || routes[0].path !== '/api') {
-        throw new Error('Connection did not register exactly one /api route')
+      const paths = routes.map(route => route.path).sort()
+      if (paths.join(' ') !== '/api /api/access') {
+        throw new Error('Connection registered unexpected routes: ' + paths.join(' '))
       }
-      const server = createServer((request, response) => { void routes[0].handler(request, response) })
+      let cookie = ''
+      const server = createServer((request, response) => {
+        // Node's fetch keeps no cookies, so the server restores the one a browser would send.
+        request.headers.cookie = cookie
+        const path = request.url === '/api/access' ? '/api/access' : '/api'
+        void routes.find(route => route.path === path).handler(request, response)
+      })
       await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
       const address = server.address()
       if (address === null || typeof address === 'string') throw new Error('HTTP server has no TCP address')
@@ -134,6 +141,13 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
         },
       }
       globalThis.location = { hostname: '127.0.0.1', origin, search: '' }
+      const grant = await fetch(origin + '/api/access', {
+        method: 'POST',
+        body: JSON.stringify({ code: host.connection.accessCode() }),
+      })
+      cookie = grant.headers.get('set-cookie').split(';')[0]
+      const { key } = await grant.json()
+      globalThis.localStorage = { getItem: () => key }
       await import(urls.registryClient)
       await import(urls.connectionClient)
       await import(urls.apiGatewayClient)

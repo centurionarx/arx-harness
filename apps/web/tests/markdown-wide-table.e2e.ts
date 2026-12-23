@@ -38,7 +38,7 @@ import {
   webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, newAuthorizedPage } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/markdown-wide-table', import.meta.url))
 const GEOMETRY_EXPECTED = fileURLToPath(
@@ -416,7 +416,7 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
   }, 120_000)
 
   it('reports the same relations on a high-DPI page', async () => {
-    const hidpiPage = await browser.newPage({
+    const hidpiPage = await newAuthorizedPage(browser, {
       viewport: { width: 1100, height: 900 },
       deviceScaleFactor: 2,
       locale: 'en-US',

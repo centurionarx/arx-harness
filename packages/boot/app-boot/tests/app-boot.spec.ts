@@ -626,6 +626,24 @@ describe('boot', () => {
     }
   })
 
+  // On Windows the absolute name starts with a drive letter, which Node's ESM
+  // loader rejects as a URL scheme; `#` gives the same misreading on every host.
+  it('loads an absolute plugin path as a file without an installed-host base', async () => {
+    const dir = join(tmp(), 'local#plugin')
+    mkdirSync(dir)
+    const plugin = join(dir, 'absolute.mjs')
+    writeFileSync(plugin, 'export function apply(ctx) { ctx.provide("absolutePluginLoaded", true) }\n')
+    const config = join(dir, 'cordis.yml')
+    writeFileSync(config, '[]\n')
+    const ctx = await boot(NAME, config, [{ insert: [{ id: 'absolute', name: plugin }] }])
+    try {
+      expect(ctx.get('absolutePluginLoaded')).toBe(true)
+      expect([...ctx.loader.entries()].find(entry => entry.id === 'include')?.fiber?.name).toBe('Include')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('runs host preparation before the Loader tree mounts', async () => {
     const dir = tmp()
     writeFileSync(join(dir, 'noop.mjs'), 'export const name = "noop"\nexport function apply() {}\n')

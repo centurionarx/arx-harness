@@ -82,9 +82,10 @@ export interface SettingsApi {
 
   /**
    * Materialize the configured local document when absent and ask the Host to
-   * hand it to the platform text-document opener. macOS forces a text editor;
-   * Linux and Windows use the desktop file association. The request carries
-   * no path, so the browser cannot choose an arbitrary Host filesystem target.
+   * hand it to the platform text-document opener. macOS and Windows
+   * open a text editor; desktop Linux uses the file association. The request
+   * carries no path, so the browser cannot choose an arbitrary Host filesystem
+   * target.
    */
   openDocument(
     request: RpcRequest<{}>, signal: AbortSignal,

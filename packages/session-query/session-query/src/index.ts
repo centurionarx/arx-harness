@@ -36,7 +36,7 @@ import {
   SessionQueryError,
   type Config,
 } from './config.ts'
-import { SessionCorpus } from './corpus.ts'
+import { SessionCorpus, type RevisionedProjections } from './corpus.ts'
 import { buildSessionEventSearchDocuments } from './documents.ts'
 import {
   filterSessionEventDocuments,
@@ -83,6 +83,7 @@ export abstract class SessionQueryEngine extends Service {
 
   private readonly _readWindowMax: number
   private readonly _corpus: SessionCorpus
+  private readonly _knownTitles: RevisionedProjections<SessionTitleObservation> = new Map()
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'sessionQuery')
@@ -102,6 +103,9 @@ export abstract class SessionQueryEngine extends Service {
       )
     }
     this._corpus = new SessionCorpus(ctx, persistedInspectConcurrency)
+    // A listing can still report the revision from before a resumed session
+    // while its last writes are pending; only a new read waits for them.
+    ctx.on('session/disposed', (session) => { this._knownTitles.delete(session.id) })
   }
 
   /**
@@ -197,6 +201,8 @@ export abstract class SessionQueryEngine extends Service {
    *
    * Results preserve first-occurrence input order. Operational failures stay
    * isolated per session, while cancellation rejects the complete operation.
+   * A persisted log is read once per revision; a repeated call lists revisions
+   * and reads only the logs that changed or were not read before.
    * @param sessionIds - live or persisted session ids to observe.
    * @param signal - optional cancellation shared by all source reads.
    * @returns one fulfilled or rejected result per unique requested id.
@@ -211,7 +217,7 @@ export abstract class SessionQueryEngine extends Service {
         session: structuredClone(source.header),
         ...title === undefined ? {} : { title },
       }
-    }, signal)
+    }, this._knownTitles, signal)
   }
 
   /**

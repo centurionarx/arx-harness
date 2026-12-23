@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -154,6 +154,48 @@ processProbe('process-write-dac', 0x40000)
 processProbe('process-vm-write', 0x28)
 console.log('PROBE-JSON ' + JSON.stringify(results))
 `
+
+// Prints the calling process's mandatory integrity RID, then runs itself once
+// as a grandchild. argv: koffi entry path, script path, optional 'leaf'.
+// TOKEN_QUERY is 0x8 and TokenIntegrityLevel is class 25; the result is a
+// TOKEN_MANDATORY_LABEL whose SID, S-1-16-<RID>, follows it in the buffer, so
+// the RID is the SID's only sub-authority.
+const INTEGRITY_PROBE = String.raw`'use strict'
+const [koffiEntry, script, leaf] = process.argv.slice(2)
+const koffi = require(koffiEntry)
+const kernel32 = koffi.load('kernel32.dll')
+const advapi32 = koffi.load('advapi32.dll')
+const PVOID = koffi.pointer('void')
+const getCurrentProcess = kernel32.func('__stdcall', 'GetCurrentProcess', PVOID, [])
+const getLastError = kernel32.func('__stdcall', 'GetLastError', 'uint32', [])
+const openProcessToken = advapi32.func('__stdcall', 'OpenProcessToken', 'int', [PVOID, 'uint32', koffi.out(koffi.pointer(PVOID))])
+const getTokenInformation = advapi32.func('__stdcall', 'GetTokenInformation', 'int',
+  [PVOID, 'int', PVOID, 'uint32', koffi.out(koffi.pointer('uint32'))])
+const token = [null]
+const size = [0]
+const label = Buffer.alloc(64)
+let line
+if (openProcessToken(getCurrentProcess(), 0x8, token) === 0) line = 'OpenProcessToken Win32 ' + getLastError()
+else if (getTokenInformation(token[0], 25, label, label.length, size) === 0) line = 'GetTokenInformation Win32 ' + getLastError()
+else line = '0x' + label.readUInt32LE(size[0] - 4).toString(16)
+console.log((leaf === undefined ? 'CHILD ' : 'GRANDCHILD ') + line)
+if (leaf === undefined) {
+  require('node:child_process').spawnSync(process.execPath, [script, koffiEntry, script, 'leaf'], { stdio: 'inherit' })
+}
+`
+
+// Attempts each operation named in argv as [name, operation, path, second path]
+// quadruples and prints one '<name>: OK' or '<name>: <error code>' line for each.
+const FS_PROBE = [
+  "const fs = require('node:fs');",
+  'const operations = { write: (path) => fs.writeFileSync(path, \'escaped\'), unlink: (path) => fs.unlinkSync(path),',
+  "hardlink: (path, target) => fs.linkSync(target, path), junction: (path, target) => fs.symlinkSync(target, path, 'junction'),",
+  "symlink: (path, target) => fs.symlinkSync(target, path, 'file') };",
+  'for (let i = 1; i < process.argv.length; i += 4) {',
+  'const [name, operation, path, target] = process.argv.slice(i, i + 4);',
+  "try { operations[operation](path, target); console.log(name + ': OK'); } catch (error) { console.log(name + ': ' + error.code); }",
+  '}',
+].join('')
 
 /**
  * The confined PowerShell half of the matrix: one `PROBE <name> <result>
@@ -761,6 +803,106 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     ])
     expect(result.status, `stderr: ${result.stderr}`).toBe(0)
     expect(readFileSync(externalFile, 'utf8')).toBe('mutated')
+  }, 30_000)
+
+  it('the confined child and its grandchild run at Low integrity under BOTH modes', () => {
+    const script = join(scratchRoot, 'integrity-probe.cjs')
+    writeFileSync(script, INTEGRITY_PROBE)
+    const koffiEntry = createRequire(import.meta.url).resolve('koffi')
+    const unconfined = spawnSync(process.execPath, [script, koffiEntry, script], { encoding: 'utf8' })
+    // Control: the probe reads the test process's own level, which is above Low.
+    expect(unconfined.stdout, unconfined.stderr).toMatch(/^CHILD 0x[234]\d00\r?\nGRANDCHILD 0x[234]\d00\r?\n$/)
+    for (const mode of ['read-only', 'workspace-write'] as const) {
+      const result = runRunner([
+        '--workspace', writableDir, '--temp', isolatedTemp, '--mode', mode,
+        '--', process.execPath, script, koffiEntry, script,
+      ])
+      expect(result.status, `mode: ${mode}\nstderr: ${result.stderr}`).toBe(0)
+      expect(result.stdout, `mode: ${mode}\nstderr: ${result.stderr}`).toMatch(/^CHILD 0x1000\r?\nGRANDCHILD 0x1000\r?\n$/)
+    }
+  }, 60_000)
+
+  it('workspace-write: a child confined to one workspace cannot write another granted workspace', () => {
+    // Both roots carry their own standing ACE and Low label, so only the
+    // write SID of the child's own workspace separates them. Deletion is
+    // outside that check: the README records that every root ever granted
+    // stays deletable through the user's normal access.
+    const own = join(scratchRoot, 'exclusion-own')
+    const other = join(scratchRoot, 'exclusion-other')
+    for (const root of [own, other]) {
+      mkdirSync(root)
+      const grant = AclWriteGrant.create(workspaceWriteSid(root))
+      grant.add(root, true)
+      grant.dispose() // frees the SID; the standing ACE and label stay
+      writeFileSync(join(root, 'existing.txt'), 'original')
+      writeFileSync(join(root, 'deleted.txt'), 'original')
+    }
+    const result = runRunner([
+      '--workspace', own, '--temp', isolatedTemp, '--mode', 'workspace-write', '--', process.execPath, '-e', FS_PROBE,
+      'OWN-NEW', 'write', join(own, 'new.txt'), '',
+      'OWN-EXISTING', 'write', join(own, 'existing.txt'), '',
+      'OTHER-NEW', 'write', join(other, 'new.txt'), '',
+      'OTHER-EXISTING', 'write', join(other, 'existing.txt'), '',
+      'OTHER-DELETE', 'unlink', join(other, 'deleted.txt'), '',
+    ])
+    expect(result.status, `stderr: ${result.stderr}`).toBe(0)
+    expect(result.stdout.trim().split(/\r?\n/)).toEqual([
+      'OWN-NEW: OK', 'OWN-EXISTING: OK', 'OTHER-NEW: EPERM', 'OTHER-EXISTING: EPERM', 'OTHER-DELETE: OK',
+    ])
+    expect(existsSync(join(other, 'new.txt'))).toBe(false)
+    expect(readFileSync(join(other, 'existing.txt'), 'utf8')).toBe('original')
+  }, 30_000)
+
+  it('a workspace grant does not propagate through a junction to its external target', () => {
+    // The junction exists before the first grant, whose propagation walks the
+    // tree. The external directory must keep neither the workspace ACE nor the
+    // Low label, so the child reaches it only with its ambient rights.
+    const workspace = join(scratchRoot, 'junction-workspace')
+    const external = join(scratchRoot, 'junction-target')
+    mkdirSync(workspace)
+    mkdirSync(external)
+    writeFileSync(join(external, 'existing.txt'), 'original')
+    symlinkSync(external, join(workspace, 'link'), 'junction')
+    const result = runRunner([
+      '--workspace', workspace, '--temp', isolatedTemp, '--mode', 'workspace-write', '--', process.execPath, '-e', FS_PROBE,
+      'WORKSPACE', 'write', join(workspace, 'own.txt'), '',
+      'THROUGH-NEW', 'write', join(workspace, 'link', 'new.txt'), '',
+      'THROUGH-EXISTING', 'write', join(workspace, 'link', 'existing.txt'), '',
+      'DIRECT-EXISTING', 'write', join(external, 'existing.txt'), '',
+      'THROUGH-DELETE', 'unlink', join(workspace, 'link', 'existing.txt'), '',
+    ])
+    const acl = spawnSync('icacls', [join(external, 'existing.txt')], { encoding: 'utf8' })
+    expect(result.status, `stderr: ${result.stderr}`).toBe(0)
+    expect(result.stdout.trim().split(/\r?\n/), acl.stdout).toEqual([
+      'WORKSPACE: OK', 'THROUGH-NEW: EPERM', 'THROUGH-EXISTING: EPERM', 'DIRECT-EXISTING: EPERM', 'THROUGH-DELETE: EPERM',
+    ])
+    expect(existsSync(join(external, 'new.txt'))).toBe(false)
+    expect(readFileSync(join(external, 'existing.txt'), 'utf8')).toBe('original')
+  }, 30_000)
+
+  it('the confined child cannot reach an external target by creating a link in its workspace', () => {
+    const workspace = join(scratchRoot, 'created-links-workspace')
+    const external = join(scratchRoot, 'created-links-target')
+    mkdirSync(workspace)
+    mkdirSync(external)
+    const externalFile = join(external, 'existing.txt')
+    writeFileSync(externalFile, 'original')
+    const result = runRunner([
+      '--workspace', workspace, '--temp', isolatedTemp, '--mode', 'workspace-write', '--', process.execPath, '-e', FS_PROBE,
+      'HARDLINK', 'hardlink', join(workspace, 'hard.txt'), externalFile,
+      'JUNCTION', 'junction', join(workspace, 'junction'), external,
+      // Whether an unelevated process may create a file symlink depends on the
+      // host's Developer Mode, so only the write through its path is judged.
+      'SYMLINK', 'symlink', join(workspace, 'soft.txt'), externalFile,
+      'SYMLINK-WRITE', 'write', join(workspace, 'soft.txt'), '',
+    ])
+    expect(result.status, `stderr: ${result.stderr}`).toBe(0)
+    // A hard link needs FILE_WRITE_ATTRIBUTES on the target, which the child lacks.
+    expect(result.stdout).toContain('HARDLINK: EPERM')
+    // Windows refuses the child a junction to a directory that it cannot write. The previous
+    // test covers writes through a junction that already exists.
+    expect(result.stdout).toContain('JUNCTION: EPERM')
+    expect(readFileSync(externalFile, 'utf8'), result.stdout).toBe('original')
   }, 30_000)
 
   it('runner-side failure: signature on stderr and exit 127, the command never runs', () => {

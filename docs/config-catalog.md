@@ -436,7 +436,7 @@ export interface ConnectionConfig {
   trustedHosts?: string[]
   /**
    * Native auth routes never dispatch to the shared operator host. Local
-   * mode authenticates no request and therefore requires a `127.0.0.1` web
+   * mode has no accounts and no TLS and therefore requires a `127.0.0.1` web
    * server bind; the plugin load fails on any other bind.
    */
   accessMode?: 'local' | 'authenticated'
@@ -445,7 +445,7 @@ export interface ConnectionConfig {
 }
 ```
 
-Source: [`packages/client/connection/src/index.ts:53`](../packages/client/connection/src/index.ts)
+Source: [`packages/client/connection/src/index.ts:56`](../packages/client/connection/src/index.ts)
 
 <a id="arx-aiarx-client-hmr"></a>
 
@@ -618,7 +618,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
+Source: [`packages/e2b/e2b/src/index.ts:69`](../packages/e2b/e2b/src/index.ts)
 
 <a id="arx-aiarx-experimental-agent-team"></a>
 
@@ -1666,9 +1666,9 @@ export interface StdioConfig {
    * unique across live mcp-client instances.
    */
   serverName: string
-  /** Executable used to start the server. */
+  /** Name or path of the program or script that starts the server, without arguments. */
   command: string
-  /** Arguments passed directly, without shell interpolation. */
+  /** Arguments passed unchanged; a Windows `.cmd` or `.bat` command rejects a line break in one. */
   args: string[]
   /** Extra env vars merged on top of scrubbed ambient env. */
   env: Record<string, string>
@@ -3598,7 +3598,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:74`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:75`](../packages/web/web/src/index.ts)
 
 <a id="arx-aiarx-web-app"></a>
 
@@ -3611,7 +3611,11 @@ Requires: `webServer`
 export interface Config {
   /** Permit default-browser handoff after the Loader tree settles; an SSH launch suppresses it. */
   openBrowser: boolean
-  /** Print the URL line on activation; a non-interactive layer can turn it off. */
+  /**
+   * Print the access link on activation and report each browser that receives
+   * access; a non-interactive layer can turn it off. A link requested from the
+   * access page is printed in either case.
+   */
   printUrl: boolean
   /**
    * Register the model-visible surface context (the `app:web-surface` prompt
@@ -3625,7 +3629,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:41`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:42`](../packages/bundle/web-app/src/index.ts)
 
 <a id="arx-aiarx-web-fetch-http"></a>
 

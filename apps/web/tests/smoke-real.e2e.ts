@@ -25,35 +25,27 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { REPO_ROOT, connectFreshWorkspace, newEnglishPage, probeFreePort, requireDist, saveFailureShot } from './support.ts'
+import {
+  REPO_ROOT, connectFreshWorkspace, holdAccess, newEnglishPage, probeFreePort, redeemAccess, requireDist, saveFailureShot,
+  waitForReadyLine,
+} from './support.ts'
 
 const WEB_SURFACE_PROMPT = fileURLToPath(new URL('./snapshots/web-runtime-context/web-surface-prompt.expected.md', import.meta.url))
 
-function waitForReadyLine(child: ChildProcess): Promise<string> {
-  return new Promise((resolveReady, reject) => {
-    let out = ''
-    const timer = setTimeout(() => { reject(new Error(`arx web not ready in 90s; output:\n${out}`)) }, 90_000)
-    const onData = (chunk: Buffer): void => {
-      out += chunk.toString()
-      const match = /arx web: (http:\/\/[^\s]+)/.exec(out)
-      if (match?.[1] !== undefined) {
-        clearTimeout(timer)
-        resolveReady(match[1])
-      }
-    }
-    child.stdout?.on('data', onData)
-    child.stderr?.on('data', onData)
-    child.once('exit', (code) => {
-      clearTimeout(timer)
-      reject(new Error(`arx web exited early (code ${code}); output:\n${out}`))
-    })
-  })
+const accessHeaders = new Map<string, Readonly<Record<string, string>>>()
+
+/** Wait for the access link, redeem it once, and return the origin that {@link rpc} and test pages can use. */
+async function connectHarness(child: ChildProcess): Promise<string> {
+  const grant = await redeemAccess(await waitForReadyLine(child))
+  accessHeaders.set(grant.origin, grant.headers)
+  await holdAccess(grant)
+  return grant.origin
 }
 
 async function rpc<T>(baseUrl: string, method: string, payload: unknown): Promise<T> {
   const response = await fetch(`${baseUrl}/api/${method}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...accessHeaders.get(baseUrl) },
     body: JSON.stringify({
       type: 'client-request',
       rpcId: `smoke-${method}`,
@@ -182,7 +174,7 @@ describe('arx web keyless CLI smoke', () => {
     )
     try {
       const readyUrl = await waitForReadyLine(child)
-      expect(readyUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+      expect(/^http:\/\/127\.0\.0\.1:\d+\/#access=[\w-]{43}$/.test(readyUrl)).toBe(true)
       expect((await fetch(readyUrl)).status).toBe(200)
     } finally {
       const closed = child.exitCode === null
@@ -249,7 +241,7 @@ describe('arx web keyless CLI smoke', () => {
       },
     )
     try {
-      const baseUrl = await waitForReadyLine(child)
+      const baseUrl = await connectHarness(child)
       const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
       await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
@@ -367,7 +359,7 @@ describe('arx web keyless CLI smoke', () => {
       },
     )
     try {
-      const baseUrl = await waitForReadyLine(child)
+      const baseUrl = await connectHarness(child)
       const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
       await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
@@ -455,7 +447,7 @@ describe('arx web keyless CLI smoke', () => {
       },
     )
     try {
-      const baseUrl = await waitForReadyLine(child)
+      const baseUrl = await connectHarness(child)
       const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
       await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
@@ -523,7 +515,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY || notReady.length > 0)('web smoke
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-    baseUrl = (await waitForReadyLine(child)).replace('0.0.0.0', '127.0.0.1')
+    baseUrl = await connectHarness(child)
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     page.on('pageerror', e => pageErrors.push(String(e)))
