@@ -365,6 +365,11 @@ export class SessionInputShell implements SessionInput {
     this.run(this.core.dispatch({ type: 'release' }))
   }
 
+  /** The attempt in flight; its identity tells one send from the next. */
+  get attempt(): SubmitAttempt | undefined {
+    return this.core.attempt
+  }
+
   /** Read the live machine state (guard derivation reads here). */
   get snapshot(): InputState {
     return this.state.getSnapshot()

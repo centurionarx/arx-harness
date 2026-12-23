@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Browser, Page } from 'playwright'
+import type { Browser } from 'playwright'
 import { chromium } from 'playwright'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { deriveReplayScript, parseSessionLog } from '@arx-ai/arx-llm-replay'
@@ -17,7 +17,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspace, holdNextApiRequest, newEnglishPage, saveFailureShot } from './support.ts'
+import { connectFreshWorkspace, holdNextApiRequest, newEnglishPage, pasteImage, saveFailureShot } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/image-only-send', import.meta.url))
 const IN_FLIGHT_EXPECTED = join(SNAPSHOT_DIR, 'in-flight.expected.md')
@@ -26,19 +26,7 @@ const SETTLED_EXPECTED = join(SNAPSHOT_DIR, 'settled.expected.md')
 const FIXTURE = fileURLToPath(new URL('./snapshots/live-interactions/session.jsonl', import.meta.url))
 const MODE = webSnapshotMode()
 
-/** One-pixel PNG that the Host decodes and admits. */
-const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 const QUESTION = 'What does the image show?'
-
-/** Paste the pixel into the composer through the browser's clipboard event. */
-async function pasteImage(page: Page): Promise<void> {
-  await page.locator('textarea').first().evaluate((element, base64) => {
-    const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
-    const clipboardData = new DataTransfer()
-    clipboardData.items.add(new File([bytes], 'pixel.png', { type: 'image/png' }))
-    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
-  }, PIXEL)
-}
 
 /** The content block types of every user-authored message, in log order. */
 function userMessages(events: readonly SessionEvent[]): string[][] {
