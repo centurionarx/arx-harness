@@ -210,10 +210,7 @@ export function gatesForMode(selected: Mode): Gate[] {
     case 'ci-linux-primary':
       return [...ciPrimaryGates(), webSnapshotGate(['built-package-invariants'])]
     case 'ci-static':
-      return [
-        ...ciStaticGates({ ownsBuild: false }),
-        pnpmScript('graphify-tests', 'test:graphify', { label: 'Graphify integration tests' }),
-      ]
+      return ciStaticGates({ ownsBuild: false })
     case 'ci-lint-contracts-ready':
       return [
         lintGate(),
@@ -435,6 +432,7 @@ function ciConsumerGates(): Gate[] {
     }),
     pnpmScript('publint', 'publint', { needs: builtTree }),
     builtPackageInvariantsGate(builtTree),
+    pnpmScript('graphify-tests', 'test:graphify', { label: 'Graphify integration tests', needs: builtTree }),
     pnpmScript('lint-and-duplication', 'check:ci:lint:contracts-ready', {
       label: 'lint and duplication',
       needs: validatedBuild,
@@ -761,26 +759,25 @@ function docSyncLeafGates(options: {
   ]
 }
 
-/** Provider keys that `*.e2e.ts` files read. An empty value makes them skip and keeps `.env` from supplying one. */
-const E2E_PROVIDER_KEYS = [
-  'ANTHROPIC_API_KEY',
-  'AZURE_OPENAI_API_KEY',
-  'DEEPSEEK_API_KEY',
-  'E2B_API_KEY',
-  'EXA_API_KEY',
-  'PERPLEXITY_API_KEY',
-]
-
 /**
  * Every e2e file against the built tree, without provider keys and without a file list: a file that needs a key or a
  * missing host capability skips itself, so a new file runs here without being registered. The other lanes run the
  * {@link builtBinSmokeGate} subset.
  */
 function keylessE2eGate(needs: string[]): Gate {
+  // The provider keys that the files read. An empty value makes them skip and keeps `.env` from supplying one.
+  const providerKeys = [
+    'ANTHROPIC_API_KEY',
+    'AZURE_OPENAI_API_KEY',
+    'DEEPSEEK_API_KEY',
+    'E2B_API_KEY',
+    'EXA_API_KEY',
+    'PERPLEXITY_API_KEY',
+  ]
   return pnpmScript('keyless-e2e', 'test:e2e', {
     label: 'keyless e2e',
     needs,
-    env: { ARX_EXAMPLE_MODE: 'lib', ...Object.fromEntries(E2E_PROVIDER_KEYS.map(name => [name, ''])) },
+    env: { ARX_EXAMPLE_MODE: 'lib', ...Object.fromEntries(providerKeys.map(name => [name, ''])) },
   })
 }
 

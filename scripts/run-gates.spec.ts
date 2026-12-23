@@ -127,12 +127,6 @@ describe('gate graph validation', () => {
     },
   )
 
-  it('runs the Graphify integration tests in the Linux static lane', () => {
-    const ids = withPnpmEntrypoint(() => gatesForMode('ci-static').map(subject => subject.id))
-
-    expect(ids).toContain('graphify-tests')
-  })
-
   it.each(['ci-primary', 'ci-static', 'check-all'] as const)(
     'keeps the client dependency policy in %s',
     (mode) => {
@@ -398,7 +392,7 @@ describe('Node 24 lane ownership', () => {
     const subject = withPnpmEntrypoint(() => gatesForMode('ci-consumers'))
 
     expect(defaultConcurrency('ci-consumers', subject.length, 4)).toEqual({
-      workers: 10,
+      workers: 11,
       source: 'ci-consumers gate count',
     })
     expect(subject.map(item => item.id)).toEqual([
@@ -406,6 +400,7 @@ describe('Node 24 lane ownership', () => {
       'node-compat',
       'publint',
       'built-package-invariants',
+      'graphify-tests',
       'lint-and-duplication',
       'snapshot',
       'web-snapshot',
@@ -414,6 +409,7 @@ describe('Node 24 lane ownership', () => {
       'keyless-e2e',
     ])
     expect(subject.find(item => item.id === 'publint')?.needs).toEqual(['build'])
+    expect(subject.find(item => item.id === 'graphify-tests')?.needs).toEqual(['build'])
     expect(subject.find(item => item.id === 'build')?.env).toEqual({
       ARX_BUILD_CLIENT_PROFILE: 'official',
     })

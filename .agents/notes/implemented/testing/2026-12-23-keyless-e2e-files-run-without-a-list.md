@@ -18,7 +18,7 @@ The Linux `ci-consumers` lane runs `pnpm run test:e2e` as the `keyless-e2e` gate
 
 The other lanes, including native Windows and macOS, keep the `built-bin-smoke` list. Most of the files were never run there, and that qualification is separate work.
 
-The Linux static lane runs the Graphify tests through `pnpm run test:graphify`. The cases that need the Graphify Python environment skip themselves where it is absent.
+The `ci-consumers` lane also runs the Graphify tests through `pnpm run test:graphify`, after the build, because the publication test imports built packages.
 
 The JSON-RPC example declares the two models that the headless example declares. Its endpoint stays a literal, as [configuration source ownership](../architecture/2026-08-04-configuration-source-ownership.md) requires; the smoke starts a copy that differs in that one line, and the README no longer states that the example reads `DEEPSEEK_BASE_URL`.
 

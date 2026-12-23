@@ -84,8 +84,7 @@ async function bootWeb(
     { id: 'skill-badge', disabled: false },
     { id: 'modules', disabled: true },
     { id: 'connection', disabled: true },
-    // Injects both services disabled above, and probes the applications installed
-    // on this machine.
+    // Injects both services disabled above.
     { id: 'open-in-app', disabled: true },
     // The always-on reload chain waits for the browser roster and bound port
     // disabled above.
