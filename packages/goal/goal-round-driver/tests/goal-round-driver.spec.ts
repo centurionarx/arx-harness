@@ -124,6 +124,11 @@ function onClaimedMessage(
   })
 }
 
+/** One plain user message. */
+function userText(text: string): UserMessage {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+}
+
 /** Await a stable goal projection selected by the caller. */
 async function waitForGoal(
   ctx: Context,
@@ -835,9 +840,7 @@ describe('same-session goal driving', () => {
     const test = await harness(['hang'])
     test.ctx.goals.create(test.agent, { objective: 'stop during a round' })
     await vi.waitFor(() => { expect(test.adapter.requests).toHaveLength(1) })
-    test.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: 'queued by the user' }], source: { kind: 'user' },
-    }))
+    test.agent.followup(userText('queued by the user'))
 
     await (stops === 'program' ? test.ctx.fiber : test.driver).dispose()
 
@@ -861,28 +864,53 @@ describe('same-session goal driving', () => {
 
     const second = await harness([textResponse('answered')], log)
     expect(second.agent.inbox.hasPending).toBe(false)
-    second.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: 'hello after the restart' }], source: { kind: 'user' },
-    }))
+    second.agent.followup(userText('hello after the restart'))
     await second.agent.whenIdle()
 
     expect(second.adapter.requests.map(requestText)).toEqual([expect.stringContaining('hello after the restart')])
   })
 
-  it('discards a round that an earlier instance of the plugin left in the inbox', async () => {
-    const test = await harness([])
-    const maintenance = test.agent.runMaintenance(signal => new Promise<void>((resolve) => {
-      signal.addEventListener('abort', () => { resolve() }, { once: true })
-    }))
+  it('answers a message sent behind a round that an earlier instance of the plugin left', async () => {
+    const test = await harness([textResponse('answered')])
+    let release!: () => void
+    const maintenance = test.agent.runMaintenance(() => new Promise<void>((resolve) => { release = resolve }))
     test.ctx.goals.create(test.agent, { objective: 'reload behind maintenance' })
     await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
     await test.driver.dispose()
-
     await test.ctx.plugin(goalSession)
 
-    expect(test.agent.inbox.hasPending).toBe(false)
-    test.agent.cancel({ kind: 'user' })
+    test.agent.followup(userText('hello after the reload'))
+    release()
     await maintenance
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests.map(requestText)).toEqual([expect.stringContaining('hello after the reload')])
+  })
+
+  it.each([
+    { name: 'a stop', disarm: (test: Harness) => { test.agent.cancel({ kind: 'user' }, { keepInbox: true }) } },
+    { name: 'a goal pause', disarm: (test: Harness) => {
+      const goal = test.ctx.goals.get(test.agent)!
+      test.ctx.goals.pause(test.agent, { id: goal.id, revision: goal.revision })
+    } },
+  ])('answers a message sent after $name left a round behind a restored message', async ({ disarm }) => {
+    const first = await harness(['hang'])
+    first.agent.followup(userText('running'))
+    await waitForRequests(first.adapter, 1)
+    first.agent.followup(userText('restored'))
+    await first.ctx.fiber.dispose()
+
+    const second = await harness(['hang', textResponse('answered')], structuredClone([...first.agent.session.events]))
+    second.ctx.goals.create(second.agent, { objective: 'queue a round behind the restored message' })
+    await waitForRequests(second.adapter, 1)
+    expect(second.agent.inbox.nextTurn.map(message => message.source.kind)).toEqual(['goal'])
+    disarm(second)
+    await second.agent.whenIdle()
+    second.agent.followup(userText('hello after the stop'))
+    await second.agent.whenIdle()
+
+    expect(second.adapter.requests.slice(1).map(requestText)).toEqual([expect.stringContaining('hello after the stop')])
+    expect(second.agent.inbox.hasPending).toBe(false)
   })
 
   it('disarms and cancels an admitted round before driver teardown completes', async () => {
