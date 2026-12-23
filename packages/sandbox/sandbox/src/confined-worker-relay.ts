@@ -68,7 +68,7 @@ let stopped = false
  */
 function writeOut(bytes: Buffer): void {
   write(STDOUT, bytes, (error, written) => {
-    // A program that shares the pipe can make it non-blocking.
+    // Node makes a stdout pipe non-blocking on Linux and macOS, so a full pipe reports EAGAIN there.
     if (error?.code === 'EAGAIN') setTimeout(writeOut, 1, bytes)
     else if (error !== null) process.exit(1)
     else if (written < bytes.length) writeOut(bytes.subarray(written))

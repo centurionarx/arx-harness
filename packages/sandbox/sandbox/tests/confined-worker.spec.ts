@@ -282,7 +282,9 @@ describe('ConfinedWorker', () => {
   }, 20_000)
 
   it('ends a worker that sends messages faster than they are read', async () => {
+    // A program that inherits stdout leaves the pipe blocking on Linux, as it always is on Windows.
     const { messages, errors, exit } = start(`
+      process.getBuiltinModule('node:child_process').spawnSync(process.execPath, ['-e', ''], { stdio: ['ignore', 1, 'ignore'] })
       const message = ' arx-relay='.repeat(70_000)
       for (let index = 0; index < 400; index += 1) parentPort.postMessage(message)
       parentPort.on('message', () => {})
