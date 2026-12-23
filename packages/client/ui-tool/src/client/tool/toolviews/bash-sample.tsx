@@ -3,9 +3,9 @@
 // Product chrome matches ToolRow / Think (figma: Bash · {description}).
 //
 // A bash call normally declares the terminal render intent, so this row renders
-// the command's own output through TerminalBlock. Execution failures that
-// settle without terminal material use the bounded generic IN/OUT fallback —
-// both are expand-gated exactly like
+// the command's own output through TerminalBlock. A call without terminal
+// material — a background start, or an execution failure — uses the bounded
+// generic IN/OUT fallback. Both are expand-gated exactly like
 // ToolRow's unified interaction: collapsed by default, the whole summary row
 // is the toggle (click / Enter / Space, icon→chevron hover preview; the
 // summary stays inline while open),
@@ -50,7 +50,7 @@ function stateStatus(state: ToolRowState, t: BashRowProps['t']): string | null {
 
 /**
  * Bash row: icon + Bash · {description} in the shared ToolRow chrome, the
- * whole row toggling the command's terminal or generic error card (ToolRow's unified
+ * whole row toggling the command's terminal or generic IN/OUT card (ToolRow's unified
  * expand interaction, replicated locally per the registrant posture).
  */
 export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }: BashRowProps) {
@@ -66,13 +66,11 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
     : model.state
   const status = stateStatus(state, t)
   const [expanded, setExpanded] = useState(false)
-  // Execution failures (for example cancellation before the process reports a
-  // terminal result) use the generic presenter. Keep their recorded args and
-  // full error reachable instead of collapsing the row to the first line.
-  const genericError = terminal === null
-    && model.state === 'error'
-    && (model.body !== null || model.output !== null)
-  const expandable = terminal !== null || genericError
+  // Background starts and execution failures (for example cancellation before
+  // the process reports a terminal result) use the generic presenter. The row
+  // summary shows only the description or the first error line, so the expanded
+  // card is where the recorded command and the full result text are readable.
+  const expandable = terminal !== null || model.body !== null || model.output !== null
   const open = expanded && expandable
   const failureLine = model.state === 'error' ? model.errorSummary : null
   const toggleExpand = () => {
@@ -144,7 +142,7 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
                 {model.output !== null && (
                   <div className={css.ioSection}>
                     <span className={css.ioLabel}>OUT</span>
-                    <span className={css.ioText} data-error>
+                    <span className={css.ioText} data-error={model.state === 'error' || undefined}>
                       {model.output}
                     </span>
                   </div>

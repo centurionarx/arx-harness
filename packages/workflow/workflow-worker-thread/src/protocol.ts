@@ -14,7 +14,7 @@ import { assertObjectJsonSchema } from '@arx-ai/arx-tools'
 import type { ObjectJsonSchema } from '@arx-ai/arx-tools'
 import { SessionId } from '@arx-ai/arx-session'
 import type { WorkflowAgentEndInfo, WorkflowAgentInfo, WorkflowAgentOutcome, WorkflowResult, WorkflowStopReason } from '@arx-ai/arx-workflow'
-import type { ChildResult, ChildStartRequest } from './types.ts'
+import type { ChildResult, ChildStartRequest, ExecutionOutcome } from './types.ts'
 
 /** Message tags the worker sends the host (the wire values are the tag strings). */
 export enum WorkerToHostType {
@@ -52,8 +52,8 @@ export interface WorkerToHostPayloads {
   [WorkerToHostType.ChildStart]: { callId: number; request: ChildStartRequest }
   /** The RPC correlation id of the child to dispose. */
   [WorkerToHostType.ChildDispose]: { callId: number }
-  /** The run's terminal outcome. */
-  [WorkerToHostType.Result]: { result: WorkflowResult }
+  /** The run's terminal outcome, with the complete stack of an `error` for the host log. */
+  [WorkerToHostType.Result]: ExecutionOutcome
 }
 
 /** Message tags the host sends the worker (the wire values are the tag strings). */
@@ -189,7 +189,7 @@ function parse(value: unknown): WorkerToHostMessage {
     case WorkerToHostType.ChildDispose:
       return { type, callId: count(message.callId) }
     case WorkerToHostType.Result:
-      return { type, result: workflowResult(message.result) }
+      return { type, result: workflowResult(message.result), ...optionalText(message, 'diagnostic') }
     default:
       // The tag comes from the worker, so an unknown one is invalid input rather than a missing case.
       throw new InvalidField(`unknown message type ${String(type satisfies never)}`)

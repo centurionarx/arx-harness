@@ -15,7 +15,7 @@ describe('parseWorkerMessage', () => {
     { type: WorkerToHostType.ChildStart, callId: 1, request: { prompt: 'p', provider: 'a', model: 'b', schema: { type: 'object' } } },
     { type: WorkerToHostType.ChildDispose, callId: 1 },
     { type: WorkerToHostType.Result, result: { value: { a: [1] }, stopReason: 'completed', agentsStarted: 0 } },
-    { type: WorkerToHostType.Result, result: { value: null, stopReason: 'error', error: 'why', agentsStarted: 2 } },
+    { type: WorkerToHostType.Result, result: { value: null, stopReason: 'error', error: 'why', agentsStarted: 2 }, diagnostic: 'stack' },
   ])('accepts $type and copies its fields', (message) => {
     expect(parseWorkerMessage(message)).toEqual(message)
     expect(parseWorkerMessage({ ...message, extra: 1 })).toEqual(message)
@@ -44,6 +44,7 @@ describe('parseWorkerMessage', () => {
     ['non-string model', { type: WorkerToHostType.ChildStart, callId: 1, request: { prompt: 'p', model: {} } }],
     ['string callId', { type: WorkerToHostType.ChildDispose, callId: '1' }],
     ['unknown stop reason', { type: WorkerToHostType.Result, result: { stopReason: 'won', agentsStarted: 0 } }],
+    ['non-string diagnostic', { type: WorkerToHostType.Result, result: { stopReason: 'error', agentsStarted: 0 }, diagnostic: 1 }],
     ['non-string error', { type: WorkerToHostType.Result, result: { stopReason: 'error', error: 1, agentsStarted: 0 } }],
   ])('rejects %s', (_name, message) => {
     expect(parseWorkerMessage(message)).toBeUndefined()
