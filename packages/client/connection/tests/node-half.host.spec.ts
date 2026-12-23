@@ -211,7 +211,8 @@ describe('connection node half', () => {
     server.on('upgrade', (request, socket, head) => { void upgrades[0]!.handler(request, socket, head) })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     try {
-      const socket = new WebSocket(`ws://127.0.0.1:${String((server.address() as AddressInfo).port)}${MUX_EVENTS_PATH}`)
+      const host = `127.0.0.1:${String((server.address() as AddressInfo).port)}`
+      const socket = new WebSocket(`ws://${host}${MUX_EVENTS_PATH}`, { headers: granted(ctx, host) })
       const closed = once(socket, 'close')
       const [data] = await once(socket, 'message') as [Buffer]
       expect(String(data)).toContain('Event stream failed')
