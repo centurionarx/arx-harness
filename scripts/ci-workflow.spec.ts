@@ -38,6 +38,28 @@ describe('CI workflow', () => {
     }
   })
 
+  it('routes to the in-house pools only pull requests from a branch of this repository', () => {
+    const expressions: string[] = []
+    const collect = (value: unknown): void => {
+      if (typeof value === 'string') {
+        if (/vars\.ARX_CI_FAILOVER_/.test(value)) expressions.push(value.replaceAll(/\s+/g, ' '))
+      } else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
+    }
+    collect(loadWorkflow('.github/workflows/ci.yml'))
+
+    // Five jobs select a pool. The others select settings that depend on the pool.
+    expect(expressions.filter(expression => expression.includes('fromJSON(\'["self-hosted"'))).toHaveLength(5)
+    // A deleted head repository is null, which also differs from this repository.
+    const sameRepository = "github.event.pull_request.user.login != 'dependabot[bot]' "
+      + '&& github.event.pull_request.head.repo.full_name == github.repository'
+    const inHouse = ['LINUX', 'WINDOWS'].map(os => `vars.ARX_CI_FAILOVER_${os} == 'selfhosted' && ${sameRepository}`)
+    const hosted = "vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' "
+      + '|| github.event.pull_request.head.repo.full_name != github.repository'
+    for (const expression of expressions) {
+      expect(expression === hosted || inHouse.some(selector => expression.includes(selector)), expression).toBe(true)
+    }
+  })
+
   it('keeps required Wine and native Windows jobs, native failover, and a dispatch-only standby', () => {
     const workflow = loadWorkflow('.github/workflows/ci.yml')
     const masterWorkflow = loadWorkflow('.github/workflows/ci-master.yml')
