@@ -83,6 +83,7 @@ const PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG = fileURLToPath(
   new URL('../subagent-result-diagnostic.cordis.yml', import.meta.url),
 )
 const FS_DIFF_BOUND_CONFIG = fileURLToPath(new URL('./fs-diff-bound.cordis.yml', import.meta.url))
+const SLOW_PLUGIN_CONFIG = fileURLToPath(new URL('./slow-plugin.cordis.yml', import.meta.url))
 const SNAPSHOTS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'snapshots')
 
 async function prepareEditingCordisSkillWorkspace(cwd: string): Promise<void> {
@@ -188,6 +189,10 @@ const SCENARIOS: Scenario[] = [
   // text-turn is the default header pin and owns the prompt and tool-schema
   // sidecars reused by alternate classes with identical component sequences.
   { name: 'text-turn', hasModelTurn: true, recorded: true, pinsHeader: true },
+  // Authored: reuses the text-turn transcript over a composition whose
+  // `todo_write` registers late. Sharing the default header class proves that
+  // the first request still carries the complete tool list.
+  { name: 'slow-plugin-first-prompt', hasModelTurn: true, recorded: false, configPath: SLOW_PLUGIN_CONFIG },
   // Product-subagent scenarios are authored schema-isolation fixtures: they
   // reuse the stable text-turn transcript so only Loader-composed headers and
   // tool sidecars vary. Model output and usage are not evidence here, so record
@@ -339,6 +344,16 @@ const SCENARIOS: Scenario[] = [
     hasModelTurn: true,
     recorded: true,
     pinsHeader: true,
+    headerClass: 'persistent-pwsh',
+    configPath: PERSISTENT_PWSH_CONFIG,
+    pwshOnly: true,
+  },
+  // Authored from the scenario above: the tool result must carry PowerShell's
+  // error message and the exit code after output clipped in the middle.
+  {
+    name: 'persistent-pwsh-error-turn',
+    hasModelTurn: true,
+    recorded: false,
     headerClass: 'persistent-pwsh',
     configPath: PERSISTENT_PWSH_CONFIG,
     pwshOnly: true,
