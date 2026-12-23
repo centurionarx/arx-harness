@@ -94,7 +94,8 @@ describe('native worker provider over a real private broker transport', () => {
       fixtureLoopback: true, requestTimeoutMs: FIXTURE_EXCHANGE_TIMEOUT_MS, maxResponseBytes: 16384, rawPageBytes: 400, ...extra }
   }
   async function worker(extra: Partial<WorkerPersistenceConfig> = {}) {
-    const fixture = await identityHarness({ extraPlugins: [
+    // A worker reads no identity account, so its fixture skips the password hashing of the master setup.
+    const fixture = await identityHarness({ bootstrap: false, extraPlugins: [
       { name: '@arx-ai/arx-session', plugin: SessionStore },
       { name: '@arx-ai/arx-isolated-project-runtime/worker', plugin: OwnedWorkerPersistence, config: config(extra) },
     ] })

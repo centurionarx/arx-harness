@@ -431,6 +431,8 @@ async readTitleSnapshot( sessionId: SessionId, signal?: AbortSignal, ): Promise<
  *
  * Results preserve first-occurrence input order. Operational failures stay
  * isolated per session, while cancellation rejects the complete operation.
+ * A persisted log is read once per revision; a repeated call lists revisions
+ * and reads only the logs that changed or were not read before.
  * @param sessionIds - live or persisted session ids to observe.
  * @param signal - optional cancellation shared by all source reads.
  * @returns one fulfilled or rejected result per unique requested id.

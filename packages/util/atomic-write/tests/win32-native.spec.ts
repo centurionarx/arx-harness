@@ -4,8 +4,9 @@ import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join, toNamespacedPath } from 'node:path'
 import { expect, it } from 'vitest'
-import { privateAccessViolation, withFileLock, writeFileAtomic } from '../src/index.ts'
+import { ensurePrivateDirectory, privateAccessViolation, withFileLock, writeFileAtomic } from '../src/index.ts'
 import { processStartWin32 } from '../src/win32.ts'
+import { holdAgainstRename } from './fixtures/win32-reader.ts'
 
 /** Query owner and DACL independently from the production creation bindings. */
 async function securityDescriptor(path: string): Promise<string> {
@@ -58,26 +59,20 @@ it.runIf(process.platform === 'win32')('enforces native owner-only DACLs on repl
 it.runIf(process.platform === 'win32')('waits out a short-lived reader that denies delete sharing without replacing early', async () => {
   const root = await mkdtemp(join(tmpdir(), 'arx-private-sharing-'))
   const target = join(root, 'credentials.yaml')
-  const koffi = (await import('koffi')).default
-  const kernel = koffi.load('kernel32.dll')
-  const open = kernel.func('void * __stdcall CreateFileW(const char16_t *path, uint32_t access, uint32_t sharing, void *attributes, uint32_t creation, uint32_t flags, void *template)') as (path: string, access: number, sharing: number, attributes: null, creation: number, flags: number, template: null) => bigint
-  const close = kernel.func('int __stdcall CloseHandle(void *handle)') as (handle: bigint) => number
-  let reader: bigint | undefined
+  let release: (() => void) | undefined
   try {
     await writeFileAtomic(target, 'old', { mode: 0o600 })
-    reader = open(toNamespacedPath(target), 0x80000000, 3, null, 3, 0x80, null)
-    expect(reader).not.toBe(0xffffffffffffffffn)
+    release = await holdAgainstRename(target)
     const result = writeFileAtomic(target, 'replacement', { mode: 0o600 }).then(
       () => ({ ok: true }), (error: unknown) => ({ ok: false, error }),
     )
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(await readFile(target, 'utf8')).toBe('old')
-    expect(close(reader)).toBe(1)
-    reader = undefined
+    release()
     expect(await result).toEqual({ ok: true })
     expect(await readFile(target, 'utf8')).toBe('replacement')
   } finally {
-    if (reader !== undefined) close(reader)
+    release?.()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -114,6 +109,35 @@ it.runIf(process.platform === 'win32')('accepts entries only the process user, S
   }
 })
 
+it.runIf(process.platform === 'win32')('creates directories private under a parent whose entries other accounts inherit', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arx-private-directory-'))
+  try {
+    icacls(root, '/grant', '*S-1-1-0:(OI)(CI)(R)')
+    const initial = await securityDescriptor(root)
+    const inherited = join(root, 'inherited')
+    await mkdir(inherited, { mode: 0o700 })
+    expect(await violation(inherited)).toMatch(/: allow entry for S-1-1-0 /)
+    const directory = join(root, 'private', 'nested')
+    await ensurePrivateDirectory(directory)
+    for (const path of [join(root, 'private'), directory]) {
+      const descriptor = await securityDescriptor(path)
+      const owner = /^O:(.+?)D:/.exec(descriptor)![1]!
+      expect(descriptor).toBe(`O:${owner}D:P(A;OICI;FA;;;${owner})`)
+      expect(await violation(path)).toBeUndefined()
+    }
+    // An ordinary file created inside inherits the private entries.
+    const file = join(directory, 'authority.jsonl')
+    await writeFile(file, '', { mode: 0o600 })
+    expect(await violation(file), await securityDescriptor(file)).toBeUndefined()
+    // Neither the parent nor an existing directory is changed.
+    await ensurePrivateDirectory(inherited)
+    expect(await violation(inherited)).toMatch(/: allow entry for S-1-1-0 /)
+    expect(await securityDescriptor(root)).toBe(initial)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it.runIf(process.platform === 'win32')('reads a stable creation time per process that tells two processes apart', async () => {
   const own = await processStartWin32(process.pid)
   expect(own).toMatch(/^\d+$/)
@@ -145,6 +169,31 @@ it.runIf(process.platform === 'win32')('takes over a lock whose pid a process wi
     await writeFile(lockPath, live)
     await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
     expect(await readFile(lockPath, 'utf8')).toBe(live)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.runIf(process.platform === 'win32')('judges a lock at the pid of the protected System process, which refuses the signal check, by its creation time', async () => {
+  const system = 4
+  expect(() => process.kill(system, 0)).toThrow(expect.objectContaining({ code: 'EPERM' }))
+  const start = await processStartWin32(system)
+  // A CI runner is an administrator, which can read the creation time; a standard user usually cannot.
+  if (process.env.CI === 'true') expect(start).toMatch(/^\d+$/)
+  const root = await mkdtemp(join(tmpdir(), 'arx-lock-system-'))
+  try {
+    const target = join(root, 'document')
+    const lockPath = `${target}.lock`
+    const own = await withFileLock(target, async () => JSON.parse(await readFile(lockPath, 'utf8')) as Record<string, unknown>)
+    const record = (windowsStart: string): string => `${JSON.stringify({ ...own, pid: system, nonce: 'system', windowsStart })}\n`
+    const kept = record(start ?? '1')
+    await writeFile(lockPath, kept)
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(lockPath, 'utf8')).toBe(kept)
+    if (start !== undefined) {
+      await writeFile(lockPath, record('1'))
+      await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

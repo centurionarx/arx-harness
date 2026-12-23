@@ -372,6 +372,9 @@ describe('Chat node rendering', () => {
     expect(formatRunDuration(-500, t)).toBe('0s')
     expect(formatRunDuration(15_999, t)).toBe('15s')
     expect(formatRunDuration(125_000, t)).toBe('2m 05s')
+    expect(formatRunDuration(3_599_999, t)).toBe('59m 59s')
+    expect(formatRunDuration(3_600_000, t)).toBe('1h 00m 00s')
+    expect(formatRunDuration(97_505_000, t)).toBe('27h 05m 05s')
   })
 
 })

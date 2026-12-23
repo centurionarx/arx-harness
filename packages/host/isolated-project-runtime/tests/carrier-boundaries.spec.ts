@@ -227,25 +227,55 @@ describe('isolated carrier limits and private broker admission', () => {
     f.supervisor.rawReply('refused', {}, 503)
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 502 })
   })
-  it('accepts only allowed neutral/owned host Remote events and bounds each SSE frame before parsing', async () => {
+  it('accepts only allowed neutral/owned host Remote events, skips the others and bounds each SSE frame before parsing', async () => {
     const f = await setup({ maxResponseBytes: 600 })
     const frame = (event: string, args: unknown[]) => ({ type: 'server-request', rpcId: randomUUID(),
       method: 'events.host', payload: { type: 'host/remote-event', event, args } })
     const values = [frame('credentials/change', []), frame('commands/change', []),
-      frame('agent-preset/selected', [f.meta.id, 'owned-preset']), frame('settings/document-updated', ['private-global'])]
+      frame('agent-preset/selected', [f.meta.id, 'owned-preset']), frame('settings/document-updated', ['private-global']),
+      frame('agent-preset/selected', ['another-session', 'foreign-preset']), frame('web/providers-updated', [])]
     f.supervisor.rawReply(values.map(value => 'data: ' + JSON.stringify(value) + '\n\n').join(''), { 'content-type': 'text/event-stream' })
     const controller = new AbortController(), seen: unknown[] = []
     const downlink = f.runtime.streamHost(f.authority, controller.signal)
     const collected = (async () => { for await (const value of downlink) seen.push(value.payload) })()
     await f.attach()
     await collected
-    expect(seen).toEqual([values[1]!.payload, values[2]!.payload])
+    expect(seen).toEqual([values[1]!.payload, values[2]!.payload, values[5]!.payload])
     f.supervisor.rawReply('', { 'content-type': 'text/event-stream' }, 204)
     const empty = f.runtime.streamHost(f.authority, controller.signal)[Symbol.asyncIterator]().next()
     await Promise.all([expect(empty).rejects.toMatchObject({ status: 502 }), f.attach()])
     f.supervisor.rawReply('data: ' + 'x'.repeat(601), { 'content-type': 'text/event-stream' })
     const bounded = f.runtime.streamMux(f.authority, controller.signal)[Symbol.asyncIterator]().next()
     await Promise.all([expect(bounded).rejects.toMatchObject({ status: 502, code: 'RUNTIME_LIMIT' }), f.attach()])
+  })
+  it('ends the stream without an error when a session is deleted while its preset event waits for the ownership check', async () => {
+    const f = await setup()
+    const frame = (event: string, args: unknown[]) => ({ type: 'server-request', rpcId: randomUUID(),
+      method: 'events.host', payload: { type: 'host/remote-event', event, args } })
+    f.supervisor.rawReply('data: ' + JSON.stringify(frame('agent-preset/selected', [f.meta.id, 'owned-preset'])) + '\n\n',
+      { 'content-type': 'text/event-stream' })
+    const reached = Promise.withResolvers<undefined>(), resumed = Promise.withResolvers<undefined>()
+    const identity = f.h.ctx.webIdentity, authorizeOwner = identity.authorizeOwner.bind(identity)
+    const refusals: unknown[] = []
+    const checks = vi.spyOn(identity, 'authorizeOwner').mockImplementation(async (...args) => {
+      if (args[1].kind !== 'session' || args[1].sessionId !== f.meta.id) return authorizeOwner(...args)
+      reached.resolve(undefined)
+      await resumed.promise
+      return authorizeOwner(...args).catch((error: unknown) => { refusals.push(error); throw error })
+    })
+    try {
+      const seen: unknown[] = []
+      const collected = (async () => {
+        for await (const value of f.runtime.streamHost(f.authority, new AbortController().signal)) seen.push(value.payload)
+      })()
+      await Promise.all([reached.promise, f.attach()])
+      checks.mockImplementation(authorizeOwner)
+      await f.h.ctx.projectStorage.deleteSession(f.authority, f.meta.id)
+      resumed.resolve(undefined)
+      await collected
+      expect(refusals).toMatchObject([{ status: 403, code: 'OWNER_FORBIDDEN' }])
+      expect(seen).toEqual([])
+    } finally { resumed.resolve(undefined); checks.mockRestore() }
   })
   it('refuses the final dispatch when another USER cancellation fails between genuine revalidation and dispatch continuation', async () => {
     const f = await setup({})

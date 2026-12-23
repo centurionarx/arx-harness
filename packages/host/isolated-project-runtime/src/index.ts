@@ -305,7 +305,7 @@ export class IsolatedProjectRuntime extends Service {
 
   private async cancel(lease: Lease, trigger: CancellationTrigger): Promise<void> {
     if (lease.cancelling !== undefined) return lease.cancelling
-    lease.controller.abort(new Error('Authority invalidated'))
+    lease.controller.abort(new DOMException('Authority invalidated', 'AbortError'))
     lease.cancelling = (async () => {
       try {
         const headers = await this.headers(lease)
@@ -1086,13 +1086,13 @@ export class IsolatedProjectRuntime extends Service {
       for await (const frame of stream) {
         // Control owns workspace order; a worker only knows its own workspace.
         if (frame.payload.type === 'stream/error' || frame.payload.type === 'host/workspace-order-changed') continue
-        if (frame.payload.type === 'host/remote-event') {
-          const event = ownerRemoteEventAdmission(frame.payload.event, frame.payload.args)
-          if (event === undefined) continue
-          if (event.resource !== undefined) await this.ctx.webIdentity.authorizeOwner(authority, event.resource)
-        }
-        try { await this.ownedReferences(authority, frame.payload, lease.scope) }
-        catch (error) {
+        const event = frame.payload.type === 'host/remote-event'
+          ? ownerRemoteEventAdmission(frame.payload.event, frame.payload.args) : {}
+        if (event === undefined) continue
+        try {
+          await this.ownedReferences(authority, event.resource, lease.scope)
+          await this.ownedReferences(authority, frame.payload, lease.scope)
+        } catch (error) {
           if (error instanceof WebIdentityError && error.status === 403) continue
           throw error
         }
