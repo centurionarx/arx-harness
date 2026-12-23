@@ -166,4 +166,37 @@ describe('authenticated Connection composed with native providers', () => {
     expect(f.fixture.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)).toEqual([])
     expect((await f.post('host.describe')).status).toBe(401)
   }, HARNESS_SETUP_TIMEOUT_MS)
+
+  it('logs no failure when a logout ends a stream whose next frame still waits for its ownership check', async () => {
+    const f = await setup()
+    const waiting = await f.fixture.ctx.projectStorage.register(f.user.authority, f.workspace.workspaceId,
+      { id: SessionId(randomUUID()), version: SESSION_FORMAT_VERSION, createdAt: 1000 })
+    f.supervisor.frame({ type: 'server-request', rpcId: 'waiting-frame', method: 'events.mux',
+      payload: { type: 'session/subscribed', sessionId: waiting.id, lastSeq: 0 } })
+    const reached = Promise.withResolvers<undefined>(), resumed = Promise.withResolvers<undefined>()
+    const identity = f.fixture.ctx.webIdentity, authorizeOwner = identity.authorizeOwner.bind(identity)
+    const refusals: unknown[] = []
+    const checks = vi.spyOn(identity, 'authorizeOwner').mockImplementation(async (...args) => {
+      if (args[1].kind !== 'session' || args[1].sessionId !== waiting.id) return authorizeOwner(...args)
+      reached.resolve(undefined)
+      await resumed.promise
+      return authorizeOwner(...args).catch((error: unknown) => { refusals.push(error); throw error })
+    })
+    try {
+      const socket = new WebSocket(f.fixture.url!.replace('http:', 'ws:') + Connection.MUX_EVENTS_PATH,
+        { headers: { origin: f.fixture.url!, cookie: f.headers.cookie } })
+      socket.on('error', () => {})
+      const received: string[] = []
+      socket.on('message', (data) => { received.push((data as Buffer).toString()) })
+      await once(socket, 'open')
+      await f.attach(reached.promise)
+      const closed = once(socket, 'close')
+      await identity.logout(f.user.authority)
+      resumed.resolve(undefined)
+      await closed
+      expect(refusals).toMatchObject([{ status: 401, code: 'AUTH_INVALID' }])
+      expect(received.join()).not.toContain(waiting.id)
+      expect(f.fixture.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)).toEqual([])
+    } finally { resumed.resolve(undefined); checks.mockRestore() }
+  }, HARNESS_SETUP_TIMEOUT_MS)
 })

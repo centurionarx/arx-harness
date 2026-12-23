@@ -182,6 +182,8 @@ describe('authenticated gateway lifecycle', () => {
   it.each([
     ['a TypeError', () => new TypeError('Invalid header value fixture-supervisor-credential'), 'TypeError'],
     ['a WebIdentityError', () => new WebIdentityError('RUNTIME_PROTOCOL', 502, 'fixture-supervisor-credential'), 'WebIdentityError, code: RUNTIME_PROTOCOL'],
+    ['a refusal with status 401 that is not the end of the login', () => new WebIdentityError('RUNTIME_REFUSED', 401, 'fixture-supervisor-credential'),
+      'WebIdentityError, code: RUNTIME_REFUSED'],
   ])('names only the class and code when %s ends a stream, in the log and never in the browser', async (_name, failure, cause) => {
     const supervisor = await supervisorFixture()
     resources.push(supervisor)
