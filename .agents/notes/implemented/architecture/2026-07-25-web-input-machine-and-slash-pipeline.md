@@ -87,7 +87,7 @@ skill/@subagent references skip the placeholder + occurrence identity chain — 
 ### Per-session provide contributions and the private keyboard surface
 
 - ui-conversation (the hub doubling as a contributor) supplies through `sessions.provide` the `'input'` hook (machine state + the queue overlay) plus the `inputActions` prop (`setDraft`/`submit`, stable void callbacks).
-- The public/private boundary: the public provide carries only React-vocabulary members; the keyboard/DOM command surface (track/arbitrate/space/undo/redo/paste/dismissPopup/bindMirror — synchronous return values, disposer semantics) is InputBar-exclusive, passed privately in-package through the InputBar entry's own inject, never leaving the plugin boundary.
+- The public/private boundary: the public provide carries only React-vocabulary members; the keyboard/DOM command surface (track/arbitrate/space/undo/redo/paste/dismissPopup — synchronous return values) is InputBar-exclusive, passed privately in-package through the InputBar entry's own inject, never leaving the plugin boundary; `bindMirror` reaches the session body the same way, through its own inject.
 
 ### The slot system
 

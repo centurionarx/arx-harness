@@ -24,6 +24,7 @@ import type { IConversation } from './service.ts'
 import { ComposerBlockRegistry } from './input/blocks.ts'
 import type { ComposerBlock } from './input/blocks.ts'
 import { InputHub } from './input/hub.ts'
+import { projectClipboard } from './input/machine.ts'
 import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { InputBar } from './skeleton/InputBar.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
@@ -227,12 +228,14 @@ export function apply(ctx: Context): void {
         if (sessionId !== undefined && nextId !== sessionId) {
           // Read after the connection: Enter can start a send while it is pending.
           const from = inputHub.shell(sessionId)
-          const { attempt, snapshot: { draft, imageIds } } = from
+          const { attempt, snapshot } = from
           if (attempt !== undefined && attempt !== refusedSwitchAttempt) {
             refusedSwitchAttempt = attempt
             from.notifyDuringAttempt(t('workspace.sendInFlight'))
             throw new Error('ui-conversation: workspace not switched, a send is in flight')
           }
+          // References travel as their stored text, which still sends as a reference; the visible label alone would not.
+          const draft = projectClipboard(snapshot), { imageIds } = snapshot
           const next = inputHub.shell(nextId)
           // The composer reads its stored draft only when its view mounts, so check the store too.
           const free = next.snapshot.draft === '' && next.snapshot.imageIds.length === 0

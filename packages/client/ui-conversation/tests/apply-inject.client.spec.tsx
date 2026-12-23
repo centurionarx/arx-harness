@@ -466,9 +466,17 @@ describe('conversation slot inject API', () => {
       actions.submit()
       expect(input().phase).toBe('submitting')
       const pick = () => b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+      const { notices } = b.composerApi(ROOT).hooks
       await expect(pick()).rejects.toThrow('a send is in flight')
+      const refusal = notices.getSnapshot()
+      actions.setDraft('/goal ship it now')
+      expect(refusal).not.toBeNull()
+      expect(notices.getSnapshot()).toBe(refusal)
+      actions.setDraft('/goal ship it')
       outcome.resolve({ kind: 'error', text: 'refused' })
       await vi.waitFor(() => { expect(input().phase).toBe('claimed') })
+      // The command's own error replaces the refusal and stays.
+      expect(notices.getSnapshot()).toMatchObject({ level: 'error', text: 'refused' })
       await pick()
       expect((b.inputApi(OTHER).state.getSnapshot() as InputState).draft).toBe('/goal ship it')
       await b.runtime.dispose()
@@ -485,6 +493,24 @@ describe('conversation slot inject API', () => {
     const { instance, injected } = b.conversationApi(OTHER)
     injected.bindDraftMirror(instance.actions.setDraft)
     expect(instance.store.getSnapshot().draft).toBe('moved text')
+    await b.runtime.dispose()
+  })
+
+  it('moves a reference as the text that still sends it', async () => {
+    const b = await bench()
+    const OTHER = 'reference-target' as SessionId
+    await b.runtime.sessions.add({ id: OTHER }, { current: false })
+    b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+    const input = (id: SessionId) => b.inputApi(id).state.getSnapshot() as InputState
+    b.inputApi(ROOT).actions.setDraft('@res')
+    b.runtime.sessions.scope(ROOT)!.bail('slash/input-insert-reference', {
+      reference: { source: 'reference', ref: 'notes', label: 'Research', clipboardText: '@[Research](notes)' },
+      span: { start: 0, end: 4, draftRev: input(ROOT).draftRev },
+    } as never)
+    expect(input(ROOT)).toMatchObject({ draft: '@Research ', occurrences: [{ ref: 'notes' }] })
+    await b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+    expect(input(OTHER).draft).toBe('@[Research](notes) ')
+    expect(input(ROOT).draft).toBe('')
     await b.runtime.dispose()
   })
 
