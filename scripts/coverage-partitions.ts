@@ -122,6 +122,19 @@ export function coverageTestTimeoutOptions(raw: string | undefined): CoverageTes
   return { testTimeout: budget, hookTimeout: budget, expect: { poll: { timeout: budget } } }
 }
 
+/**
+ * Resolve an explicit case, hook, or helper timeout in a contended lane. An
+ * explicit Vitest timeout overrides `--testTimeout` instead of deferring to it,
+ * so a literal caps the case below what the lane grants; the larger of the two
+ * lets the lane raise the timeout and never lowers it.
+ * @param floorMs - the timeout the work needs when the lane sets no budget.
+ * @param raw - the `ARX_COVERAGE_TEST_TIMEOUT_MS` value; this process's by default.
+ * @returns the larger of the floor and the lane's budget, in milliseconds.
+ */
+export function laneTimeoutAtLeast(floorMs: number, raw: string | undefined = process.env[COVERAGE_TEST_TIMEOUT_ENV]): number {
+  return Math.max(parseCoverageTestTimeout(raw) ?? 0, floorMs)
+}
+
 /** Remove pnpm's package-script separator before forwarding Vitest arguments. */
 export function forwardedCoverageArgs(args: readonly string[]): string[] {
   return [...args.slice(args[0] === '--' ? 1 : 0)]
