@@ -29,7 +29,7 @@ describe('stdio message limit', () => {
     transport.onerror = (error) => { event.resolve(error.message) }
     try {
       await transport.start()
-      expect(await event.promise).toContain(MESSAGE_LIMIT_ERROR)
+      expect((await event.promise).startsWith(MESSAGE_LIMIT_ERROR)).toBe(true)
     } finally {
       await transport.close()
     }
