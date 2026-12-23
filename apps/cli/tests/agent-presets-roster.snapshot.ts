@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {} from '@arx-ai/arx-agent-presets'
 import { prepareProfile } from '../src/profile-boot.ts'
-import { bootProfile } from './profile-process.ts'
+import { bootProfile, writeNoHostOverlay } from './profile-process.ts'
 
 const SHIPPED_ROOT = fileURLToPath(new URL('../config/agent-presets/', import.meta.url))
 
@@ -52,32 +52,7 @@ describe('agent-presets roster through the arx launcher', () => {
       '        trust: user',
       '',
     ].join('\n'))
-    // Only rows with effects outside this process: a bound port and the rows
-    // that wait for it; the browse directory picker replaces the chooser that
-    // resolves its interaction from the running host.
-    const overlay = join(home, 'no-host.patch.yml')
-    await writeFile(overlay, [
-      '- id: webserver',
-      '  disabled: true',
-      '- id: web-runtime',
-      '  disabled: true',
-      '- id: modules',
-      '  disabled: true',
-      '- id: connection',
-      '  disabled: true',
-      '- id: client-hmr',
-      '  disabled: true',
-      '- id: open-in-app',
-      '  disabled: true',
-      '- id: directory-picker',
-      '  disabled: true',
-      '- insert:',
-      '    - id: directory-picker-browse',
-      "      name: '@arx-ai/arx-host-directory-picker-browse'",
-      '',
-    ].join('\n'))
-
-    const booted = await bootProfile('web', [overlay])
+    const booted = await bootProfile('web', [await writeNoHostOverlay(home)])
     dispose = booted.dispose
     const roster = (await booted.ctx.get('agentPresets')?.list() ?? []).map(preset => ({
       id: preset.id,

@@ -24,7 +24,6 @@
     - option "Select a workspace" [selected]
     - option "workspace"
   - paragraph: Select a workspace to inspect its repository.
-  - status: Repository data is stale. Refresh to continue.
 - button "Projects"
 - button "Settings":
   - img
