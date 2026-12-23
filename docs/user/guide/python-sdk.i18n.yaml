@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/python-sdk.md
-python-sdk.md: d8b0831ea32deb8ae7fbbff63e840f3aef446f8a
-python-sdk.pt-BR.md: 5a98c5916e209a1374143964188ca209ac733878
+python-sdk.md: 931efb00e0e8ec53f584a601c63090438dd55b54
+python-sdk.pt-BR.md: c86f8ef35e7fe516025e8d3c03223caa3aaf75b6

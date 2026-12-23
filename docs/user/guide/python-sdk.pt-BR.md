@@ -28,7 +28,7 @@ O runtime instalado não precisa de um Node.js no sistema. Quem contribui com o 
 
 ## Executar o exemplo do repositório
 
-Defina a credencial no ambiente. A configuração do exemplo fixa o endpoint e não lê `DEEPSEEK_BASE_URL`. Quando um proxy compatível com OpenAI servir o modelo, copie `examples/jsonrpc-agent/minimal.cordis.yml`, altere o `baseURL` da rota e passe a cópia como `cordis` no seu próprio programa, como mostrado abaixo.
+Defina a credencial no ambiente. A configuração do exemplo fixa o endpoint e não lê `DEEPSEEK_BASE_URL`. Quando um proxy compatível com OpenAI servir o modelo, copie `examples/jsonrpc-agent/minimal.cordis.yml`, altere o `baseURL` da rota e passe a cópia ao `ArxHarness` no seu próprio programa, como mostrado abaixo.
 
 ```sh
 export DEEPSEEK_API_KEY=sk-your-key-here
