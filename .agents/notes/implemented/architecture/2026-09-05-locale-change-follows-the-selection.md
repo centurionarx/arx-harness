@@ -29,4 +29,4 @@ Dictionary registrations stay off the event, as before: registration-heavy boot 
 
 The two statically impossible comparisons are gone, dropping the repository's lint baseline from eleven errors to nine. The file reaches the 100% per-file coverage threshold. The three remaining `oxlint` errors in it are unrelated: two `no-redundant-type-constituents` on the declare-merge key pattern the file's own header documents as a false positive, and one `no-unnecessary-condition` on the `navigator.languages` fallback that exists for embedders whose Navigator omits it and that tests already cover.
 
-`packages/extensions/cordis-client-runner/src/client/api-catalog.ts` quotes the event's JSDoc and was regenerated with `pnpm run gen-cordis-inspect-catalog`; no gate checks that catalog for drift, so a later JSDoc edit there will go stale silently.
+`packages/extensions/cordis-client-runner/src/client/api-catalog.ts` quotes the event's JSDoc and was regenerated with `pnpm run gen-cordis-inspect-catalog`. The `cordis-inspect-catalog` gate [checks it for drift](2026-12-23-the-client-inspect-catalog-has-a-freshness-gate.md).
