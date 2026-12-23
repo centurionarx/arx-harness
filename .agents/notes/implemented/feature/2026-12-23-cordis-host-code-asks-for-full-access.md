@@ -8,7 +8,7 @@ In a `read-only` or `workspace-write` session, the kernel refuses a shell comman
 
 ## Decision
 
-`cordis_run` resolves the session's file policy. When the policy confines, it asks through `ctx.approval` with the shared `approveEscalation` sequence, as an escalation to `danger-full-access`. The reason that the user reads states that the code runs inside arx with full access to the computer and that no sandbox limits it. The package name comes from the model, so it follows that statement, quoted, shortened, and without control or format characters. The request comes after the checks that the activation is possible, which run again after the answer.
+`cordis_run` resolves the session's file policy. When the policy confines, it asks through `ctx.approval` with the shared `approveEscalation` sequence, as an escalation to `danger-full-access`. The reason that the user reads states that the code runs inside arx with full access to the computer and that no sandbox limits it. The package name comes from the model, so it follows that statement, quoted, shortened, and without control or format characters. The request comes after the checks that the activation is possible, which run again after the answer. The web approval card shows a call's `command` argument only when the tool uses it as the call's title: `cordis_run` declares no such argument, and the card would otherwise show any sentence that the model writes there below the reason.
 
 - Every activation asks, also a restart of the same package. A grant that lasted for a plugin would let the model replace the approved code.
 - A refusal, a cancellation, a missing approval service, and a session in which nobody can answer fail the call. Headless runs therefore need `danger-full-access` to use Host code.
@@ -33,4 +33,4 @@ An approved package keeps running, with full access, until it stops, and can sta
 
 ## Verification
 
-`host-code-approval.spec.ts` covers both confined modes, repeated activation, each non-grant outcome, a missing approval service, full access, Client-only packages, activations that cannot start, a removal during the request, and misleading names. The `cordis-host-code-rejected` ACP snapshot records the request and the refusal that the model reads, and `advanced-toolchain` starts Host code without a request under full access.
+`host-code-approval.spec.ts` covers both confined modes, a mode chosen for one session, repeated activation, each non-grant outcome, a missing approval service, full access, Client-only packages, activations that cannot start, a removal during the request, and misleading names. `cordis-tool-round.e2e.ts` compares the web card for a call with a misleading `command` argument. The `cordis-host-code-rejected` ACP snapshot records the request and the refusal that the model reads, and `advanced-toolchain` starts Host code without a request under full access.

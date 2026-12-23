@@ -6,7 +6,7 @@ import Timer from '@arx-ai/cordis-plugin-timer'
 import type { Agent } from '@arx-ai/arx-agent'
 import DynamicCordisRunnerService from '@arx-ai/arx-cordis-host-runner'
 import { CallId } from '@arx-ai/arx-llm'
-import SandboxPolicyService from '@arx-ai/arx-sandbox-policy'
+import SandboxPolicyService, { setSandboxMode } from '@arx-ai/arx-sandbox-policy'
 import type { SandboxMode } from '@arx-ai/arx-sandbox'
 import SystemPrompt from '@arx-ai/arx-system-prompt'
 import ToolRuntime from '@arx-ai/arx-tools'
@@ -104,6 +104,18 @@ describe('cordis_run approval in a confined session', () => {
     expect((await run(define({ host: HOST }))).isError).toBe(false)
     expect(started()).toBe(true)
     expect(reasons).toEqual([])
+  })
+
+  it('follows the mode that the user chose for the session, not the default', async () => {
+    await mount('danger-full-access')
+    const reasons = answer('rejected')
+    setSandboxMode(agent.session, 'read-only')
+    expect(await run(define({ host: HOST }))).toMatchObject({ isError: true })
+    expect(started()).toBe(false)
+    expect(reasons).toHaveLength(1)
+    setSandboxMode(agent.session, 'danger-full-access')
+    expect((await run(define({ host: HOST }))).isError).toBe(false)
+    expect(reasons).toHaveLength(1)
   })
 
   it('asks for a package with Client code only, because page code can start Host code that the user refused', async () => {
