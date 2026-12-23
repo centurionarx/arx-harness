@@ -274,7 +274,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
     if (record === undefined || request.callId === undefined) return next()
     return conn.requestPermission({
       sessionId: record.agent.session.id,
-      toolCall: { toolCallId: request.callId },
+      toolCall: { toolCallId: request.callId, ...request.reason === undefined ? {} : { title: request.reason } },
       options: [
         { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },

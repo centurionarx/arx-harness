@@ -3891,6 +3891,9 @@ importers:
       '@arx-ai/arx-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-session':
+        specifier: workspace:^
+        version: link:../../core/session
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -3916,9 +3919,24 @@ importers:
       '@arx-ai/arx-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
+      '@arx-ai/arx-sandbox-local':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-local
+      '@arx-ai/arx-sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
       '@arx-ai/arx-session':
         specifier: workspace:^
         version: link:../../core/session
+      '@arx-ai/arx-subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@arx-ai/arx-subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@arx-ai/arx-timeout':
         specifier: workspace:^
         version: link:../../util/timeout
@@ -4793,6 +4811,9 @@ importers:
       '@arx-ai/arx-app-boot':
         specifier: workspace:^
         version: link:../../boot/app-boot
+      '@arx-ai/arx-sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
     devDependencies:
       '@arx-ai/arx-invariants':
         specifier: workspace:^
@@ -5041,6 +5062,12 @@ importers:
       '@arx-ai/arx-llm':
         specifier: workspace:^
         version: link:../../llm/llm
+      '@arx-ai/arx-sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
+      '@arx-ai/arx-sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
       '@arx-ai/arx-scope':
         specifier: workspace:^
         version: link:../../core/scope
@@ -5053,6 +5080,9 @@ importers:
       '@arx-ai/arx-tools':
         specifier: workspace:^
         version: link:../../core/tools
+      '@arx-ai/arx-user-approval':
+        specifier: workspace:^
+        version: link:../../interaction/user-approval
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -7258,6 +7288,12 @@ importers:
       '@arx-ai/arx-session':
         specifier: workspace:^
         version: link:../../core/session
+      '@arx-ai/arx-subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@arx-ai/arx-subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -10154,6 +10190,15 @@ importers:
       '@arx-ai/arx-llm-pi-ai':
         specifier: workspace:^
         version: link:../../llm/llm-pi-ai
+      '@arx-ai/arx-sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
+      '@arx-ai/arx-sandbox-local':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-local
+      '@arx-ai/arx-sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
       '@arx-ai/arx-session':
         specifier: workspace:^
         version: link:../../core/session
@@ -10163,6 +10208,12 @@ importers:
       '@arx-ai/arx-subagent-spawn-in-process':
         specifier: workspace:^
         version: link:../../subagent/subagent-spawn-in-process
+      '@arx-ai/arx-subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@arx-ai/arx-subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@arx-ai/arx-system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt

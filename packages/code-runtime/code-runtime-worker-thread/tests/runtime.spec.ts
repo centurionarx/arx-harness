@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { Context } from '@arx-ai/cordis'
 import { WorkerThreadCodeRuntime } from '@arx-ai/arx-code-runtime-worker-thread'
 import type { Config } from '@arx-ai/arx-code-runtime-worker-thread'
 import type { CodeBindingFunction, CodeBindingNamespace, CodeRunResult } from '@arx-ai/arx-code-runtime'
+import SandboxPolicyService from '@arx-ai/arx-sandbox-policy'
+import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
+import { PassThroughSandbox } from './pass-through-sandbox.ts'
 import { laneTimeoutAtLeast } from '../../../../scripts/coverage-partitions.ts'
+
+/** Where the worker of a run lives. Both places must behave alike, so every case runs in both. */
+const PLACES = ['a thread', 'a confined process'] as const
+let place: typeof PLACES[number] = 'a thread'
 
 /**
  * Integration suite over REAL worker threads (no mocks — workers are cheap
@@ -12,6 +19,11 @@ import { laneTimeoutAtLeast } from '../../../../scripts/coverage-partitions.ts'
  */
 async function setup(config: Config = {}) {
   const ctx = new Context()
+  if (place === 'a confined process') {
+    await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write' })
+    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(PassThroughSandbox)
+  }
   await ctx.plugin(WorkerThreadCodeRuntime, config)
   const runtime = ctx.codeRuntime as WorkerThreadCodeRuntime
   return { ctx, runtime }
@@ -26,7 +38,9 @@ function tools(functions: Record<string, (args: unknown) => Promise<unknown>>): 
   }]
 }
 
-describe('WorkerThreadCodeRuntime — programs and bindings (real workers)', () => {
+describe.each(PLACES)('WorkerThreadCodeRuntime in %s — programs and bindings (real workers)', (current) => {
+  beforeAll(() => { place = current })
+
   it('registers with the seam descriptors', async () => {
     const { runtime } = await setup()
     expect(runtime.language).toBe('typescript')
@@ -180,7 +194,9 @@ describe('WorkerThreadCodeRuntime — programs and bindings (real workers)', () 
  */
 const MEMORY_CASE_TIMEOUT_MS = laneTimeoutAtLeast(180_000)
 
-describe('WorkerThreadCodeRuntime — budgets and containment (real workers)', { timeout: MEMORY_CASE_TIMEOUT_MS }, () => {
+describe.each(PLACES)('WorkerThreadCodeRuntime in %s — budgets and containment (real workers)', { timeout: MEMORY_CASE_TIMEOUT_MS }, (current) => {
+  beforeAll(() => { place = current })
+
   it('ends a hot loop at the compute budget — including behind a pending decoy dispatch', async () => {
     const { runtime } = await setup({ computeMs: 300, maxWallMs: 30_000 })
     const result = await runtime.run({
@@ -392,7 +408,7 @@ describe('WorkerThreadCodeRuntime — budgets and containment (real workers)', {
   })
 
   it('returns an exact completion at the default 64 MiB combined boundary', async () => {
-    const { runtime } = await setup()
+    const { runtime } = await setup({ maxMessageBytes: 128 * 1024 * 1024 })
     // [] costs two bytes and the JSON string contributes two quotes, leaving
     // exactly this many payload bytes under the 67_108_864-byte default.
     const result = await runtime.run({ program: 'return "x".repeat(67_108_860)', bindings: [] })
@@ -448,7 +464,44 @@ describe('WorkerThreadCodeRuntime — budgets and containment (real workers)', {
   }, 15_000)
 })
 
-describe('WorkerThreadCodeRuntime — hostile programs (real workers)', () => {
+describe.each(PLACES)('WorkerThreadCodeRuntime in %s — hostile programs (real workers)', (current) => {
+  beforeAll(() => { place = current })
+
+  it('ends a program that starts calls in a loop without waiting for them', async () => {
+    const { runtime } = await setup()
+    let calls = 0
+    const result = await runtime.run({
+      program: 'for (let i = 0; i < 80_000; i++) tools.slow({}).catch(() => {}); await new Promise(() => {})',
+      bindings: tools({ slow: () => { calls += 1; return new Promise(() => {}) } }),
+    })
+    expect(result.error).toEqual({
+      kind: 'exception',
+      message: 'too many tool calls are waiting for an answer; await earlier calls before starting more',
+    })
+    expect(calls).toBeGreaterThan(50_000)
+    expect(calls).toBeLessThan(80_000)
+  }, MEMORY_CASE_TIMEOUT_MS)
+
+  it('counts the memory of empty arrays in the arguments of unanswered calls', async () => {
+    const { runtime } = await setup()
+    let calls = 0
+    const result = await runtime.run({
+      program: 'const rows = Array.from({ length: 200_000 }, () => []); for (let i = 0; i < 6; i++) tools.slow({ rows }).catch(() => {}); await new Promise(() => {})',
+      bindings: tools({ slow: () => { calls += 1; return new Promise(() => {}) } }),
+    })
+    expect(result.error?.message).toBe('too many tool calls are waiting for an answer; await earlier calls before starting more')
+    expect(calls).toBe(3)
+  }, MEMORY_CASE_TIMEOUT_MS)
+
+  it('accepts large arguments in total when earlier calls are answered', async () => {
+    const { runtime } = await setup()
+    const result = await runtime.run({
+      program: 'for (let i = 0; i < 40; i++) await tools.take({ text: "x".repeat(8_000_000) }); return "done"',
+      bindings: tools({ take: () => Promise.resolve(null) }),
+    })
+    expect(result).toEqual({ logs: [], value: 'done' })
+  }, MEMORY_CASE_TIMEOUT_MS)
+
   it('survives forged port traffic: unknown binding names, duplicate ids, junk shapes', async () => {
     const { runtime } = await setup()
     const result = await runtime.run({
@@ -709,41 +762,6 @@ describe('WorkerThreadCodeRuntime — hostile programs (real workers)', () => {
     })
   })
 
-  it('rejects forged lossy binding arguments again at the host boundary', async () => {
-    const { runtime } = await setup()
-    let calls = 0
-    const result = await runtime.run({
-      program: `
-        const { parentPort } = await import('node:worker_threads');
-        const forged = (id, args) => new Promise((resolve) => {
-          const receive = (message) => {
-            if (message?.type !== 'reply' || message.id !== id) return;
-            parentPort.off('message', receive);
-            resolve(message);
-          };
-          parentPort.on('message', receive);
-          parentPort.postMessage({ type: 'call', id, global: 'tools', name: 'never', args });
-        });
-        const sparse = []; sparse.length = 1;
-        const cycle = {}; cycle.self = cycle;
-        return await Promise.all([
-          forged(8001, new Date()),
-          forged(8002, -0),
-          forged(8003, sparse),
-          forged(8004, cycle),
-        ]);
-      `,
-      bindings: tools({ never: async () => { calls += 1; return null } }),
-    })
-    expect(calls).toBe(0)
-    expect(result.value).toEqual([8001, 8002, 8003, 8004].map(id => ({
-      type: 'reply',
-      id,
-      ok: false,
-      message: 'binding arguments must be lossless JSON',
-    })))
-  })
-
   it('contains throwing getters while snapshotting binding resolutions', async () => {
     const { runtime } = await setup()
     const result = await runtime.run({
@@ -791,7 +809,50 @@ describe('WorkerThreadCodeRuntime — hostile programs (real workers)', () => {
   })
 })
 
-describe('WorkerThreadCodeRuntime — seam misuse and lifecycle', () => {
+// A confined worker's messages are JSON text, which cannot carry these values: `-0` arrives as `0`,
+// and a cycle ends the process.
+describe('WorkerThreadCodeRuntime — values that only a thread can post', () => {
+  beforeAll(() => { place = 'a thread' })
+
+  it('rejects forged lossy binding arguments again at the host boundary', async () => {
+    const { runtime } = await setup()
+    let calls = 0
+    const result = await runtime.run({
+      program: `
+        const { parentPort } = await import('node:worker_threads');
+        const forged = (id, args) => new Promise((resolve) => {
+          const receive = (message) => {
+            if (message?.type !== 'reply' || message.id !== id) return;
+            parentPort.off('message', receive);
+            resolve(message);
+          };
+          parentPort.on('message', receive);
+          parentPort.postMessage({ type: 'call', id, global: 'tools', name: 'never', args });
+        });
+        const sparse = []; sparse.length = 1;
+        const cycle = {}; cycle.self = cycle;
+        return await Promise.all([
+          forged(8001, new Date()),
+          forged(8002, -0),
+          forged(8003, sparse),
+          forged(8004, cycle),
+        ]);
+      `,
+      bindings: tools({ never: async () => { calls += 1; return null } }),
+    })
+    expect(calls).toBe(0)
+    expect(result.value).toEqual([8001, 8002, 8003, 8004].map(id => ({
+      type: 'reply',
+      id,
+      ok: false,
+      message: 'binding arguments must be lossless JSON',
+    })))
+  })
+})
+
+describe.each(PLACES)('WorkerThreadCodeRuntime in %s — seam misuse and lifecycle', (current) => {
+  beforeAll(() => { place = current })
+
   it('rejects invalid and duplicate binding globals loudly', async () => {
     const { runtime } = await setup()
     const cases: [string, RegExp][] = [

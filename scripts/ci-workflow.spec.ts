@@ -38,6 +38,56 @@ describe('CI workflow', () => {
     }
   })
 
+  it('routes to the in-house pools only pull requests from a branch of this repository', () => {
+    const expressions: string[] = []
+    const collect = (value: unknown): void => {
+      if (typeof value === 'string') {
+        if (/vars\.ARX_CI_FAILOVER_/.test(value)) expressions.push(value.replaceAll(/\s+/g, ' ').trim())
+      } else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
+    }
+    collect(loadWorkflow('.github/workflows/ci.yml'))
+
+    expect(expressions.filter(expression => expression.includes("fromJSON('[\"self-hosted\""))).toHaveLength(5)
+    // A deleted head repository is null, which also differs from this repository.
+    const sameRepository = "github.event.pull_request.user.login != 'dependabot[bot]' "
+      + '&& github.event.pull_request.head.repo.full_name == github.repository'
+    const inHouse = ['LINUX', 'WINDOWS'].map(os => `vars.ARX_CI_FAILOVER_${os} == 'selfhosted' && ${sameRepository}`)
+    const hosted = "vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' "
+      + '|| github.event.pull_request.head.repo.full_name != github.repository'
+    // The whole expression is one selector, or one selector that picks between two literals.
+    const choice = /^ && (?:'[^']*'|fromJSON\('[^']*'\)) \|\| '[^']*' \}\}$/
+    for (const expression of expressions) {
+      const valid = expression === hosted || inHouse.some(selector => (
+        expression === selector || (expression.startsWith(`\${{ ${selector}`) && choice.test(expression.slice(4 + selector.length)))
+      ))
+      expect(valid, expression).toBe(true)
+    }
+  })
+
+  it('names an in-house pool only in the failover selectors and the dispatch-only drills', () => {
+    const named: string[] = []
+    for (const file of readdirSync(resolve(root, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)).sort()) {
+      const { jobs } = loadWorkflow(`.github/workflows/${file}`)
+      if (!isRecord(jobs)) throw new TypeError(`${file} must define jobs`)
+      for (const [jobName, job] of Object.entries(jobs)) {
+        if (isRecord(job) && /self-hosted|vm-backup|arx-win-ci/.test(JSON.stringify([job['runs-on'], job.strategy]))) {
+          named.push(`${file} ${jobName}`)
+          if (file === 'ci.yml') expect(job['runs-on'], jobName).toContain('vars.ARX_CI_FAILOVER_')
+        }
+      }
+    }
+    // Other tests in this file pin the dispatch-only condition of the two drills.
+    expect(named).toEqual([
+      'ci-master.yml serial-linux-selfhosted',
+      'ci-master.yml serial-windows',
+      'ci.yml node-24',
+      'ci.yml node-24-coverage',
+      'ci.yml node-24-consumers',
+      'ci.yml windows-native',
+      'ci.yml all-checks-passed',
+    ])
+  })
+
   it('keeps required Wine and native Windows jobs, native failover, and a dispatch-only standby', () => {
     const workflow = loadWorkflow('.github/workflows/ci.yml')
     const masterWorkflow = loadWorkflow('.github/workflows/ci-master.yml')
