@@ -197,6 +197,21 @@ describe('isolated project runtime through Loader and HTTP', () => {
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 503 })
   })
+  it('stays open after requests that a restarting supervisor refused, and serves the next ones', async () => {
+    const f = await setup()
+    const listenAgain = await f.supervisor.refuseConnections()
+    const page = f.runtime.streamMux(f.authority, new AbortController().signal)[Symbol.asyncIterator]().next()
+      .catch((error: unknown) => error)
+    const prompt = f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    expect(await page).toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    // Without a lease there is nothing to cancel at the supervisor that is not there.
+    await f.runtime.quiesce()
+    await listenAgain()
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).resolves.toMatchObject({ ok: true })
+    expect(f.supervisor.cancelled).toEqual([])
+    expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error')).toEqual([])
+  })
   it('names RUNTIME_UNAVAILABLE when the cancellation of a failed request cannot resolve the operator credential', async () => {
     const f = await setup()
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))

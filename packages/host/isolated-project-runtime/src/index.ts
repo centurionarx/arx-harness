@@ -629,6 +629,12 @@ export class IsolatedProjectRuntime extends Service {
       return { response, lease }
     } catch (error) {
       lease.settle()
+      // A refused connection carried no request, so the supervisor has no operation to confirm. Only `cancel` can settle
+      // a cancellation that is already running.
+      if (lease.cancelling === undefined && object(object(error)?.cause)?.code === 'ECONNREFUSED') {
+        this.leases.delete(lease.operationId)
+        failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+      }
       await this.cancel(lease, 'request-failed')
       throw error
     }

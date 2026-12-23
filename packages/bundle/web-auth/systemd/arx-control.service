@@ -3,6 +3,8 @@
 Description=arx web-auth control
 Wants=network-online.target arx-supervisor.service
 After=network-online.target arx-control-initialize.service
+# Keep trying: with a limit, a few failures in ten seconds would need an operator to start the service again.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify

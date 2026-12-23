@@ -4,6 +4,8 @@
 Description=arx web-auth supervisor
 Requires=arx-relay.socket
 After=arx-relay.socket network.target
+# Keep trying: with a limit, a few failures in ten seconds would need an operator to start the service again.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify

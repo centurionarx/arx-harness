@@ -61,7 +61,7 @@ With a second argument, the path of a file with a password, the program creates 
 
 The configuration is one JSON object, [`controlConfigSchema`](src/control.ts). It contains the identity key, the credential for the supervisor and the mail key, so only control's own system user may read it. `RUNTIME_DIRECTORY` names a private directory, in memory where possible, into which the program writes these keys as files with mode 0600, because the providers accept only files.
 
-When a worker operation ends without a confirmation, for example because the supervisor crashed, control ends with 1, and the service manager starts control and the supervisor again. Error lines on stderr name the reporting plugin and give an error object only by its class.
+When a worker operation ends without a confirmation, for example because the supervisor crashed, control ends with 1, and the service manager starts control and the supervisor again. Until the supervisor listens, control answers requests for a worker with 503 and keeps running. Error lines on stderr name the reporting plugin and give an error object only by its class.
 
 A restart of control ends every running turn, because the supervisor must restart with it. Logins and stored history remain. An open page then shows that it could not check the session, and works again after a reload.
 

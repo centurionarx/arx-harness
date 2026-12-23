@@ -69,6 +69,7 @@ Set a monthly limit for the key in the provider's console as well. It is the onl
 Without this step workers have no network at all. To give them a list of sites, install Squid and its files as [Internet access](../../packages/bundle/web-auth/README.md#internet-access) describes. Then copy the drop-in that opens the way, start the proxy, and set `egressSocket` in the supervisor configuration:
 
 ```sh
+units=/opt/arx/current/node_modules/@arx-ai/arx-web-auth/systemd
 cp -r "$units"/arx-worker@.service.d /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now arx-squid
