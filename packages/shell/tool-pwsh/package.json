@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-pwsh",
   "description": "Model-facing pwsh tool over the bash executor seam",
-  "version": "1.0.150",
+  "version": "1.0.151",
   "publishConfig": {
     "access": "public"
   },
