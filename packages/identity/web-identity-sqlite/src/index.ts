@@ -4,12 +4,12 @@
  * @module @arx-ai/arx-web-identity-sqlite
  */
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, open, realpath } from 'node:fs/promises'
+import { lstat, open, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { Context, Service } from '@arx-ai/cordis'
-import { privateAccessViolation } from '@arx-ai/arx-atomic-write'
+import { ensurePrivateDirectory, privateAccessViolation } from '@arx-ai/arx-atomic-write'
 import z from '@arx-ai/schemastery'
 import { WebIdentity, WebIdentityError, identityFailure, ModuleId } from '@arx-ai/arx-web-identity'
 import type { AdminUserList, AdminUserSummary, AuthAudience, AuthInvalidationReason, AuthState, AuthorityEvent, AuthorityRecord, IdentityDeliveryProvider, JsonValue, LoginResult, ModuleCatalog, ModuleId as ModuleIdType, OwnerResource, OwnedResource, OwnerScope, PageOptions, ProjectId, RequestAuthority, WebAuthSessionId, WebModule, WebPrincipal, WebUserId } from '@arx-ai/arx-web-identity'
@@ -283,10 +283,8 @@ export class SqliteWebIdentity extends WebIdentity {
       identityFailure('AUTH_CONFIGURATION', 503, 'Separate private identity storage and authority required')
     }
     this.key = await readPrivateKey(this.config.privateKeyPath)
-    // TODO: create the directory with a protected current-user DACL on Windows; mode 0o700 sets no Windows ACL, so a
-    // directory initialized outside a private parent fails the access check below until the operator restricts it.
     if (this.config.allowInitialize === true)
-      await mkdir(dirname(this.config.path), { recursive: true, mode: 0o700 })
+      await ensurePrivateDirectory(dirname(this.config.path))
     const parent = await lstat(dirname(this.config.path))
     if (!parent.isDirectory() || parent.isSymbolicLink())
       identityFailure('AUTH_CONFIGURATION', 503, 'Private identity directory required')

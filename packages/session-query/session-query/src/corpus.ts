@@ -3,6 +3,7 @@
 import type { Context, Fiber } from '@arx-ai/cordis'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@arx-ai/arx-session'
 import type SessionPersistence from '@arx-ai/arx-session-persistence'
+import type { SessionPersistenceRevision, SessionPersistenceSnapshot } from '@arx-ai/arx-session-persistence'
 import type { SessionRecord } from './types.ts'
 import { SessionQueryError } from './config.ts'
 import { assertSessionHeadersCompatible } from './sources.ts'
@@ -27,6 +28,15 @@ export interface LogicalSessionSource {
 export type LogicalProjectionResult<Value> =
   | { sessionId: SessionId; status: 'fulfilled'; value: Value }
   | { sessionId: SessionId; status: 'rejected'; reason: unknown }
+
+/**
+ * Projected values of persisted logs, each valid only while its log keeps the
+ * paired revision. The caller owns one map per projection.
+ */
+export type RevisionedProjections<Value> = Map<SessionId, {
+  readonly revision: SessionPersistenceRevision
+  readonly value: Value
+}>
 
 /** Resolves a live-preferred corpus against the persistence service mounted now. */
 export class SessionCorpus {
@@ -120,14 +130,19 @@ export class SessionCorpus {
    *
    * The synchronous projector runs before a persisted worker claims its next id.
    * Full logs are borrowed only for that call and never retained by the batch.
+   * A persisted log is read only when `known` holds no value for its listed
+   * revision; values read here are added to `known`, and entries of sessions
+   * absent from the listing are dropped. Live sources are never stored.
    * @param sessionIds - sessions to resolve in first-occurrence order.
    * @param project - synchronous fold that owns/clones every retained value.
+   * @param known - structured-cloneable values of earlier calls with the same `project`.
    * @param signal - cancellation shared by listing and every persisted inspection.
    * @returns one fulfilled or rejected projected result per unique requested id.
    */
   async projectMany<Value>(
     sessionIds: readonly SessionId[],
     project: (source: LogicalSessionSource) => Value,
+    known: RevisionedProjections<Value>,
     signal?: AbortSignal,
   ): Promise<LogicalProjectionResult<Value>[]> {
     const ids = [...new Set(sessionIds)]
@@ -152,9 +167,9 @@ export class SessionCorpus {
       return orderedResults(ids, resolved)
     }
 
-    let persisted: SessionHeader[]
+    let persisted: SessionPersistenceSnapshot[]
     try {
-      persisted = await listPersisted(persistence, signal)
+      persisted = await listPersistedSnapshots(persistence, signal)
       signal?.throwIfAborted()
     } catch (error: unknown) {
       if (signal?.aborted) signal.throwIfAborted()
@@ -163,7 +178,10 @@ export class SessionCorpus {
       }
       return orderedResults(ids, resolved)
     }
-    const persistedById = new Map(persisted.map(header => [header.id, header]))
+    const persistedById = new Map(persisted.map(snapshot => [snapshot.header.id, snapshot]))
+    for (const id of known.keys()) {
+      if (!persistedById.has(id)) known.delete(id)
+    }
     const resolvePersisted = async (sessionId: SessionId): Promise<void> => {
       const listed = persistedById.get(sessionId)
       if (listed === undefined) {
@@ -175,6 +193,11 @@ export class SessionCorpus {
       }
       try {
         signal?.throwIfAborted()
+        const reusable = known.get(sessionId)
+        if (reusable?.revision === listed.revision && this._ctx.sessions.get(sessionId) === undefined) {
+          resolved.set(sessionId, { sessionId, status: 'fulfilled', value: structuredClone(reusable.value) })
+          return
+        }
         const loaded = await inspectPersisted(persistence, sessionId, signal)
         signal?.throwIfAborted()
         const attached = this._ctx.sessions.get(sessionId)
@@ -182,11 +205,14 @@ export class SessionCorpus {
           resolved.set(sessionId, projectSource(sessionId, sourceLive(attached), project, signal))
           return
         }
-        assertSessionHeadersCompatible(loaded.meta, listed)
-        resolved.set(sessionId, projectSource(sessionId, {
-          header: loaded.meta,
-          events: loaded.events,
-        }, project, signal))
+        assertSessionHeadersCompatible(loaded.meta, listed.header)
+        const result = projectSource(sessionId, { header: loaded.meta, events: loaded.events }, project, signal)
+        // The revision was listed before the read. If the log changed in between,
+        // the next listing reports another revision and this entry is read again.
+        if (result.status === 'fulfilled') {
+          known.set(sessionId, { revision: listed.revision, value: structuredClone(result.value) })
+        }
+        resolved.set(sessionId, result)
       } catch (error: unknown) {
         if (signal?.aborted) signal.throwIfAborted()
         resolved.set(sessionId, { sessionId, status: 'rejected', reason: error })
@@ -249,12 +275,21 @@ function orderedResults<Value>(
   return ids.map(sessionId => resolved.get(sessionId) as LogicalProjectionResult<Value>)
 }
 
-async function listPersisted(
+function listPersisted(persistence: SessionPersistence, signal?: AbortSignal): Promise<SessionHeader[]> {
+  return listingOf(() => persistence.list(signal), signal)
+}
+
+function listPersistedSnapshots(
   persistence: SessionPersistence,
   signal?: AbortSignal,
-): Promise<SessionHeader[]> {
+): Promise<SessionPersistenceSnapshot[]> {
+  return listingOf(() => persistence.listSnapshots(signal), signal)
+}
+
+/** Await one persistence listing; cancellation keeps its reason and any other failure becomes a query error. */
+async function listingOf<Item>(list: () => Promise<Item[]>, signal?: AbortSignal): Promise<Item[]> {
   try {
-    return await persistence.list(signal)
+    return await list()
   } catch (error: unknown) {
     if (signal?.aborted) signal.throwIfAborted()
     throw new SessionQueryError(

@@ -1,7 +1,7 @@
 import { Context, Service } from '@arx-ai/cordis'
 import { execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { chmod, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Journal from '@arx-ai/arx-identity-authority-journal'
@@ -121,6 +121,22 @@ describe('identity projection closed configuration and recovery', () => {
     await rm(paths.database)
     await rename(saved, paths.database)
     await expect(load(paths, { path: join(paths.state, 'missing.sqlite') })).rejects.toMatchObject({ code: 'AUTH_SCHEMA' })
+  })
+  it('initializes a private database directory under a parent that other accounts can read', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
+    fixture = await identityHarness()
+    const { paths } = fixture
+    await fixture.close(false)
+    const shared = join(paths.root, 'shared')
+    await mkdir(shared)
+    // Windows children inherit the entry, so the directory is private only when it is created with its own entries.
+    if (process.platform === 'win32') execFileSync('icacls', [shared, '/grant', '*S-1-1-0:(OI)(CI)(R)'])
+    else await chmod(shared, 0o755)
+    const path = join(shared, 'state', 'identity.sqlite')
+    ctx = await load(paths, { path, allowInitialize: true })
+    await ctx.fiber.dispose()
+    // A restart checks the access of the directory and of the database file.
+    ctx = await load(paths, { path })
+    expect((await ctx.webIdentity.login('arxadmin', fixture.passwords.master, 'admin')).token).toEqual(expect.any(String))
   })
   it('rejects a database whose directory is not a directory before reading its access', { timeout: HARNESS_SETUP_TIMEOUT_MS }, async () => {
     fixture = await identityHarness()

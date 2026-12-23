@@ -2,7 +2,7 @@
 
 [English](index.md) | Português
 
-Inicie a Web UI seguindo o [README da raiz](../../../README.pt-BR.md#run); o comando imprime a URL. Este guia começa com o servidor já em execução. O processo `arx` usa o diretório de onde foi iniciado como local padrão no sistema de arquivos, mas uma Web UI nova não tem workspace selecionado até você adicionar um.
+Inicie a Web UI seguindo o [README da raiz](../../../README.pt-BR.md#run); o comando imprime um [link de acesso](./security.pt-BR.md#the-access-link) e o abre no seu navegador. Este guia começa com o servidor já em execução. O processo `arx` usa o diretório de onde foi iniciado como local padrão no sistema de arquivos, mas uma Web UI nova não tem workspace selecionado até você adicionar um.
 
 ## Configurar um modelo
 

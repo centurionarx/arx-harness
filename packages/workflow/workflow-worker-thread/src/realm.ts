@@ -16,14 +16,22 @@ export class MaterializeError extends Error {
   }
 }
 
+/** Label returned when reading or coercing a thrown value throws. */
+const UNRENDERABLE = '[unrenderable thrown value]'
+
+/** A V8 stack line located in the workflow script, whose vm filename is `workflow:<meta.name>`. */
+const SCRIPT_FRAME = /^ +at (?:async )?(?:.*\()?workflow:.+:\d+:\d+\)?$/
+
 /**
- * Render a thrown value to failure text without ever throwing: prefer the
+ * Render a thrown value for the host log without ever throwing: prefer the
  * `stack` (host or realm — a realm error's `stack` is a plain string read),
- * fall back to `message`, then `String()`. Reading those properties MAY run
- * script code (a getter, `toString`) — accepted under the module's trust
- * premise; if that code itself throws, a fixed label is returned instead.
+ * fall back to `message`, then `String()`. The stack names host files, so a
+ * workflow result or a value handed to the script uses {@link renderFailure}.
+ * Reading those properties MAY run script code (a getter, `toString`) —
+ * accepted under the module's trust premise; if that code itself throws, a
+ * fixed label is returned instead.
  * @param error - any value thrown in the host or worker realm.
- * @returns human-readable text for the failure report; prefers the stack.
+ * @returns human-readable text for the log; prefers the complete stack.
  */
 export function renderThrown(error: unknown): string {
   try {
@@ -35,7 +43,31 @@ export function renderThrown(error: unknown): string {
   } catch {
     // A throwing accessor/toString on the thrown value — rendering must be
     // total (drive()'s never-reject contract), so fall back to a fixed label.
-    return '[unrenderable thrown value]'
+    return UNRENDERABLE
+  }
+}
+
+/**
+ * Render a thrown value for the workflow's caller without ever throwing: the
+ * name and message, then only the stack lines located in the workflow script.
+ * Engine, Node, and host frames are omitted because the script's author cannot
+ * act on them and they name host files. Property reads follow the trust
+ * premise of {@link renderThrown}.
+ * @param error - any value thrown in the host or worker realm.
+ * @returns the failure text, followed by one line per script frame.
+ */
+export function renderFailure(error: unknown): string {
+  try {
+    const { name, message, stack } = (error ?? {}) as { name?: unknown; message?: unknown; stack?: unknown }
+    const named = typeof name === 'string' && name.length > 0 ? `${name}: ` : ''
+    const text = typeof message === 'string' && message.length > 0 ? `${named}${message}` : String(error)
+    if (typeof stack !== 'string') return text
+    // The stack repeats the message; skip it so a message line that looks like a frame is not listed twice.
+    const frames = stack.replace(text, '').split('\n').filter(line => SCRIPT_FRAME.test(line))
+    return [text, ...frames].join('\n')
+  } catch {
+    // Same total-rendering fallback as renderThrown, for the same throwing accessor/toString.
+    return UNRENDERABLE
   }
 }
 
@@ -71,7 +103,7 @@ export function materializeFromRealm(value: unknown, root = 'value'): unknown {
     if (error instanceof MaterializeError) throw error
     // A property read ran script code that threw; total-ize it so callers can
     // keep the narrow MaterializeError contract.
-    throw new MaterializeError(root, `reading the value threw: ${renderThrown(error)}`)
+    throw new MaterializeError(root, `reading the value threw: ${renderFailure(error)}`)
   }
 }
 

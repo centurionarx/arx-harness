@@ -5,15 +5,19 @@ import type {
   ClientBundleRegistration, ClientModuleCreateOptions, ClientModuleLoaderTarget, ArxWindow,
   WebBootEntry,
 } from '@arx-ai/arx-client-modules/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppWebEntry } from '../src/boot.ts'
 
 const MODULES_ID = '@arx-ai/arx-client-modules'
 const win = globalThis as ArxWindow
 const moduleFace = modulesClient as unknown as Record<string, unknown>
 
+// The browser already holds access; access-gate.client.spec.ts covers a browser without it.
+beforeEach(() => { vi.stubGlobal('fetch', async () => new Response(null, { status: 204 })) })
+
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   delete win.__ARX_BOOT__
   delete win.__ModuleLoader__
   document.body.innerHTML = ''
@@ -76,6 +80,22 @@ describe('bootstrap failure rendering', () => {
       const duplicate = { id: 'duplicate', url: '/duplicate/client.js', rev: '1' }
       win.__ARX_BOOT__ = { rev: 'graph', entries: [duplicate, duplicate] }
     }, 'duplicate graph entry "duplicate"')
+  })
+})
+
+describe('launch access', () => {
+  it('creates no module before access, and ends the wait when disposed', async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 401 }))
+    const create = vi.fn(() => { throw new Error('no module may load') })
+    installFacade(create)
+    const container = document.createElement('div')
+    document.body.append(container)
+    const entry = new AppWebEntry(container)
+    const running = entry.run()
+    await vi.waitFor(() => { expect(container.querySelector('[data-arx-access="missing"]')).not.toBeNull() })
+    await entry.dispose()
+    await running
+    expect(create).not.toHaveBeenCalled()
   })
 })
 

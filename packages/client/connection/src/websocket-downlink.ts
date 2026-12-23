@@ -11,6 +11,9 @@ import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 
 type Frame = MuxFrame | HostFrame
 
+/** Which of the two event streams a downlink carries. */
+export type DownlinkKind = 'mux' | 'host'
+
 function serverRequest(frame: RpcRequest<Frame>): ServerRequest {
   return {
     type: 'server-request',
@@ -33,12 +36,13 @@ function send(socket: WebSocket, frame: RpcRequest<Frame>): Promise<void> {
   })
 }
 
-function failureFrame(error: unknown): RpcRequest<Frame> {
+/** The one failure text a browser receives; the source error can carry credentials or another process's output. */
+function failureFrame(): RpcRequest<Frame> {
   return {
     rpcId: RpcId(randomUUID()),
     payload: {
       type: 'stream/error',
-      error: { code: 'internal', message: String(error), details: {} },
+      error: { code: 'internal', message: 'Event stream failed', details: {} },
     },
   }
 }
@@ -52,8 +56,15 @@ export class WebSocketDownlinks {
   private readonly server = new WebSocketServer({ noServer: true })
   private readonly pumps = new Set<Promise<void>>()
 
-  /** @param api - host API supplying the typed event streams. */
-  constructor(private readonly api: Pick<ApiProxy, 'events'>) {}
+  /**
+   * @param api - host API supplying the typed event streams.
+   * @param reportFailure - records on the server the error that ended a stream
+   *   while its browser was still connected; the browser receives only a fixed text.
+   */
+  constructor(
+    private readonly api: Pick<ApiProxy, 'events'>,
+    private readonly reportFailure: (kind: DownlinkKind, error: unknown) => void,
+  ) {}
 
   /**
    * Upgrade one socket and pump the mux stream until either side closes.
@@ -62,7 +73,7 @@ export class WebSocketDownlinks {
    * @param head - Bytes already read after the upgrade headers.
    */
   handleMux(req: IncomingMessage, socket: Duplex, head: Buffer): void {
-    this.upgrade(req, socket, head, signal => this.api.events.mux({
+    this.upgrade('mux', req, socket, head, signal => this.api.events.mux({
       rpcId: RpcId(randomUUID()),
       payload: {},
     }, signal))
@@ -75,7 +86,7 @@ export class WebSocketDownlinks {
    * @param head - Bytes already read after the upgrade headers.
    */
   handleHost(req: IncomingMessage, socket: Duplex, head: Buffer): void {
-    this.upgrade(req, socket, head, signal => this.api.events.host({
+    this.upgrade('host', req, socket, head, signal => this.api.events.host({
       rpcId: RpcId(randomUUID()),
       payload: {},
     }, signal))
@@ -97,6 +108,7 @@ export class WebSocketDownlinks {
   }
 
   private upgrade<F extends Frame>(
+    kind: DownlinkKind,
     req: IncomingMessage,
     socket: Duplex,
     head: Buffer,
@@ -109,13 +121,14 @@ export class WebSocketDownlinks {
       websocket.once('message', () => {
         websocket.close(1008, 'downlink only')
       })
-      const pump = this.pump(websocket, open(abort.signal), abort)
+      const pump = this.pump(kind, websocket, open(abort.signal), abort)
       this.pumps.add(pump)
       void pump.then(() => { this.pumps.delete(pump) })
     })
   }
 
   private async pump<F extends Frame>(
+    kind: DownlinkKind,
     socket: WebSocket,
     frames: AsyncIterable<RpcRequest<F>>,
     abort: AbortController,
@@ -123,9 +136,11 @@ export class WebSocketDownlinks {
     try {
       for await (const frame of frames) await send(socket, frame)
     } catch (error) {
-      if (!abort.signal.aborted) {
+      // A socket that is already closing ended the stream itself: nobody is left to tell and nothing failed.
+      if (!abort.signal.aborted && socket.readyState === WebSocket.OPEN) {
+        this.reportFailure(kind, error)
         try {
-          await send(socket, failureFrame(error))
+          await send(socket, failureFrame())
         } catch {
           // Socket loss won the race; no downstream remains to receive the failure frame.
         }

@@ -1,6 +1,7 @@
 /**
- * Atomic, flushed file replacement, cross-process writer coordination, and
- * verification that only the process user can reach an existing entry.
+ * Atomic, flushed file replacement, private directory creation, cross-process
+ * writer coordination, and verification that only the process user can reach an
+ * existing entry.
  * Private Windows files use native protected DACLs, not Node's POSIX mode bits.
  * @module @arx-ai/arx-atomic-write
  */
@@ -93,6 +94,20 @@ async function ensureDirectoryPosix(path: string, mode: number | undefined): Pro
     }
     if (current === stop) return
   }
+}
+
+/**
+ * Create a directory, and any missing parents, that only the process user can
+ * reach. Windows creates each one with a protected current-user-only DACL
+ * before it appears at its final path; POSIX creates each one with mode 0700,
+ * subject to umask, and does not flush the parent entries. Existing
+ * directories are left unchanged, so the caller verifies the result with
+ * {@link privateAccessViolation}.
+ * @param path - absolute directory path.
+ */
+export async function ensurePrivateDirectory(path: string): Promise<void> {
+  if (process.platform === 'win32') await ensureDirectoryWin32(path, 0o700)
+  else await mkdir(path, { recursive: true, mode: 0o700 })
 }
 
 /**
