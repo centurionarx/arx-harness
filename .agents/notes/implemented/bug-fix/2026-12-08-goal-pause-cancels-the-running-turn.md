@@ -24,7 +24,7 @@ In a direct human turn the pause could also be undone. The [goal tools](../featu
 
 [`user-pause.spec.ts`](../../../../packages/goal/goal-round-driver/tests/user-pause.spec.ts) mounts the real agent loop, goal service, goal tools, `/goal` command, and round driver with only the model scripted. For both the Remote `pause` endpoint and `/goal pause` it proves that a pause during the human turn that created the goal aborts that turn before the scripted `get_goal` and `resume` calls run, and that a pause during an automatic round aborts the round and schedules no further one. It also proves that the model's own `pause` leaves its turn running, that a later direct human turn can still resume the goal, and that a human resume issued while the cancelled round or human turn is still ending stays in effect. The first four cases fail on the previous implementation. The goal service suite covers the idle, stale-ref, child-agent, and turn-keeping branches.
 
-The keyless Web journey [`goal-pause-running-turn.e2e.ts`](../../../../apps/web/tests/goal-pause-running-turn.e2e.ts) boots the shipped Web composition, replays one model call that creates a goal and holds the next model call open, clicks the goal bar's pause control in a real browser, and pins the session log projection and the paused goal bar.
+The keyless Web journey [`goal-stop-running-turn.e2e.ts`](../../../../apps/web/tests/goal-stop-running-turn.e2e.ts) boots the shipped Web composition, replays one model call that creates a goal and holds the next model call open, clicks the goal bar's pause control in a real browser, and pins the session log projection and the paused goal bar.
 
 ## Alternatives considered
 
@@ -42,4 +42,4 @@ The keyless Web journey [`goal-pause-running-turn.e2e.ts`](../../../../apps/web/
 - While the pause owns the cancellation, the driver ignores every `aborted` ending until the next idle edge. A stop request issued after a pause and a resume, while the cancelled turn is still ending, therefore does not disarm the goal: it stays active and armed and the next round starts. Telling that stop apart needs a signal the agent does not publish.
 - The pause cancels only the root agent's own running turn. With the root idle and a background subagent still running, the pause cancels nothing.
 - The meaning of `pause` changed for every caller: a plugin that pauses from inside a turn that must continue calls `pauseKeepingTurn`, because `pause` ends that turn.
-- `complete`, `clear`, and `edit` from a human control still leave the running turn untouched. After a clear in a direct human turn the model can create a goal again. That behavior is outside this decision.
+- `complete` and `edit` from a human control still leave the running turn untouched. `clear` is covered by [its own decision](2026-12-22-goal-clear-cancels-the-running-turn.md).
