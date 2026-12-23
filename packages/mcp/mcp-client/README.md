@@ -35,8 +35,8 @@ The model sees `mcp__github__create_issue`, `mcp__web__search`, … — the same
 |---|---|---|---|
 | `transport` | both | yes | `"stdio"` or `"streamable-http"` |
 | `serverName` | both | yes | Namespace for this server's model-facing tool names; `[A-Za-z0-9_-]{1,32}`, unique across live instances |
-| `command` | stdio | yes | Executable to spawn |
-| `args` | stdio | no | Arguments passed to the command |
+| `command` | stdio | yes | Name or path of one program or script to spawn, without arguments |
+| `args` | stdio | no | Arguments passed to the command unchanged; a Windows `.cmd` or `.bat` command rejects an argument that contains a line break |
 | `env` | stdio | no | Extra env vars merged on top of scrubbed ambient env |
 | `cwd` | stdio | no | Working directory for the child process |
 | `url` | http | yes | MCP server URL |

@@ -4,7 +4,7 @@ This neutral Cordis provider owns the existing SlotRegistry and framework snapsh
 
 Native boot disables browser persistence for these stores and clears arx view caches when a principal's tree ends. Cleanup preserves only the neutral `arx.web.logout-denial` guard; the auth owner removes it after a matching logout acknowledgement or fresh server-validated admission. The composition flag is a readonly tree view, never authorization. Project remains the default for existing local deployments.
 
-The architecture and pending integrated acceptance are recorded in the [application composition proposal](../../../.agents/notes/proposed/architecture/2026-10-08-native-application-slots-and-boot-lifetime.md).
+The architecture and its pending acceptance are recorded in the [application composition decision](../../../.agents/notes/implemented/architecture/2026-10-08-native-application-slots-and-boot-lifetime.md).
 
 ## Model Experience
 
@@ -26,4 +26,4 @@ None. This package changes no provider-request prefix, schema order, or model co
 
 - Application props omit project hooks at compile time, but tree composition is not a backend authorization boundary. Native HTTP, RPC, event, and worker admission remain responsible for access checks.
 - Browser view persistence is disabled in authenticated trees. Durable owner content belongs to the server storage provider; session resume and fork require genuine project services.
-- Complete installed-bundle, browser, and operational isolation acceptance for the native graph remains pending in the linked proposal.
+- Complete installed-bundle, browser, and operational isolation acceptance for the native graph remains pending in the linked decision.

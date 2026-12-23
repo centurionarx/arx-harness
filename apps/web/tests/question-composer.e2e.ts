@@ -158,6 +158,14 @@ describe('web e2e: resident question composer round trip', () => {
         expect(squeeze.scrolls).toBe(true)
         // Sub-pixel tolerance: every row's copy stays inside its border box.
         expect(squeeze.spill).toBeLessThan(0.6)
+        // No reader scrolled, so a transcript pinned to the bottom stays pinned
+        // across the resize. Settling at each height gives the next resize a
+        // nonzero position to clamp, which is when a clamp could read as the reader.
+        await expect.poll(() => page.locator('[data-conversation-scroll]').evaluate(el => ({
+          overflows: el.scrollHeight > el.clientHeight,
+          toFloor: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
+        })), { timeout: 10_000 }).toEqual({ overflows: true, toFloor: 0 })
+        expect(await page.getByRole('button', { name: 'Back to bottom' }).count()).toBe(0)
       }
       await page.setViewportSize(original)
     }
@@ -226,12 +234,8 @@ describe('web e2e: resident question composer round trip', () => {
     await expect.poll(() => page.locator('textarea').first().isEnabled(), { timeout: 10_000 }).toBe(true)
     // Golden of the answered transcript: the ask_user_question round trip
     // rendered as history (question tool row + DONE), composer takeover gone.
-    // The transcript follows itself back to the bottom after the answer, and
-    // the affordance that says it has not is what the golden must not catch.
-    await expect.poll(
-      () => page.getByRole('button', { name: 'Back to bottom' }).count(),
-      { timeout: 15_000 },
-    ).toBe(0)
+    // The transcript never left the bottom, so the golden holds no Back to bottom.
+    expect(await page.getByRole('button', { name: 'Back to bottom' }).count()).toBe(0)
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(ANSWERED_EXPECTED, snapshot, MODE)
     expect(tripwire.pageErrors).toEqual([])

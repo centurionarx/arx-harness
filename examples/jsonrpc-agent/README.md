@@ -16,13 +16,14 @@ The surrounding runtime also loads JSONL session persistence and automatic conte
 | Variable | Purpose |
 |---|---|
 | `DEEPSEEK_API_KEY` | Credential passed to the OpenAI-compatible host endpoint |
-| `DEEPSEEK_BASE_URL` | Address of that OpenAI-compatible host endpoint |
 | `ARX_CWD` | Agent workspace for bash and filesystem tools |
 | `ARX_CONTEXT_WINDOW` | Context capacity recorded for the `ARX_MODEL` catalog entry in the minimal variant |
 | `ARX_MAX_TOKENS_AS_SUCCESS` | `true` (default) accepts token-limited results; `false` reports them as errors |
 | `ARX_MODEL` | Default model used by `minimal.py`; `--model` takes precedence |
 | `ARX_SESSION_ROOT` | JSONL session directory |
 | `ARX_SYSTEM_PROMPT` | Deployment-provided coding persona |
+
+Both configurations fix the endpoint in the route's `baseURL` and do not read `DEEPSEEK_BASE_URL`. To use another OpenAI-compatible host, copy the configuration and change that field.
 
 Pass the config path through the Python SDK's `cordis` option or `ARX_CORDIS_CONFIG`. The bundled executable already carries every plugin named by this file; the target machine does not need Node.js.
 

@@ -193,8 +193,9 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
   // because the parser quotes the offending source line and in this document
   // that line is a secret. Only the code and position leave this function, and
   // the same rule governs every other diagnostic here: a value is never
-  // printed, and a key or name is printed only when it is a usable reference
-  // name or a record key inside its grammar.
+  // printed, except a `version` that is a safe integer, and a key or name is
+  // printed only when it is a usable reference name or a record key inside its
+  // grammar.
   const document = parseDocument(text, { prettyErrors: true, uniqueKeys: true })
   if (document.errors.length > 0) {
     throw new Error(`credentials-local: invalid document at ${filename}: ${
@@ -221,7 +222,7 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
     // typed after the wrong key.
     const declared = Number.isSafeInteger(fields['version'])
       ? `version ${String(fields['version'])}`
-      : 'a version that is not an integer'
+      : 'a version that is not a safe integer'
     throw new Error(`credentials-local: ${filename} declares ${declared}; this build reads version ${DOCUMENT_VERSION}`)
   }
   for (const key of keys) {

@@ -110,9 +110,9 @@ describe('real HTTP client object lifetime', () => {
     bench.held.add('session.create'); bench.held.add('session.fork')
     // Complete the worker mutations in sequence; both authorized receipts stay held at the client.
     const fork = Promise.allSettled([bench.sessions.fork({ sessionId: seeded.sessionId as SessionId })])
-    await waitFor(() => { expect([...bench.failures]).toEqual([]); expect(bench.reached.has('session.fork')).toBe(true) }, { timeout: 5000 })
+    await waitFor(() => { expect([...bench.failures]).toEqual([]); expect(bench.reached.has('session.fork')).toBe(true) })
     const create = Promise.allSettled([bench.sessions.create({ workspaceId: seeded.workspaceId as WorkspaceId })])
-    await waitFor(() => { expect([...bench.failures]).toEqual([]); expect([...bench.reached].sort()).toEqual(['session.create', 'session.fork']) }, { timeout: 5000 })
+    await waitFor(() => { expect([...bench.failures]).toEqual([]); expect([...bench.reached].sort()).toEqual(['session.create', 'session.fork']) })
     await bench.owner.dispose(); bench.release.resolve(undefined)
     for (const result of (await Promise.all([create, fork])).flat()) {
       expect(result.status).toBe('rejected')

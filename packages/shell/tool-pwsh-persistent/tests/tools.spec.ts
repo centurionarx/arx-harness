@@ -96,17 +96,25 @@ type StubMode =
   | 'send-error'
   | 'prompt-after-idle'
   | 'incremental-fallback'
+  | 'silence-before-exit'
   | 'empty-page-after-latest'
   | 'paged-scrollback'
   | 'with-echo'
   | 'exit-after-send'
+  | 'forged-prompt'
+  | 'finish-forged-prompt'
   | 'prompt-collision'
 
 const START_PATTERN = /__ARX_PERSISTENT_PWSH_START_[^_]+(?:-[^_]+)*__/
 const END_PATTERN = /__ARX_PERSISTENT_PWSH_END_[^:]+:/
 
+/** What the installed prompt function and host print when the shell returns to its prompt. */
+function promptAfter(start: string | undefined, newline = '\n'): string {
+  return `${(start ?? '').replace('START', 'PROMPT')}${newline}arx> `
+}
+
 class StubTerminalSession implements TerminalBackendSession {
-  readonly motd = '__ARX_PERSISTENT_PWSH_PROMPT__ '
+  readonly motd = 'arx> '
   readonly pid = 123
   statusValue: TerminalSessionStatus = { kind: 'running' }
   scrollback = this.motd
@@ -114,6 +122,8 @@ class StubTerminalSession implements TerminalBackendSession {
   mode: StubMode
   sends = 0
   pendingText = ''
+  setupText = ''
+  commandText = ''
   historyTruncated = false
   throwOnSend = false
 
@@ -123,7 +133,8 @@ class StubTerminalSession implements TerminalBackendSession {
 
   startSend(request: TerminalSendRequest): TerminalSendOperation {
     this.sends += 1
-    if (request.text.startsWith('function prompt')) {
+    if (request.text.includes('function prompt')) {
+      this.setupText = request.text
       if (this.mode === 'init-exit') {
         this.statusValue = { kind: 'exited', exitCode: 1, signal: null }
         return this.operation(Promise.resolve(this.result('', 'session_exit')))
@@ -133,6 +144,7 @@ class StubTerminalSession implements TerminalBackendSession {
       }
       return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')))
     }
+    if (request.text.length > 0) this.commandText = request.text
     if (this.mode === 'send-error') throw new Error('stub send failed')
     if (this.throwOnSend) throw new Error('PTY session has exited')
     if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort') {
@@ -154,20 +166,30 @@ class StubTerminalSession implements TerminalBackendSession {
       this.pendingText = request.text
       return this.operation(Promise.resolve(this.result('', 'inferred_idle')))
     }
+    if (this.mode === 'silence-before-exit') {
+      // The START marker already left the scrollback when the command falls silent.
+      if (request.text.length > 0) {
+        this.scrollback = 'last line\n'
+        return this.operation(Promise.resolve(this.result(this.scrollback, 'inferred_idle')), this.scrollback)
+      }
+      this.statusValue = { kind: 'exited', exitCode: 4, signal: null }
+      return this.operation(Promise.resolve(this.result('', 'session_exit')))
+    }
     if (this.mode === 'prompt-after-idle') {
       if (request.text.length > 0) {
         const start = START_PATTERN.exec(request.text)?.[0]
+        this.pendingText = promptAfter(start)
         const output = `${start ?? ''}\npartial syntax output\n`
         this.scrollback += output
         return this.operation(Promise.resolve(this.result(output, 'inferred_idle')))
       }
-      const output = `pwsh: syntax error\n${this.motd}`
+      const output = `pwsh: syntax error\n${this.pendingText}`
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     if (this.mode === 'prompt-only' || this.mode === 'prompt-crlf') {
       const newline = this.mode === 'prompt-crlf' ? '\r\n' : '\n'
-      const output = `pwsh: syntax error${newline}${this.motd}${newline}`
+      const output = `pwsh: syntax error${newline}${promptAfter(START_PATTERN.exec(request.text)?.[0], newline)}`
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
@@ -195,8 +217,24 @@ class StubTerminalSession implements TerminalBackendSession {
       return this.operation(Promise.resolve(settled))
     }
     if (this.mode === 'incremental-fallback') {
-      const incremental = `${start ?? ''}\nincrement\n${this.motd}`
+      const prompt = promptAfter(start)
+      this.scrollback = `increment\n${prompt}`
+      const incremental = `${start ?? ''}\nincrement\n${prompt}`
       return this.operation(Promise.resolve(this.result(this.motd, 'stdin_read')), incremental)
+    }
+    if (this.mode === 'forged-prompt') {
+      // The backend reports readiness for a marker and prompt text that the
+      // still-running command printed itself.
+      const output = `${start ?? ''}\n__ARX_PERSISTENT_PWSH_PROMPT__\narx> `
+      this.scrollback += output
+      this.pendingText = sent
+      this.mode = 'finish-forged-prompt'
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
+    }
+    if (this.mode === 'finish-forged-prompt') {
+      const output = `after\n${end ?? ''}0\n${promptAfter(start)}`
+      this.scrollback += output
+      return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
     if (this.mode === 'torn-status') {
       const output = `${start ?? ''}\nhello from stub\n${end ?? ''}`
@@ -222,8 +260,8 @@ class StubTerminalSession implements TerminalBackendSession {
     const exitCode = this.mode === 'nonzero' ? 7 : 0
     const output = `${start ?? ''}\n${commandOutput}\n${end ?? ''}${exitCode}\n${this.motd}`
     this.scrollback += output
-    if (this.mode === 'exit' || this.mode === 'signal-exit' || this.mode === 'unknown-exit') {
-      const exitedOutput = `${start ?? ''}\nhello from stub\n`
+    if (['exit', 'signal-exit', 'unknown-exit', 'empty-read', 'stalled-read'].includes(this.mode)) {
+      const exitedOutput = this.mode === 'empty-read' ? output : `${start ?? ''}\nhello from stub\n`
       this.scrollback = this.scrollback.slice(0, -output.length) + exitedOutput
       this.statusValue = this.mode === 'signal-exit'
         ? { kind: 'exited', exitCode: null, signal: 'SIGTERM' }
@@ -374,6 +412,30 @@ describe('tool-pwsh-persistent', () => {
     expect(text(await call(ctx, owner, 'complete prompt collision'))).toBe(session.motd)
   })
 
+  it('keeps waiting for a command that printed a prompt itself', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'forged-prompt'
+
+    expect(text(await call(ctx, owner, 'print a prompt, then continue'))).toMatch(/arx> after$/)
+  })
+
+  it('escapes every character that could end the submitted string or act as a key', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'a`b"c$d\u201Ce\u201Df\u201Eg\r\n\th\x1b\x03')
+
+    expect(stub.sessions[0]!.commandText)
+      .toContain('Invoke-Expression "a``b`"c`$d`\u201Ce`\u201Df`\u201Eg`n$([char]9)h$([char]27)$([char]3)"')
+  })
+
+  it('wraps the backend prompt function instead of replacing its prompt', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+
+    expect(stub.sessions[0]!.setupText).toContain('$global:__arxPrompt = $function:prompt;')
+    expect(stub.sessions[0]!.setupText).toMatch(/& \$global:__arxPrompt }$/)
+  })
+
   it('reports the exit path when the shell exits between send settlement and the next poll', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' })
     await call(ctx, owner, 'warm up')
@@ -392,7 +454,7 @@ describe('tool-pwsh-persistent', () => {
   it('handles inferred idle, prompt fallback, shell exit, clipping, and cleanup', async () => {
     const { ctx, owner, stub, fiber } = await setup({
       backendType: 'stub',
-      maxOutputChars: 10,
+      maxOutputChars: 41,
     })
     await call(ctx, owner, 'warm up')
     const session = stub.sessions[0]!
@@ -407,13 +469,13 @@ describe('tool-pwsh-persistent', () => {
     session.mode = 'prompt-only'
     const promptFallback = text(await call(ctx, owner, 'bad {'))
     expect(promptFallback).toContain('pwsh: synt')
-    expect(promptFallback).not.toContain('ARX_PERSISTENT_PWSH_PROMPT')
+    expect(promptFallback).not.toMatch(/ARX_PERSISTENT_PWSH_PROMPT|arx>/)
 
     session.mode = 'prompt-crlf'
     session.scrollback = ''
     const crlfPromptFallback = text(await call(ctx, owner, 'bad {'))
     expect(crlfPromptFallback).toContain('pwsh: synt')
-    expect(crlfPromptFallback).not.toContain('ARX_PERSISTENT_PWSH_PROMPT')
+    expect(crlfPromptFallback).not.toMatch(/ARX_PERSISTENT_PWSH_PROMPT|arx>/)
 
     session.mode = 'end-only'
     session.scrollback = ''
@@ -423,7 +485,8 @@ describe('tool-pwsh-persistent', () => {
     expect(missingStart).toContain('<response clipped>')
 
     session.mode = 'large'
-    expect(text(await call(ctx, owner, 'large'))).toContain('<response clipped>')
+    // 41 characters stay: 21 from the beginning, 20 from the end, and the notice between them.
+    expect(text(await call(ctx, owner, 'large'))).toMatch(/^x{21}<response clipped><NOTE>.*<\/NOTE>x{20}$/)
 
     session.mode = 'nonzero'
     expect(text(await call(ctx, owner, 'false'))).toBe('[exit code: 7]')
@@ -461,6 +524,16 @@ describe('tool-pwsh-persistent', () => {
     expect(text(await call(ctx, owner, 'torn status'))).toBe('hello from stub\n[exit code: 7]')
   })
 
+  it('keeps output from earlier sends when the command falls silent before it ends', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'silence-before-exit'
+
+    const result = text(await call(ctx, owner, 'long output, silence, exit'))
+    expect(result).toContain('beginning of this command output was dropped')
+    expect(result).toMatch(/last line\n?<response clipped>[^]*\[shell exited: code 4\]/)
+  })
+
   it('reports a shell exit when the backend has no code or signal', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' })
     await call(ctx, owner, 'warm up')
@@ -479,14 +552,16 @@ describe('tool-pwsh-persistent', () => {
     expect(text(await call(ctx, owner, 'missing start')))
       .toContain('beginning of this command output was dropped')
 
-    session.mode = 'empty-read'
-    expect(text(await call(ctx, owner, 'empty page'))).toContain('hello from stub')
-
-    session.mode = 'stalled-read'
-    expect(text(await call(ctx, owner, 'stalled page'))).toContain('hello from stub')
-
     session.mode = 'empty-page-after-latest'
     expect(text(await call(ctx, owner, 'empty continuation page'))).toContain('hello from stub')
+
+    // An exit with no usable scrollback falls back to the send's own output.
+    session.mode = 'empty-read'
+    expect(text(await call(ctx, owner, 'empty page'))).toContain('hello from stub\n[shell exited]')
+
+    await call(ctx, owner, 'new shell')
+    stub.sessions[1]!.mode = 'stalled-read'
+    expect(text(await call(ctx, owner, 'stalled page'))).toContain('hello from stub\n[shell exited]')
   })
 
   it('assembles retained output across backward scrollback pages', async () => {
@@ -508,7 +583,7 @@ describe('tool-pwsh-persistent', () => {
     const result = text(await call(ctx, owner, 'bad {'))
     expect(result).toContain('partial syntax output')
     expect(result).toContain('pwsh: syntax error')
-    expect(result).not.toContain('ARX_PERSISTENT_PWSH_PROMPT')
+    expect(result).not.toMatch(/ARX_PERSISTENT_PWSH_PROMPT|arx>/)
     expect(result).not.toContain('ARX_PERSISTENT_PWSH_START')
   })
 

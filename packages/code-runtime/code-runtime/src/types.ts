@@ -6,6 +6,8 @@
  * @module @arx-ai/arx-code-runtime/src/types
  */
 
+import type { Session } from '@arx-ai/arx-session'
+
 /**
  * One host-side function exposed to the program as an async callable. The
  * runtime bridges calls to it (possibly across a serialization boundary), so
@@ -86,6 +88,11 @@ export interface CodeRunRequest {
    * binding calls are the CALLER's to settle — the runtime only stops asking.
    */
   signal?: AbortSignal
+  /**
+   * Session on whose behalf the program runs. A runtime uses its file policy (`ctx.sandboxPolicy`);
+   * without a session the deployment's default policy applies.
+   */
+  session?: Session
 }
 
 /**
@@ -93,7 +100,7 @@ export interface CodeRunRequest {
  * (per docs/defensive-patterns.md): a budget expiry is not an exception, an
  * abort is not a timeout, and a substrate death is neither.
  *
- * - `'exception'` — the program threw or failed to parse/transform.
+ * - `'exception'` — the program threw, failed to parse/transform, or left too many binding calls unanswered.
  * - `'timeout'` — an implementation-owned budget expired; the message says which.
  * - `'abort'` — {@link CodeRunRequest.signal} fired.
  * - `'worker-exit'` — the execution substrate died without settling (e.g. OOM).

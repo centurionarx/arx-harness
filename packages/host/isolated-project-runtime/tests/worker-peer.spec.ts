@@ -110,6 +110,9 @@ describe('native worker provider over a real private broker transport', () => {
   ])('rejects untrusted operator control origins: $controlOrigin', async (extra) => {
     await expect(worker(extra)).rejects.toThrow('credential-free HTTPS origin')
   })
+  it('rejects a relative worker volume path at load', async () => {
+    await expect(worker({ volumePath: 'volumes/own' })).rejects.toThrow('worker volume path must be absolute')
+  })
   it('does not call any broker before binding one actual owner lease and rejects changed fixed scope', async () => {
     const persistence = await worker()
     await expect(persistence.list()).rejects.toThrow('capability unavailable')
