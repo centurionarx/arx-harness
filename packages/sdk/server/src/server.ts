@@ -77,8 +77,10 @@ export class HarnessSdkJsonRpcServer {
       this.transport.notify('session.status', { sessionId: String(agent.session.id), status })
     }))
     this.disposers.push(ctx.on('session/created', (session) => {
-      const parentSession = session.header.parentSession
-      if (parentSession === undefined) return
+      // An ordinary fork also records its source in `parentSession`; only the
+      // subagent origin marks a delegated child.
+      const { origin, parentSession } = session.header
+      if (origin !== 'subagent' || parentSession === undefined) return
       const payload: SubagentStartedNotification = {
         parentSessionId: String(parentSession),
         childSessionId: String(session.id),

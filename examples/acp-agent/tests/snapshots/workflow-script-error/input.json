@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "op": "initialize"
+    },
+    {
+      "op": "newSession"
+    },
+    {
+      "op": "prompt",
+      "text": "Run one workflow whose script throws from a helper function, then one workflow that calls agent() without a prompt, then reply with exactly WORKFLOW_ERRORS_SEEN."
+    }
+  ]
+}

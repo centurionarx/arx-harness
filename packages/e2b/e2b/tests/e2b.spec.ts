@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { Context } from '@arx-ai/cordis'
-import type { Sandbox as SandboxType } from 'e2b'
+import { ConnectionConfig, type Sandbox as SandboxType } from 'e2b'
 import E2BRuntime, {
   e2bControlEnvs,
   FileType,
   SandboxNotFoundError,
   quoteE2BShellArg,
+  settleE2BRequest,
 } from '@arx-ai/arx-e2b'
 import * as E2BInvariant from '../src/invariant.ts'
 import InvariantRegistry from '@arx-ai/arx-invariants'
@@ -166,6 +167,60 @@ describe('E2BRuntime', () => {
     expect(errors).toContain(failure)
   })
 
+  it.each(['succeeds', 'fails'])('gives up a stalled creation at the SDK request timeout, and the deletion of a late sandbox %s', async (deletion) => {
+    const fixture = fakeSandbox()
+    if (deletion === 'fails') fixture.kill.mockRejectedValue(new Error('cleanup failed'))
+    const creation = Promise.withResolvers<SandboxType>()
+    sdk.create.mockReturnValue(creation.promise)
+    const elapsed = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
+    try {
+      const ctx = new Context()
+      const fiber = await ctx.plugin(E2BRuntime, { apiKey: 'key' })
+      const reason = new DOMException('timed out', 'TimeoutError')
+      elapsed.abort(reason)
+      await expect(ctx.e2b.getSandbox()).rejects.toBe(reason)
+      await fiber.dispose()
+      expect(fixture.kill).not.toHaveBeenCalled()
+      creation.resolve(fixture.sandbox)
+      await vi.waitFor(() => { expect(fixture.kill).toHaveBeenCalledOnce() })
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  it.each(['disposal', 'setup rollback'])('gives up a stalled deletion during %s at the SDK request timeout', async (phase) => {
+    const fixture = fakeSandbox()
+    const failure = new Error('directory setup failed')
+    if (phase === 'setup rollback') fixture.makeDir.mockRejectedValue(failure)
+    fixture.kill.mockReturnValue(new Promise(() => {}))
+    sdk.create.mockResolvedValue(fixture.sandbox)
+    const elapsed = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
+    try {
+      const ctx = new Context()
+      const errors: unknown[] = []
+      ctx.logger.error = ((error: unknown) => { errors.push(error) }) as typeof ctx.logger.error
+      const fiber = await ctx.plugin(E2BRuntime, { apiKey: 'key' })
+      const reason = new DOMException('timed out', 'TimeoutError')
+      if (phase === 'disposal') {
+        await ctx.e2b.getSandbox()
+        const disposal = fiber.dispose()
+        await vi.waitFor(() => { expect(fixture.kill).toHaveBeenCalledOnce() })
+        elapsed.abort(reason)
+        await disposal
+        expect(errors).toContain(reason)
+      } else {
+        const opening = ctx.e2b.getSandbox()
+        await vi.waitFor(() => { expect(fixture.kill).toHaveBeenCalledOnce() })
+        elapsed.abort(reason)
+        await expect(opening).rejects.toBe(failure)
+      }
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it('kills a newly created sandbox when remote directory setup fails', async () => {
     const fixture = fakeSandbox()
     fixture.makeDir.mockRejectedValueOnce(new Error('setup failed'))
@@ -234,6 +289,35 @@ describe('E2BRuntime', () => {
 describe('E2B helpers and invariant companion', () => {
   it('quotes opaque shell arguments without interpolation', () => {
     expect(quoteE2BShellArg("a'b $HOME")).toBe("'a'\"'\"'b $HOME'")
+  })
+
+  it('settles a request with its own result or failure', async () => {
+    await expect(settleE2BRequest(Promise.resolve('data'), undefined)).resolves.toBe('data')
+    const failure = new Error('transport failed')
+    await expect(settleE2BRequest(Promise.reject(failure), new AbortController().signal)).rejects.toBe(failure)
+  })
+
+  it('ends a request that never observes the abort of its caller', async () => {
+    const abort = new AbortController()
+    const reason = new Error('stop')
+    const pending = settleE2BRequest(new Promise(() => {}), abort.signal)
+    abort.abort(reason)
+    await expect(pending).rejects.toBe(reason)
+    await expect(settleE2BRequest(new Promise(() => {}), abort.signal)).rejects.toBe(reason)
+  })
+
+  it.each([undefined, new AbortController().signal])('ends a stalled request at the SDK request timeout', async (signal) => {
+    const elapsed = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
+    try {
+      const pending = settleE2BRequest(new Promise(() => {}), signal)
+      expect(timeout).toHaveBeenCalledWith(new ConnectionConfig().requestTimeoutMs)
+      const reason = new DOMException('timed out', 'TimeoutError')
+      elapsed.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('registers the package-owned empty invariant installer', async () => {
