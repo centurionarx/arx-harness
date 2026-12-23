@@ -7,8 +7,8 @@
  * @module @arx-ai/arx-workflow-worker-thread/protocol
  */
 
-import type { WorkflowAgentEndInfo, WorkflowAgentInfo, WorkflowResult } from '@arx-ai/arx-workflow'
-import type { ChildResult, ChildStartRequest } from './types.ts'
+import type { WorkflowAgentEndInfo, WorkflowAgentInfo } from '@arx-ai/arx-workflow'
+import type { ChildResult, ChildStartRequest, ExecutionOutcome } from './types.ts'
 
 /** Message tags the worker sends the host (the wire values are the tag strings). */
 export enum WorkerToHostType {
@@ -46,8 +46,8 @@ export interface WorkerToHostPayloads {
   [WorkerToHostType.ChildStart]: { callId: number; request: ChildStartRequest }
   /** The RPC correlation id of the child to dispose. */
   [WorkerToHostType.ChildDispose]: { callId: number }
-  /** The run's terminal outcome. */
-  [WorkerToHostType.Result]: { result: WorkflowResult }
+  /** The run's terminal outcome, with the complete stack of an `error` for the host log. */
+  [WorkerToHostType.Result]: ExecutionOutcome
 }
 
 /** Message tags the host sends the worker (the wire values are the tag strings). */
