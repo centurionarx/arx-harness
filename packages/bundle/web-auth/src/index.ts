@@ -11,10 +11,10 @@ import { connect, createServer as createTcpServer } from 'node:net'
 import type { AddressInfo, Server as TcpServer } from 'node:net'
 import { finished, pipeline } from 'node:stream'
 import { json } from 'node:stream/consumers'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import type { Context, Message } from '@arx-ai/cordis'
+import type { Context } from '@arx-ai/cordis'
 import type {} from '@arx-ai/arx-agent-default-model'
 import type { TypertGatewayService } from '@arx-ai/arx-api-gateway'
 import { boot, healProfilesModuleFallback, initProfile, loadProfile, resolveProfileDir } from '@arx-ai/arx-app-boot'
@@ -106,20 +106,16 @@ async function forwardTo(path: string): Promise<TcpServer> {
 
 /** Boot the worker composition for `assignment`; the current directory is the assigned workspace volume. */
 async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHandler; dispose(): Promise<void> }> {
+  // The default home belongs to a person, and this program replaces a profile in the home it uses.
+  if (!process.env.ARX_HOME) throw new Error('ARX_HOME must name a directory of this worker alone')
   const forwarder = await forwardTo(assignment.relaySocket)
   let ctx: Context | undefined
-  const reported = new Set<number>()
-  // A message can quote user content, so only its source and class are written.
-  const report = ({ sn, name, args }: Message): void => {
-    reported.add(sn)
-    process.stderr.write(`${WORKER_NAME}: error in ${name}: ${(Object(args[0]) as object).constructor.name}\n`)
-  }
+  let errors = 0
   const dispose = async (): Promise<void> => {
-    const before = reported.size
+    const before = errors
     try { await ctx?.fiber.dispose() } finally { forwarder.close() }
-    // Disposal never rejects: a failed final history write reaches only the logger, whose exporter is already gone.
-    ctx?.logger.buffer.filter(({ type, sn }) => type === 'error' && !reported.has(sn)).forEach(report)
-    if (reported.size > before) throw new Error('the composition reported errors while it stopped')
+    // Disposal never rejects: a failed final history write reaches only the logger.
+    if (errors > before) throw new Error('the composition reported errors while it stopped')
   }
   try {
     const relay = `http://127.0.0.1:${String((forwarder.address() as AddressInfo).port)}`
@@ -134,7 +130,7 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
     }
     const directory = resolveProfileDir(PROFILE)
     // The agent can write this directory, so a later process does not compose from what it finds there.
-    rmSync(dirname(directory), { recursive: true, force: true })
+    rmSync(directory, { recursive: true, force: true })
     healProfilesModuleFallback(PACKAGE_MANIFEST)
     initProfile(directory, ['@arx-ai/arx-base', '@arx-ai/arx-web-auth'])
     const profile = loadProfile(WORKER_NAME, PROFILE, PACKAGE_MANIFEST, undefined, { userLayer: false })
@@ -142,8 +138,13 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
     writeFileSync(root, '[]\n')
     ctx = await boot(WORKER_NAME, root, profile.layers.flatMap(layer => layer.patches), (host) => {
       host.provide('workerAssignment', composition)
-      // Level 0 is errors only.
-      host.logger.exporter({ levels: { default: 0 }, export: report })
+      // Set directly, because `exporter()` binds it to the root fiber and it would miss the errors of disposal. Level 0
+      // is errors. A message can quote user content, so only its source and the classes of its errors are written.
+      host.logger.exporters.set(-1, { levels: { default: 0 }, export: ({ name, args }) => {
+        errors += 1
+        const classes = args.filter(arg => arg instanceof Error).map(error => error.name)
+        process.stderr.write(`${WORKER_NAME}: error in ${[name, ...classes].join(': ')}\n`)
+      } })
     })
     // The registry lists stored sessions when it mounts, so it follows the capability.
     ctx.ownedWorkerHistory.bind(assignment.capability, { userId, projectId, workspaceId } as OwnerScope)

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders, Server } from 'node:http'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
@@ -42,11 +42,11 @@ async function openRelay() {
   return peer
 }
 
-async function worker() {
+async function worker(name = 'worker.sock') {
   const failed = vi.fn<(error: unknown) => void>()
   const server = createServer()
   workers.push(serveWorker(server, failed))
-  const socketPath = await listen(server, 'worker.sock')
+  const socketPath = await listen(server, name)
   const post = (path: string, body: unknown, headers: IncomingHttpHeaders = {}) =>
     new Promise<{ status: number; headers: IncomingHttpHeaders; body: string }>((resolve, reject) => {
       const request = httpRequest({ socketPath, path, method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (response) => {
@@ -136,6 +136,18 @@ describe('isolated web-auth worker', () => {
     expect(served.failed.mock.calls[0]![0]).toBeInstanceOf(Error)
     expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer))).status).toBe(409)
     expect((await served.call(assignment(peer), 'session.list', {})).status).toBe(503)
+  }, 60_000)
+
+  it('refuses to start without a home of its own and leaves other profiles in its home alone', async () => {
+    const other = join(root, 'home', 'profiles', 'other')
+    await mkdir(other, { recursive: true })
+    const peer = await openRelay(), served = await worker()
+    expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer))).status).toBe(204)
+    await access(other)
+    vi.stubEnv('ARX_HOME', '')
+    const homeless = await worker('second.sock')
+    expect((await homeless.post(WORKER_ASSIGNMENT_PATH, assignment(peer))).status).toBe(500)
+    await vi.waitFor(() => { expect(homeless.failed).toHaveBeenCalledWith(new Error('ARX_HOME must name a directory of this worker alone')) })
   }, 60_000)
 
   it('reports a failed assignment whose sender has already disconnected', async () => {
