@@ -3,8 +3,8 @@
  * PopupSelectView interaction spec: the search input takes
  * focus on open and plain typing filters locally, ↑↓ move the filtered
  * highlight while ←→ stay native to the input, Enter selects single-flight,
- * Escape dismisses back through focusComposer, outside pointerdown dismisses
- * plainly, the submitting/failed states render pending text and a working
+ * Escape dismisses back through focusComposer, outside pointerdown and focus
+ * leaving the card dismiss plainly, the submitting/failed states render pending text and a working
  * retry button, the highlighted row scrolls into view, and the card height
  * clamps to the space above the composer.
  */
@@ -260,6 +260,16 @@ describe('PopupSelectView', () => {
     expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(false)
   })
 
+  it('Escape in the confirmation returns to the picker, and a second Escape dismisses it', async () => {
+    const { view } = await mountOpen({ options: () => Promise.resolve([GATED]) })
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: 'Full access' })) })
+    act(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByLabelText('/theme options')).not.toBeNull()
+    act(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(view.container.childElementCount).toBe(0)
+  })
+
   it('submitting shows pending, locks the search input, and further Enter/click no-op', async () => {
     let release!: () => void
     const onSelect = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
@@ -308,6 +318,62 @@ describe('PopupSelectView', () => {
   it('Escape dismisses and restores composer focus', async () => {
     const { view, search, focusComposer } = await mountOpen()
     act(() => { fireEvent.keyDown(search, { key: 'Escape' }) })
+    expect(view.container.childElementCount).toBe(0)
+    expect(focusComposer).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['the search input', false],
+    ['the page body, where a press on plain card content leaves it', true],
+  ])('focus moving from %s to an outside control dismisses and stays on that control', async (_from, pressed) => {
+    const { view, search, focusComposer } = await mountOpen()
+    if (pressed) act(() => { search.blur() })
+    const next = document.createElement('button')
+    document.body.append(next)
+    try {
+      act(() => { next.focus() })
+      expect(view.container.childElementCount).toBe(0)
+      expect(document.activeElement).toBe(next)
+      expect(focusComposer).not.toHaveBeenCalled()
+    } finally {
+      next.remove()
+    }
+  })
+
+  it('focus moving inside the card keeps the card open', async () => {
+    await mountOpen({ options: () => Promise.reject(new Error('directory down')) })
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    act(() => { retry.focus() })
+    expect(document.activeElement).toBe(retry)
+    expect(screen.queryByLabelText('/theme options')).not.toBeNull()
+  })
+
+  it('retrying from the button returns focus to the search input, so Escape still dismisses', async () => {
+    let attempts = 0
+    const { view, search, focusComposer } = await mountOpen({
+      options: () => {
+        attempts += 1
+        return attempts === 1 ? Promise.reject(new Error('directory down')) : Promise.resolve(OPTIONS)
+      },
+    })
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    act(() => { retry.focus() })
+    await act(async () => {
+      fireEvent.click(retry)
+      await Promise.resolve()
+    })
+    expect(document.activeElement).toBe(search)
+    act(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(view.container.childElementCount).toBe(0)
+    expect(focusComposer).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape dismisses while focus is on the page body, where a press on plain card content leaves it', async () => {
+    const { view, search, focusComposer } = await mountOpen()
+    act(() => { search.blur() })
+    expect(document.activeElement).toBe(document.body)
+    expect(view.container.childElementCount).not.toBe(0)
+    act(() => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
     expect(view.container.childElementCount).toBe(0)
     expect(focusComposer).toHaveBeenCalledTimes(1)
   })

@@ -55,6 +55,7 @@
     "tests/web-search-settings.e2e.ts",
     "tests/default-model.e2e.ts",
     "tests/declared-reasoning.e2e.ts",
+    "tests/model-command-popup.e2e.ts",
     "tests/model-selection-during-open.e2e.ts",
     "tests/auth-scaffold.ts",
     "tests/auth-resume-before-list.e2e.ts",
