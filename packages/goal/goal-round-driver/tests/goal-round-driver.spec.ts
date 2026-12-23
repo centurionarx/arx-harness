@@ -903,7 +903,7 @@ describe('same-session goal driving', () => {
     await waitForRequests(test.adapter, 1)
   })
 
-  it.each(['stop', 'pause', 'clear', 'pause and resume'] as const)(
+  it.each(['stop', 'pause', 'clear', 'complete', 'pause and resume'] as const)(
     'queues no round behind a restored message, so %s during its turn strands nothing',
     async (action) => {
       const first = await harness(['hang'])
@@ -914,7 +914,7 @@ describe('same-session goal driving', () => {
 
       const gate = Promise.withResolvers<StreamChunk[]>()
       const second = await harness(
-        [action === 'clear' ? gate.promise : 'hang', textResponse('next')],
+        [action === 'complete' ? gate.promise : 'hang', textResponse('next')],
         structuredClone([...first.agent.session.events]),
       )
       second.ctx.goals.create(second.agent, { objective: 'finish the release', maxGoalRounds: 1 })
@@ -926,12 +926,13 @@ describe('same-session goal driving', () => {
         const { id, revision } = second.ctx.goals.get(second.agent)!
         return { id, revision }
       }
-      if (action === 'clear') {
+      if (action === 'complete') {
         second.agent.followup(userText('next message'))
-        second.ctx.goals.clear(second.agent, ref())
+        second.ctx.goals.complete(second.agent, ref())
         gate.resolve(textResponse('restored answer'))
       } else {
         if (action === 'stop') second.agent.cancel({ kind: 'user' }, { keepInbox: true })
+        else if (action === 'clear') second.ctx.goals.clear(second.agent, ref())
         else second.ctx.goals.pause(second.agent, ref())
         if (action === 'pause and resume') second.ctx.goals.resume(second.agent, ref())
         await second.agent.whenIdle()
