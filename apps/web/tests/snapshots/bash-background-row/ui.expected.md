@@ -1,0 +1,5 @@
+- button "Bash Staggered job 1" [expanded]:
+  - img
+  - text: Bash Staggered job 1
+- text: "IN { \"command\": \"sleep 1; echo WAKE_1\", \"description\": \"Staggered job 1\", \"run_in_background\": true } OUT started background job bash-1"
+- button "Inspect"
