@@ -35,6 +35,8 @@ export async function runJsonrpcAgent(bareModuleBaseUrl?: string): Promise<void>
     process.exit(1)
   }
 
+  // The server entry reads stdin before the whole tree settles, so a client can close it during boot.
+  const inputEnded = new Promise<void>((resolve) => { process.stdin.once('end', resolve) })
   const ctx = await boot(NAME, configPath, undefined, undefined, bareModuleBaseUrl)
   let exiting = false
 
@@ -48,7 +50,7 @@ export async function runJsonrpcAgent(bareModuleBaseUrl?: string): Promise<void>
     }
   }
 
-  process.stdin.on('end', () => { void disposeAndExit(0) })
+  void inputEnded.then(() => disposeAndExit(0))
   process.on('SIGTERM', () => { void disposeAndExit(0) })
   process.on('SIGINT', () => { void disposeAndExit(130) })
 }
