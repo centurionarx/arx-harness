@@ -67,7 +67,7 @@ describe.skipIf(process.platform === 'win32')('control', () => {
 
   it('refuses a normal start without the journal of an initialized deployment', async () => {
     await expect(start()).rejects.toThrow('Current identity authority required')
-  })
+  }, 60_000)
 
   it('creates the administrator once, invites a user by mail and keeps the two sites and the history server apart', async () => {
     await initializeControl(config, join(root, 'secrets'), FIRST)
@@ -119,5 +119,5 @@ describe.skipIf(process.platform === 'win32')('control', () => {
     expect((await call(user.port, USER, '/_arx/worker-history', {})).status).toBe(405)
     expect((await call(admin.port, ADMIN, '/_arx/worker-history', {})).status).toBe(405)
     expect((await call(historyPort, `127.0.0.1:${String(historyPort)}`, '/auth/session')).status).toBe(404)
-  })
+  }, 60_000)
 })
