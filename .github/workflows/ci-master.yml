@@ -81,12 +81,12 @@ jobs:
   # online. It runs only when dispatched from master: the ref condition prevents
   # an accidental dispatch from another branch. It is not a security barrier,
   # because a workflow_dispatch runs the workflow file of the chosen branch,
-  # which can change the condition; the runner groups admit every workflow of
-  # this repository, and the boundary against untrusted code is repository
-  # membership (see the failover runbook's trust boundary). This workflow never
-  # listens to pull_request, so the drill does not appear in PR checks. No cache steps because the VM's
-  # persistent pnpm store and tool caches make them redundant (and saving here
-  # would poison the hosted cache namespace with self-hosted paths).
+  # which can change the condition. A dispatch needs write access; the failover
+  # runbook states what a runner needs before it is registered for this public
+  # repository. This workflow never listens to pull_request, so the drill does
+  # not appear in PR checks. No cache steps because the VM's persistent pnpm
+  # store and tool caches make them redundant (and saving here would poison the
+  # hosted cache namespace with self-hosted paths).
   serial-linux-selfhosted:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'
     name: serial / linux (self-hosted standby)
