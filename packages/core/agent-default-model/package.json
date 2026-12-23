@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-agent-default-model",
   "description": "Default model selection shared by Agent entry points",
-  "version": "1.0.148",
+  "version": "1.0.149",
   "publishConfig": {
     "access": "public"
   },

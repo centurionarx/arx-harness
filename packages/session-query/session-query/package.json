@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-session-query",
   "description": "Combined session query service contract with concrete reads, traces, and filters",
-  "version": "1.0.148",
+  "version": "1.0.149",
   "publishConfig": {
     "access": "public"
   },

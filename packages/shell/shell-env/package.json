@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-shell-env",
   "description": "Tool-independent managed ARX_* shell environment registry",
-  "version": "1.0.148",
+  "version": "1.0.149",
   "publishConfig": {
     "access": "public"
   },
