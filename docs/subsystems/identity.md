@@ -169,25 +169,24 @@ Existing SessionPersistence provider, with no local history database/files.
 bind(capability: string, scope: OwnerScope): void
 
 /**
+ * Forget a capability whose request was answered as quiescent, because control releases its lease with that answer.
+ * @param capability - Capability of the answered request.
+ */
+release(capability: string): void
+
+/**
  * Bind a trusted supervisor request and run its work under that request's own capability. A broker call made by
  * `work` or by asynchronous work it starts carries this capability even after later requests bind theirs; control
  * keeps it valid while the request runs and, after a non-quiescent response, until it cancels the operation. A write
  * that `work` only awaits through a flush or loop another request started carries that request's capability, and a
- * broker call outside any bound request carries the latest bound capability.
+ * broker call outside any bound request carries the latest bound capability. When control refuses a call because
+ * that lease has ended, the call is sent again under the most recently bound capability that is still live.
  * @param capability - Opaque control-issued lease capability of this request.
  * @param scope - Fixed assigned scope carried by trusted supervisor metadata.
  * @param work - The request's handling.
  * @returns The result of `work`.
  */
 runBound<T>(capability: string, scope: OwnerScope, work: () => Promise<T>): Promise<T>
-
-/**
- * Whether `error` is control's refusal of a broker call that carried a capability other than the current bound
- * request's own, such as a write in a flush barrier that another request opened.
- * @param error - A failure observed by the current bound request.
- * @returns False outside a bound request and for a refusal of the request's own capability.
- */
-refusedAnotherLease(error: unknown): boolean
 
 /**
  * Read original private bytes over the bounded broker contract.

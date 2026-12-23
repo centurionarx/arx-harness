@@ -57,17 +57,21 @@ const fields = (...names: string[]): Record<string, z.ZodOptional<z.ZodUnknown>>
 const INFERENCE_SCHEMAS = {
   'openai-completions': z.strictObject({ model: z.string(),
     tools: z.array(z.strictObject({ type: z.literal('function'), ...fields('function', 'cache_control') })).optional(),
-    ...fields('messages', 'stream', 'stream_options', 'store', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stop', 'seed',
+    store: z.literal(false).optional(),
+    ...fields('messages', 'stream', 'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stop', 'seed',
       'tool_choice', 'parallel_tool_calls', 'tool_stream', 'reasoning', 'reasoning_effort', 'thinking', 'enable_thinking',
-      'chat_template_kwargs', 'response_format', 'prompt_cache_key', 'prompt_cache_retention') }),
+      'chat_template_kwargs', 'chat_template_args', 'prompt_cache_key', 'prompt_cache_retention') }),
   'openai-responses': z.strictObject({ model: z.string(),
     tools: z.array(z.strictObject({ type: z.enum(['function', 'custom']),
       ...fields('name', 'description', 'parameters', 'strict', 'format', 'defer_loading') })).optional(),
-    ...fields('input', 'instructions', 'stream', 'store', 'max_output_tokens', 'temperature', 'top_p', 'tool_choice', 'parallel_tool_calls',
-      'reasoning', 'include', 'text', 'prompt_cache_key', 'prompt_cache_options', 'prompt_cache_retention') }),
+    instructions: z.string().optional(), store: z.literal(false).optional(),
+    text: z.strictObject({ verbosity: z.unknown() }).optional(),
+    ...fields('input', 'stream', 'max_output_tokens', 'temperature', 'top_p', 'tool_choice', 'parallel_tool_calls',
+      'reasoning', 'include', 'prompt_cache_key', 'prompt_cache_options', 'prompt_cache_retention') }),
   'anthropic-messages': z.strictObject({ model: z.string(),
     tools: z.array(z.strictObject({ type: z.literal('custom').optional(), ...fields('name', 'description', 'input_schema', 'cache_control',
       'strict', 'eager_input_streaming', 'defer_loading', 'input_examples') })).optional(),
+    fallbacks: z.array(z.strictObject({ model: z.string() })).optional(),
     ...fields('messages', 'system', 'stream', 'max_tokens', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'tool_choice', 'thinking',
       'output_config', 'metadata', 'cache_control') }),
 }
@@ -77,20 +81,29 @@ const CONTENT_TYPES = new Set(['text', 'image', 'base64', 'image_url', 'ephemera
   'tool_reference', 'tool_addition', 'tool_removal', 'function', 'custom', 'grammar', 'message', 'input_text', 'output_text', 'input_image',
   'refusal', 'reasoning', 'reasoning_text', 'summary_text', 'reasoning.text', 'reasoning.summary', 'reasoning.encrypted', 'function_call',
   'function_call_output', 'custom_tool_call', 'custom_tool_call_output', 'additional_tools', 'tool_search_call', 'tool_search_output'])
-/** Tool arguments and their schemas. They are data for the model, with any field names. */
-const FREE_FORM = new Set(['arguments', 'input', 'input_schema', 'parameters'])
+/** Every field of a message or of its content that the adapters send. A field can name an address or a stored item even without a type. */
+const CONTENT_FIELDS = new Set(['role', 'content', 'type', 'text', 'name', 'id', 'call_id', 'tool_call_id', 'tool_calls', 'function', 'status',
+  'phase', 'source', 'media_type', 'data', 'detail', 'image_url', 'url', 'cache_control', 'ttl', 'thinking', 'signature', 'tool_use_id', 'is_error',
+  'summary', 'encrypted_content', 'output', 'annotations', 'refusal', 'reasoning', 'reasoning_content', 'reasoning_text', 'reasoning_details',
+  'format', 'index', 'tools', 'tool', 'tool_name', 'description', 'strict', 'defer_loading', 'eager_input_streaming', 'syntax', 'definition',
+  'execution', 'namespace', 'output_config', 'effort'])
 
-/** Whether the provider can answer from the conversation alone. Names are compared without case, as some providers do. */
+/** Whether a tool schema refers only to itself. Some providers load a schema from its address. */
+function isLocalSchema(value: unknown): boolean {
+  return !/"\$(ref|dynamicRef|recursiveRef)":"(?!#)/.test(JSON.stringify([value]))
+}
+
+/** Whether the provider can answer from this content alone. */
 function isSelfContained(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return true
   if (Array.isArray(value)) return value.every(isSelfContained)
-  return Object.entries(value).every(([name, item]: [string, unknown]) => {
-    const key = name.toLowerCase()
-    if (FREE_FORM.has(key)) return true
-    if (key === 'type') return CONTENT_TYPES.has(String(item))
-    if (key === 'file_id' || key === 'file_url') return false
-    if ((key === 'url' || key === 'image_url') && typeof item === 'string') return item.startsWith('data:')
-    return isSelfContained(item)
+  return Object.entries(value).every(([key, item]: [string, unknown]) => {
+    // Tool arguments are data for the model, with any field names.
+    if (key === 'arguments' || key === 'input') return true
+    if (key === 'parameters' || key === 'input_schema') return isLocalSchema(item)
+    if (key === 'type') return typeof item === 'string' && CONTENT_TYPES.has(item)
+    if (key === 'url' || (key === 'image_url' && typeof item !== 'object')) return typeof item === 'string' && item.startsWith('data:')
+    return CONTENT_FIELDS.has(key) && isSelfContained(item)
   })
 }
 
@@ -109,12 +122,24 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<Buf
   return Buffer.concat(chunks)
 }
 
-function parseInference(api: keyof typeof INFERENCE_SCHEMAS, body: Buffer): { model: string } | undefined {
-  let value: unknown
-  try { value = JSON.parse(body.toString()) }
-  catch { return undefined } // Only JSON syntax can fail here, and the caller answers it like any other refused body.
-  const inference: Record<string, unknown> & { model: string } | undefined = INFERENCE_SCHEMAS[api].safeParse(value).data
-  return [inference?.messages, inference?.input, inference?.system].every(isSelfContained) ? inference : undefined
+interface Inference {
+  model: string
+  fallbacks?: { model: string }[] | undefined
+  tools?: unknown
+  messages?: unknown
+  system?: unknown
+  input?: unknown
+}
+/** The request that may leave, with every model it names, or undefined when the relay refuses it. */
+function parseInference(api: keyof typeof INFERENCE_SCHEMAS, body: Buffer): { models: string[]; body: string } | undefined {
+  try {
+    const inference: Inference = INFERENCE_SCHEMAS[api].parse(JSON.parse(body.toString()))
+    const { model, fallbacks = [], messages, system, input, tools } = inference
+    // The Responses protocol reads an item without a type and a role as a reference to a stored item.
+    const reference = Array.isArray(input) && input.some(item => !('type' in Object(item) || 'role' in Object(item)))
+    if (reference || ![messages, system, input].every(isSelfContained) || !isLocalSchema(tools)) return undefined
+    return { models: [model, ...fallbacks.map(fallback => fallback.model)], body: JSON.stringify(inference) }
+  } catch { return undefined } // Not JSON, a refused field, or nesting deeper than the stack. The caller answers each alike.
 }
 
 /**
@@ -188,7 +213,7 @@ export function createRelay(controlOrigin: string, config: ModelRelayConfig, use
       const body = await readBody(request, config.maxRequestBytes)
       if (body === undefined) { response.writeHead(413).end(); return }
       const inference = parseInference(provider.profile.api, body)
-      if (inference === undefined || !provider.profile.models.some(({ id }) => id === inference.model)) {
+      if (inference?.models.every(model => provider.profile.models.some(({ id }) => id === model)) !== true) {
         refuse(response, 403, 'The request has a model, field or tool that this deployment does not allow')
         return
       }
@@ -200,12 +225,15 @@ export function createRelay(controlOrigin: string, config: ModelRelayConfig, use
       // The whole header value first, then the credential without its scheme, such as `Bearer`.
       const secrets = Object.values(provider.headers).flatMap(value => [value, value.replace(/^\S+ /, '')])
       const status = await forward(response, provider.baseURL.replace(/\/$/, '') + INFERENCE_PATHS[provider.profile.api] + search,
-        { headers: { ...headers, ...provider.headers }, body: JSON.stringify(inference) }, secrets)
+        { headers: { ...headers, ...provider.headers }, body: inference.body }, secrets)
       if (status === 401 || status === 403) log(`provider ${route} refused the configured credential (${String(status)})`)
     } finally { used.running -= 1 }
   }
 
   return (request, response) => {
+    // A request sent before the previous answer has no socket yet, and its response would never report a lost connection.
+    // HTTP clients do not send one unless they are told to.
+    if (response.socket === null) { request.socket.destroy(); return }
     // The Anthropic SDK adds this query. Any other one could override what the relay checked, and matches no path.
     const [path, search] = /^(.*?)((?:\?beta=true)?)$/.exec(request.url as string)?.slice(1) as [string, string]
     const task = request.method !== 'POST' ? undefined

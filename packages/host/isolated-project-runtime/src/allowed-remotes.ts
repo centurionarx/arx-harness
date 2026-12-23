@@ -44,6 +44,12 @@ export function isOwnerRemoteActivity(method: string, value: unknown): boolean {
   if (method === 'messageFeedback/put' || method === 'messageFeedback/delete') return object(value)?.ok === true
   return true
 }
+/**
+ * Tell reads from mutations by the exact server-owned Remote admission row.
+ * @param method - Canonical namespace/method.
+ * @returns Whether the Remote is admitted and never changes anything.
+ */
+export function isReadOnlyRemote(method: string): boolean { return ADMITTED.get(method)?.renewIdleOnSuccess === false }
 function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined

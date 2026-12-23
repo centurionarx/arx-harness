@@ -6,6 +6,7 @@
 - User B opens the session of A: refused with 403.
 - The model server saw only the configured credential: true.
 - User B leaves a page that loads the history during a command: request abandoned, command still running true, its answer: finished.
+- User B reloads the open page again and again during a turn: 12 of 12 commands answered, turn completed, same worker true.
 - The worker of B is killed during a command, and the same session continues: resumed.
 - The administrator blocks A during a command: running before true, after false; 1 worker process left.
 - User A sends another request: refused with 401.

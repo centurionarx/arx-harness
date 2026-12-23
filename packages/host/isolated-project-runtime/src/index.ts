@@ -22,7 +22,7 @@ import type {} from '@arx-ai/arx-project-storage'
 import { abortableResponse } from './abortable-response.ts'
 import { workerBrokerRequestSchema, WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
-import { ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
+import { isReadOnlyRemote, ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
 
 /** Deployment configuration is not mutable through USER or MASTER APIs. */
 export interface Config {
@@ -101,11 +101,15 @@ const METHODS: ReadonlyMap<string, 'passive' | 'active' | 'new-session'> = new M
  */
 export function isIsolatedProjectMethod(method: string): boolean { return METHODS.has(method) }
 /**
- * Tell a supervisor which requests leave no work behind once their handler has ended.
- * @param method - Existing ApiProxy wire method.
- * @returns Whether the method only reads.
+ * Tell a supervisor which requests leave no running work once their handler has ended. An answer to a question
+ * continues a turn, but that turn belongs to the prompt that started it.
+ * @param method - Path of the request below `/api/`: an ApiProxy method, a Remote or a fixed route.
+ * @returns False for a method that can start a turn, and for an unknown one.
  */
-export function isPassiveProjectMethod(method: string): boolean { return METHODS.get(method) === 'passive' }
+export function leavesNoWork(method: string): boolean {
+  return METHODS.get(method) === 'passive' || isReadOnlyRemote(method)
+    || ['session.create', 'session.export', 'respond', 'events.mux', 'events.host'].includes(method)
+}
 
 interface Lease {
   readonly capability: string
@@ -383,6 +387,7 @@ export class IsolatedProjectRuntime extends Service {
    */
   async broker(request: Request): Promise<Response> {
     const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+    let ended = (): boolean => false
     try {
       request.signal.throwIfAborted()
       if (request.method !== 'POST'
@@ -393,6 +398,7 @@ export class IsolatedProjectRuntime extends Service {
       const lease = [...this.leases.values()].find(value => value.capability === capability)
       if (lease === undefined || lease.controller.signal.aborted || this.closing || this.unsafe
       ) failure('RUNTIME_BROKER', 403, 'Worker operation unavailable')
+      ended = () => lease.controller.signal.aborted
       const text = Buffer.from(await boundedBody(new Response(request.body), this.config.maxRequestBytes)).toString()
       request.signal.throwIfAborted()
       const parsed = workerBrokerRequestSchema.safeParse(JSON.parse(text))
@@ -410,7 +416,9 @@ export class IsolatedProjectRuntime extends Service {
       } finally { lease.brokerTasks.delete(job) }
     } catch (error) {
       return Response.json({ error: 'Worker operation refused' },
-        { status: error instanceof WebIdentityError ? error.status : 503, headers })
+        // A lease that ended during the operation is refused like one that ended before it: the worker may repeat
+        // the call under another lease, which an append supports even when control had already committed it.
+        { status: error instanceof WebIdentityError ? error.status : ended() ? 403 : 503, headers })
     }
   }
 
