@@ -98,7 +98,7 @@ export interface ChildPort {
    * @returns the published child handle; rejects when synchronous start or the
    *   provider's asynchronous start fails. This rejection and that of the
    *   handle's `result` are Errors whose message is the failure text the host
-   *   rendered, name included.
+   *   rendered, including the error name when there is one.
    */
   startAgent(request: ChildStartRequest): Promise<ChildHandle>
 }

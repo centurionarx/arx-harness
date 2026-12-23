@@ -25,7 +25,7 @@ When a workflow script failed, `arx-workflow-worker-thread` returned the thrown 
 ## Consequences
 
 - The `boom` error is 55 characters. A failure with no script frame on its stack, such as the initial-slice timeout or a failed child start, is its name and message alone.
-- A thrown object that has a `stack` but no `message` renders as `String(error)`, usually `[object Object]`. Its `stack` is arbitrary script text, so the engine returns none of it except lines that look like script frames; the host log keeps it.
+- A thrown object that has a `stack` but no `message` renders as `String(error)`, usually `[object Object]`. Its `stack` can be one copied from an engine error, so the engine returns only the lines that look like script frames; the host log keeps the rest.
 - Diagnosing an engine fault now needs the host log; the tool result no longer carries the engine stack. The log service keeps its last 1 000 messages in memory and writes them out only through a mounted exporter.
 - A hook error that the script catches keeps its engine frames in `stack` and `cause`. A script that copies `error.stack` into its result or a new message sends those lines to the model. They are few and no longer contain the bundle text, so the engine does not rewrite the error.
 - Text that the script puts in an error message still reaches the model unchanged, bounded only by the tool-output limits that apply to every tool.

@@ -19,7 +19,7 @@ export class MaterializeError extends Error {
 /** Label returned when reading or coercing a thrown value throws. */
 const UNRENDERABLE = '[unrenderable thrown value]'
 
-/** A V8 stack line located in the workflow script, whose vm filename is `workflow:<meta.name>`. */
+/** A V8 stack line located in the workflow script, whose vm filename is `workflow:<meta.name>` on one line. */
 const SCRIPT_FRAME = /^ +at (?:async )?(?:.*\()?workflow:.+:\d+:\d+\)?$/
 
 /**
