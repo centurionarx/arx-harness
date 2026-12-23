@@ -34,7 +34,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "0.25.1",
     "@arx-ai/arx-loader-smoke": "workspace:*",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",
