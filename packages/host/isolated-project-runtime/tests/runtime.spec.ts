@@ -212,13 +212,22 @@ describe('isolated project runtime through Loader and HTTP', () => {
     expect(f.supervisor.cancelled).toEqual([])
     expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error')).toEqual([])
   })
-  it('names RUNTIME_UNAVAILABLE when the cancellation of a failed request cannot resolve the operator credential', async () => {
+  it('stays open without the operator credential while nothing runs, and closes when a running operation cannot be cancelled', async () => {
     const f = await setup()
+    const errors = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    const missing = ['isolated runtime: the supervisor credential did not resolve']
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal()
+    const running = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id,
+      mode: 'queue', content: [] })).catch((error: unknown) => error)
+    await accepted
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 503 })
-    expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
-      .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
-        expect.any(String), 'request-failed', 'WebIdentityError', 'RUNTIME_UNAVAILABLE']])
+    expect(errors()).toEqual([missing])
+    await expect(f.runtime.quiesce()).rejects.toMatchObject({ status: 503 })
+    expect(await running).toMatchObject({ status: 503 })
+    expect(errors()).toEqual([missing, missing, ['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
+      [...f.supervisor.operations.keys()][0], 'quiesce-call', 'WebIdentityError', 'RUNTIME_UNAVAILABLE']])
   })
   it('reuses mux frames, blocks remote host control events and closes suspended streams on revocation', async () => {
     const f = await setup()
