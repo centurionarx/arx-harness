@@ -5,13 +5,13 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises'
+import { lstat, open, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Context, Service } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
-import { privateAccessViolation } from '@arx-ai/arx-atomic-write'
+import { ensurePrivateDirectory, privateAccessViolation, writeFileAtomic } from '@arx-ai/arx-atomic-write'
 import { IdentityAuthorityJournal, identityFailure } from '@arx-ai/arx-web-identity'
 import type { AuthorityEvent, AuthorityHead, AuthorityRecord } from '@arx-ai/arx-web-identity'
 const GENESIS = '0'.repeat(64)
@@ -86,10 +86,8 @@ export class FileIdentityAuthorityJournal extends IdentityAuthorityJournal {
       return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
     }))
       identityFailure('AUTH_CONFIGURATION', 503, 'Authority journal must be outside restored roots')
-    // TODO: create the directory with a protected current-user DACL on Windows; mode 0o700 sets no Windows ACL, so a
-    // root initialized outside a private parent fails the access check below until the operator restricts it.
     if (this.config.allowInitialize === true)
-      await mkdir(this.root, { recursive: true, mode: 0o700 })
+      await ensurePrivateDirectory(this.root)
     const info = await lstat(this.root)
     if (!info.isDirectory() || info.isSymbolicLink())
       identityFailure('AUTH_CONFIGURATION', 503, 'Private authority directory required')
@@ -218,24 +216,32 @@ export class FileIdentityAuthorityJournal extends IdentityAuthorityJournal {
     return task
   }
   private async publishHead(head: AuthorityHead): Promise<void> {
+    const watermark = join(this.root, 'watermark.json')
+    const content = JSON.stringify({ sequence: head.sequence, hash: head.hash }) + '\n'
+    // Windows has no directory flush and refuses a rename while a scanner or indexer holds the watermark open;
+    // writeFileAtomic publishes with write-through and retries that refusal for up to 500 ms.
+    if (process.platform === 'win32') {
+      // writeFileAtomic would recreate a removed root without its private access.
+      await lstat(this.root)
+      await writeFileAtomic(watermark, content, { mode: 0o600 })
+      return
+    }
     const temp = join(this.root, '.watermark-' + randomUUID())
     const handle = await open(temp, 'wx', 0o600)
     try {
-      await handle.writeFile(JSON.stringify({ sequence: head.sequence, hash: head.hash }) + '\n')
+      await handle.writeFile(content)
       await handle.sync()
     }
     finally {
       await handle.close()
     }
-    await rename(temp, join(this.root, 'watermark.json'))
-    if (process.platform !== 'win32') {
-      const directory = await open(this.root, 'r')
-      try {
-        await directory.sync()
-      }
-      finally {
-        await directory.close()
-      }
+    await rename(temp, watermark)
+    const directory = await open(this.root, 'r')
+    try {
+      await directory.sync()
+    }
+    finally {
+      await directory.close()
     }
   }
   private async close(): Promise<void> {

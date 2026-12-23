@@ -100,6 +100,9 @@ class FakeSandbox {
   backgroundError: unknown
   envError: unknown
   statusError: unknown
+  statusReadGate: Promise<void> | undefined
+  /** Holds state uploads; the abort never reaches them, as after a lost SDK signal. */
+  writeGate: Promise<void> | undefined
   nextRemoveError: unknown
   probeError: unknown
   signalError: unknown
@@ -211,6 +214,7 @@ class FakeSandbox {
       write: async (files: Array<{ path: string; data: string }>): Promise<object[]> => {
         this.writtenFiles.push(files.map(file => file.path))
         for (const file of files) this.writtenFileData.set(file.path, file.data)
+        await this.writeGate
         return files.map(() => ({}))
       },
       read: async (path: string): Promise<string> => {
@@ -218,6 +222,7 @@ class FakeSandbox {
           await this.processGroupReadGate
           return this.processGroupReads.shift() ?? this.processGroupId
         }
+        await this.statusReadGate
         if (this.statusError !== undefined) {
           const error = this.statusError
           this.statusError = undefined
@@ -927,6 +932,41 @@ describe('E2BSubprocessHandle', () => {
     await expect(handle.waitForExit()).resolves.toBe(true)
     expect(preparationSignal?.aborted).toBe(true)
     expect(fake.startOptions).toBeUndefined()
+  })
+
+  it('terminates during a state upload when the SDK does not deliver the abort', async () => {
+    const fake = new FakeSandbox()
+    fake.writeGate = new Promise(() => {})
+    const handle = testHandle(runtime(fake), spec(), '/runtime/stalled-upload')
+    await vi.waitFor(() => { expect(fake.writtenFiles).toHaveLength(1) })
+
+    handle.terminate()
+    await expect(handle.done).resolves.toEqual({ exitCode: null, signal: 'SIGTERM' })
+    expect(fake.startOptions).toBeUndefined()
+  })
+
+  it.each(['process-group id', 'exit status'])('ends a stalled %s read at the SDK request timeout', async (kind) => {
+    const fake = new FakeSandbox()
+    if (kind === 'exit status') fake.statusReadGate = new Promise(() => {})
+    else fake.deferProcessGroupRead()
+    const limits: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const limit = new AbortController()
+      limits.push(limit)
+      return limit.signal
+    })
+    try {
+      const handle = testHandle(runtime(fake), spec(), '/runtime/stalled-read')
+      // The state upload takes the first limit, the process-group read the
+      // second, and the status read the third.
+      const expected = kind === 'exit status' ? 3 : 2
+      await vi.waitFor(() => { expect(limits).toHaveLength(expected) })
+      const reason = new DOMException('timed out', 'TimeoutError')
+      limits[expected - 1]!.abort(reason)
+      await expect(handle.done).rejects.toThrow('timed out')
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('kills through the provisional SDK handle before process-group publication', async () => {

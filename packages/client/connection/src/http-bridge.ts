@@ -23,6 +23,13 @@ export interface FetchHandler {
   acceptRequest?(request: IncomingMessage): Promise<Response | undefined>
 }
 
+/** Keeps each dispatched Request alive as long as its node:http response. Node
+ * links a Request's signal to the signal it was built from only weakly, so a
+ * garbage collection that finds no reference to the Request would leave the
+ * handler running after the client disconnects. A local variable is no such
+ * reference: compiled code drops it after its last use. */
+const dispatchedRequests = new WeakMap<ServerResponse, Request>()
+
 /**
  * Bridge one node:http request to the fetch-shaped handler (client close
  * aborts; SSE bodies stream out chunk by chunk).
@@ -83,6 +90,7 @@ export async function bridge(
     ...chunks.length > 0 ? { body: Buffer.concat(chunks) } : {},
     signal: abort.signal,
   })
+  dispatchedRequests.set(res, request)
   const response = await apiHandler.fetch(request)
   res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
   if (response.body === null) {

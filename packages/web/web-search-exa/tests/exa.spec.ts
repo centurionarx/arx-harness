@@ -190,6 +190,16 @@ describe('ExaSearchProvider error handling', () => {
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
   })
 
+  it.each([200, 500])('stops reading a stalled HTTP %i body when fetch does not deliver the abort', async (status) => {
+    const cancel = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ cancel }), { status })))
+    const controller = new AbortController()
+    const search = new ExaSearchProvider(options).search({ query: 'q' }, controller.signal)
+    controller.abort()
+    await expect(search).rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('surfaces an abort during error-body parse as WEB_ABORTED', async () => {
     const body = { json: () => Promise.reject(new DOMException('aborted', 'AbortError')), ok: false, status: 500 }
     vi.stubGlobal('fetch', vi.fn(async () => body as unknown as Response))

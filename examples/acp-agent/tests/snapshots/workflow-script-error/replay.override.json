@@ -1,0 +1,118 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "tool-call"
+      },
+      {
+        "type": "tool-call-delta",
+        "index": 0,
+        "id": "call_throw",
+        "name": "workflow",
+        "argumentsDelta": "{\"meta\": {\"name\": \"throwing-helper\", \"description\": \"throws from a helper function\"}, \"script\": \"function total(rows) {\\n  return rows.length\\n}\\nphase('Count')\\nreturn total(args.rows)\", \"args\": {}}"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "tool-call",
+          "id": "call_throw",
+          "name": "workflow",
+          "arguments": "{\"meta\": {\"name\": \"throwing-helper\", \"description\": \"throws from a helper function\"}, \"script\": \"function total(rows) {\\n  return rows.length\\n}\\nphase('Count')\\nreturn total(args.rows)\", \"args\": {}}"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 20,
+          "outputTokens": 8
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "tool-calls"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "tool-call"
+      },
+      {
+        "type": "tool-call-delta",
+        "index": 0,
+        "id": "call_hook",
+        "name": "workflow",
+        "argumentsDelta": "{\"meta\": {\"name\": \"missing-prompt\", \"description\": \"calls agent() without a prompt\"}, \"script\": \"phase('Ask')\\nreturn await agent('')\"}"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "tool-call",
+          "id": "call_hook",
+          "name": "workflow",
+          "arguments": "{\"meta\": {\"name\": \"missing-prompt\", \"description\": \"calls agent() without a prompt\"}, \"script\": \"phase('Ask')\\nreturn await agent('')\"}"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 20,
+          "outputTokens": 8
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "tool-calls"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      {
+        "type": "block-start",
+        "index": 0,
+        "blockType": "text"
+      },
+      {
+        "type": "text-delta",
+        "index": 0,
+        "text": "WORKFLOW_ERRORS_SEEN"
+      },
+      {
+        "type": "block-end",
+        "index": 0,
+        "block": {
+          "type": "text",
+          "text": "WORKFLOW_ERRORS_SEEN"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "inputTokens": 30,
+          "outputTokens": 4
+        }
+      },
+      {
+        "type": "finish",
+        "reason": {
+          "kind": "stop"
+        }
+      }
+    ]
+  }
+]
