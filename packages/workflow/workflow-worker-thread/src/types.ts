@@ -7,7 +7,7 @@
 
 import type { ContentBlock } from '@arx-ai/arx-llm'
 import type { ObjectJsonSchema } from '@arx-ai/arx-tools'
-import type { WorkflowMeta } from '@arx-ai/arx-workflow'
+import type { WorkflowMeta, WorkflowResult } from '@arx-ai/arx-workflow'
 
 /**
  * The per-run limits the worker-side runtime enforces. The host keeps the
@@ -34,6 +34,14 @@ export interface WorkerInit {
   args?: unknown
   /** The worker-enforced limits. */
   limits: WorkerLimits
+}
+
+/** What one script execution settles with; the worker posts it to the host as the terminal message. */
+export interface ExecutionOutcome {
+  /** The outcome the workflow's caller receives. */
+  result: WorkflowResult
+  /** The complete stack of the thrown value, only with `stopReason` `error`; the host logs its first 16,384 characters. */
+  diagnostic?: string
 }
 
 /** What the worker asks the host to start for one `agent()` call (options already validated worker-side). */
@@ -88,7 +96,9 @@ export interface ChildPort {
    * Start one child agent on the host (the `agent()` hook's start half).
    * @param request - the prompt and validated options.
    * @returns the published child handle; rejects when synchronous start or the
-   *   provider's asynchronous start fails.
+   *   provider's asynchronous start fails. This rejection and that of the
+   *   handle's `result` are Errors whose message is the failure text the host
+   *   rendered, including the error name when there is one.
    */
   startAgent(request: ChildStartRequest): Promise<ChildHandle>
 }

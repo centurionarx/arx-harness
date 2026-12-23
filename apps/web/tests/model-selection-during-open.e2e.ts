@@ -79,6 +79,8 @@ describe.skipIf(MODE === 'record')('web e2e: a Host model selection during a ses
       page = await newEnglishPage(browser)
       tripwire = watchConsole(page)
       // Count selection frames as the page dispatches them, so the first order can prove the client received its frame.
+      // This depends on Playwright's routed WebSocket calling `dispatchEvent` from page JavaScript; a native socket does
+      // not, and then the count stays 0 and the first order times out.
       await page.addInitScript(() => {
         const dispatch = Object.getOwnPropertyDescriptor(EventTarget.prototype, 'dispatchEvent')?.value as (this: EventTarget, event: Event) => boolean
         const scope = window as unknown as FrameCounter

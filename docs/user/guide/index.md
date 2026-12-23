@@ -2,7 +2,7 @@
 
 English | [Português](index.pt-BR.md)
 
-Start the Web UI through the [root README](../../../README.md#run); the command prints its URL. This guide begins after that server is running. The `arx` process uses its invoking directory as the default filesystem location, but a fresh Web UI has no selected workspace until you add one.
+Start the Web UI through the [root README](../../../README.md#run); the command prints an [access link](./security.md#the-access-link) and opens it in your browser. This guide begins after that server is running. The `arx` process uses its invoking directory as the default filesystem location, but a fresh Web UI has no selected workspace until you add one.
 
 ## Configure a model
 

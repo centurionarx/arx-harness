@@ -2,7 +2,7 @@
 
 The workflow seam (`ctx.workflowEngine`) executes a model-written orchestration script that can fan out subagents. The seam defines the script, run, result, error, and event contracts; an engine decides how to isolate and execute the script.
 
-`@arx-ai/arx-workflow-worker-thread` is the current engine and `@arx-ai/arx-tool-workflow` is the model-facing consumer. A future process or sandbox engine can replace the implementation without changing the tool.
+`@arx-ai/arx-workflow-worker-thread` is the current engine and `@arx-ai/arx-tool-workflow` is the model-facing consumer. Another engine can replace the implementation without changing the tool.
 
 The package root is the Host face. The browser-safe `@arx-ai/arx-workflow/types` subpath contains run identities, metadata, results, and observe-only lifecycle payloads without importing `Agent`, Cordis services, or Host context declarations; Host-only `WorkflowStartRequest` and `WorkflowRun` live behind the package root.
 

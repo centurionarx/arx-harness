@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
@@ -86,6 +86,7 @@ const PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG = fileURLToPath(
   new URL('../subagent-result-diagnostic.cordis.yml', import.meta.url),
 )
 const FS_DIFF_BOUND_CONFIG = fileURLToPath(new URL('./fs-diff-bound.cordis.yml', import.meta.url))
+const SLOW_PLUGIN_CONFIG = fileURLToPath(new URL('./slow-plugin.cordis.yml', import.meta.url))
 const SNAPSHOTS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'snapshots')
 
 async function prepareEditingCordisSkillWorkspace(cwd: string): Promise<void> {
@@ -120,6 +121,23 @@ writeFileSync(join(ANCESTOR_PROJECT, 'AGENTS.md'), 'Ancestor project snapshot in
 /** Make the cwd marker a symlink to itself, so its probe fails with ELOOP instead of ENOENT. */
 async function prepareUnavailableRootMarkerWorkspace(cwd: string): Promise<void> {
   await symlink('.arx-project', join(cwd, '.arx-project'))
+}
+
+/** Directory above the generated cwd of the skill-root scenario: a git project with its own skill. */
+const ANCESTOR_SKILL_PROJECT = mkdtempSync(join(tmpdir(), 'acp-snap-ancestor-'))
+afterAll(() => {
+  rmSync(ANCESTOR_SKILL_PROJECT, { recursive: true, force: true })
+})
+mkdirSync(join(ANCESTOR_SKILL_PROJECT, '.git'))
+mkdirSync(join(ANCESTOR_SKILL_PROJECT, '.arx', 'skills', 'ancestor-skill'), { recursive: true })
+writeFileSync(
+  join(ANCESTOR_SKILL_PROJECT, '.arx', 'skills', 'ancestor-skill', 'SKILL.md'),
+  '---\nname: ancestor-skill\ndescription: Ancestor project snapshot skill.\n---\n\nAncestor skill body.\n',
+)
+
+/** Make the cwd `.git` a symlink to itself, so its probe fails with ELOOP instead of ENOENT. */
+async function prepareUnavailableGitWorkspace(cwd: string): Promise<void> {
+  await symlink('.git', join(cwd, '.git'))
 }
 
 /**
@@ -174,6 +192,10 @@ const SCENARIOS: Scenario[] = [
   // text-turn is the default header pin and owns the prompt and tool-schema
   // sidecars reused by alternate classes with identical component sequences.
   { name: 'text-turn', hasModelTurn: true, recorded: true, pinsHeader: true },
+  // Authored: reuses the text-turn transcript over a composition whose
+  // `todo_write` registers late. Sharing the default header class proves that
+  // the first request still carries the complete tool list.
+  { name: 'slow-plugin-first-prompt', hasModelTurn: true, recorded: false, configPath: SLOW_PLUGIN_CONFIG },
   // Product-subagent scenarios are authored schema-isolation fixtures: they
   // reuse the stable text-turn transcript so only Loader-composed headers and
   // tool sidecars vary. Model output and usage are not evidence here, so record
@@ -329,6 +351,16 @@ const SCENARIOS: Scenario[] = [
     configPath: PERSISTENT_PWSH_CONFIG,
     pwshOnly: true,
   },
+  // Authored from the scenario above: the tool result must carry PowerShell's
+  // error message and the exit code after output clipped in the middle.
+  {
+    name: 'persistent-pwsh-error-turn',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'persistent-pwsh',
+    configPath: PERSISTENT_PWSH_CONFIG,
+    pwshOnly: true,
+  },
   // Authored keyless replay through a test-only partial-Landlock provider:
   // the exact compatibility notice must stay ordinary stderr when the wrapped
   // `false` command exits 1, rather than becoming SANDBOX_UNAVAILABLE.
@@ -355,6 +387,33 @@ const SCENARIOS: Scenario[] = [
     },
     posixOnly: true,
   },
+  // The same missing runner refuses a workflow: its script must not fall back to
+  // a thread of the unconfined host.
+  {
+    name: 'missing-sandbox-runner-workflow',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'sandbox',
+    configPath: PARTIAL_LANDLOCK_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
+  // It also refuses a Code Mode program.
+  {
+    name: 'missing-sandbox-runner-code',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'code',
+    configPath: CODE_MODE_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
   { name: 'todo-write', hasModelTurn: true, recorded: true },
   {
     name: 'skill-load',
@@ -365,6 +424,18 @@ const SCENARIOS: Scenario[] = [
     systemPromptSource: 'text-turn',
     toolSchemasSource: 'text-turn',
     prepareWorkspace: prepareEditingCordisSkillWorkspace,
+  },
+  // The cwd `.git` probe fails with ELOOP below a git project that has a skill.
+  // The catalog lists the cwd skill only.
+  {
+    name: 'skill-root-marker-unavailable',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    headerClass: 'skill',
+    prepareWorkspace: prepareUnavailableGitWorkspace,
+    workspaceParent: ANCESTOR_SKILL_PROJECT,
+    posixOnly: true,
   },
   { name: 'lsp-definition', hasModelTurn: true, recorded: false, pinsHeader: true, headerClass: 'lsp', configPath: LSP_CONFIG },
   // web_fetch markdown rendering end to end: the overlay's loopback fixture
@@ -621,6 +692,9 @@ const SCENARIOS: Scenario[] = [
   // child runs as a spawn subagent under the worker-thread engine (its session is the
   // child fixture), and the tool result carries the script's return value.
   { name: 'workflow-run', hasModelTurn: true, recorded: true },
+  // Authored keyless replay: a script that throws and a misused hook. Each tool result carries the
+  // error message and the script's own stack lines, without engine frames or host paths.
+  { name: 'workflow-script-error', hasModelTurn: true, recorded: false, overridden: true },
   // Authored counterpart to the packaged Python SDK snapshot: define a host-half marker package and
   // run it, inspect this session's dynamic packages through Code Mode, run direct and workflow
   // children, then undefine it. The extra Code Mode and
@@ -632,6 +706,15 @@ const SCENARIOS: Scenario[] = [
     pinsHeader: true,
     headerClass: 'advanced',
     configPath: ADVANCED_CONFIG,
+  },
+  // Host code cannot run under a file policy, so a confined session asks for full access first.
+  {
+    name: 'cordis-host-code-rejected',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'advanced',
+    configPath: ADVANCED_CONFIG,
+    env: { ARX_PERMISSION_MODE: 'workspace-write' },
   },
   {
     name: 'cordis-inspect-jsdoc',

@@ -6,6 +6,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { flattenDiagnosticMessageText, parseConfigFileTextToJson } from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { laneTimeoutAtLeast } from './coverage-partitions.ts'
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 const oxlintCli = fileURLToPath(new URL('../node_modules/oxlint/bin/oxlint', import.meta.url))
@@ -45,11 +46,10 @@ async function writeContractConfig(suffix: string): Promise<string> {
   return path
 }
 
-// Matches ARX_COVERAGE_TEST_TIMEOUT_MS in .github/workflows/ci.yml, as the
-// describe value overrides the lane's --testTimeout. Each probe class spawns
-// its own oxlint run, so the project-discovery case outran 20 seconds on a
-// contended runner while the same work takes a fraction of that on an idle one.
-describe('Oxlint executable contract', { timeout: 30_000 }, () => {
+// Each probe class spawns its own oxlint run, so the project-discovery case
+// outran 20 seconds on a contended runner while the same work takes a fraction
+// of that on an idle one.
+describe('Oxlint executable contract', { timeout: laneTimeoutAtLeast(30_000) }, () => {
   it('discovers the owning TypeScript project for every file class', async () => {
     const suffix = randomUUID()
     const configPath = await writeContractConfig(suffix)

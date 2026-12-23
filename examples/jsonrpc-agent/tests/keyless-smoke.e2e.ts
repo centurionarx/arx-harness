@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,7 @@ const binScript = fileURLToPath(new URL('../../../packages/examples/jsonrpc-demo
 const configPath = fileURLToPath(new URL('../cordis.yml', import.meta.url))
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const decompress = promisify(zstdDecompress)
+const SHIPPED_ENDPOINT = 'baseURL: https://api.deepseek.com\n'
 
 function waitForLine(
   lines: string[],
@@ -69,18 +70,22 @@ describe('jsonrpc-agent keyless smoke', () => {
     await new Promise<void>(resolve => modelServer.listen(0, '127.0.0.1', resolve))
     const address = modelServer.address()
     if (address === null || typeof address === 'string') throw new Error('model server did not bind a TCP port')
+    // The shipped endpoint is a literal, so the copy changes that one line and nothing else.
+    const shipped = await readFile(configPath, 'utf8')
+    expect(shipped.split(SHIPPED_ENDPOINT)).toHaveLength(2)
+    const mockConfigPath = join(root, 'cordis.yml')
+    await writeFile(mockConfigPath, shipped.replace(SHIPPED_ENDPOINT, `baseURL: http://127.0.0.1:${address.port}\n`))
     // The line-predicate protocol driving below is the genuinely custom part;
     // execa owns spawn, the deadline, and exit settlement around it.
     const child = execa(process.execPath, [
       '--import',
       'tsx',
       binScript,
-      configPath,
+      mockConfigPath,
     ], {
       cwd: repoRoot,
       env: {
         DEEPSEEK_API_KEY: 'keyless-smoke-no-call',
-        DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
         ARX_CWD: root,
         ARX_SESSION_ROOT: join(root, '.sessions'),
         ...(envValue === undefined ? {} : { ARX_MAX_TOKENS_AS_SUCCESS: envValue }),
@@ -144,7 +149,8 @@ describe('jsonrpc-agent keyless smoke', () => {
         },
       })
       const tools = modelRequests[0]?.tools as { function?: { name?: string } }[]
-      expect(modelRequests[0]?.max_tokens).toBe(1234)
+      // pi-ai names the cap by endpoint: `max_tokens` for deepseek.com, this field for a host it does not recognize.
+      expect(modelRequests[0]?.max_completion_tokens).toBe(1234)
       expect(tools.map(tool => tool.function?.name).sort()).toEqual([
         'bash',
         'edit',

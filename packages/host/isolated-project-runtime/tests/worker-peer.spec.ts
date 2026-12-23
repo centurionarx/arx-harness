@@ -91,7 +91,8 @@ describe('native worker provider over a real private broker transport', () => {
       fixtureLoopback: true, requestTimeoutMs: FIXTURE_EXCHANGE_TIMEOUT_MS, maxResponseBytes: 16384, rawPageBytes: 400, ...extra }
   }
   async function worker(extra: Partial<WorkerPersistenceConfig> = {}) {
-    const fixture = await identityHarness({ extraPlugins: [
+    // A worker reads no identity account, so its fixture skips the password hashing of the master setup.
+    const fixture = await identityHarness({ bootstrap: false, extraPlugins: [
       { name: '@arx-ai/arx-session', plugin: SessionStore },
       { name: '@arx-ai/arx-isolated-project-runtime/worker', plugin: OwnedWorkerPersistence, config: config(extra) },
     ] })
@@ -108,6 +109,9 @@ describe('native worker provider over a real private broker transport', () => {
     { controlOrigin: 'https://fixture.invalid/#x' },
   ])('rejects untrusted operator control origins: $controlOrigin', async (extra) => {
     await expect(worker(extra)).rejects.toThrow('credential-free HTTPS origin')
+  })
+  it('rejects a relative worker volume path at load', async () => {
+    await expect(worker({ volumePath: 'volumes/own' })).rejects.toThrow('worker volume path must be absolute')
   })
   it('does not call any broker before binding one actual owner lease and rejects changed fixed scope', async () => {
     const persistence = await worker()

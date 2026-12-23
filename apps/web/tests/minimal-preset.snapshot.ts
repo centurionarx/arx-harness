@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -63,14 +63,33 @@ describe('minimal agent preset', () => {
     expect(agentHandle.agent.session.events.some(event => event.type === 'user/message'
       && event.data.source.kind === 'plugin'
       && event.data.source.plugin === '@arx-ai/arx-system-prompt')).toBe(false)
-    const presetFileSystem = scaffold.ctx.agentPresets.serviceFor(agentHandle.agent, 'fs')
-    expect(presetFileSystem).toBeDefined()
-    expect(presetFileSystem?.sandboxMode).toBeUndefined()
+    expect(scaffold.ctx.agentPresets.serviceFor(agentHandle.agent, 'fs')).toBeUndefined()
     expect(scaffold.ctx.agentPresets.serviceFor(agentHandle.agent, 'compaction')).toBeUndefined()
+
+    const signal = new AbortController().signal
+    const seedPath = join(scaffold.workspaceCwd, 'preset-smoke.txt')
+    await writeFile(seedPath, 'MINIMAL_EDITOR_OK\n')
+    const editor = await scaffold.ctx.tools.execute({
+      signal,
+      callId: CallId('minimal-editor-smoke'),
+      name: 'str_replace_editor',
+      arguments: { command: 'view', path: seedPath },
+      agent: agentHandle.agent,
+    })
+    // The session's file policy holds for the editor. The mode cannot change once a persistent shell is open.
+    agentHandle.agent.session.append('sandbox/mode', { mode: 'read-only' })
+    const denied = await scaffold.ctx.tools.execute({
+      signal,
+      callId: CallId('minimal-editor-denied'),
+      name: 'str_replace_editor',
+      arguments: { command: 'str_replace', path: seedPath, old_str: 'OK', new_str: 'CHANGED' },
+      agent: agentHandle.agent,
+    })
+    expect(await readFile(seedPath, 'utf8')).toBe('MINIMAL_EDITOR_OK\n')
+    agentHandle.agent.session.append('sandbox/mode', { mode: 'workspace-write' })
 
     const stateDir = join(scaffold.workspaceCwd, 'persistent-state')
     await mkdir(stateDir)
-    const signal = new AbortController().signal
     await scaffold.ctx.tools.execute({
       signal,
       callId: CallId('minimal-bash-state-setup'),
@@ -83,15 +102,6 @@ describe('minimal agent preset', () => {
       callId: CallId('minimal-bash-state-read'),
       name: 'bash',
       arguments: { command: 'printf \'%s:%s\n\' "$ARX_MINIMAL_STATE" "$PWD"' },
-      agent: agentHandle.agent,
-    })
-    const seedPath = join(scaffold.workspaceCwd, 'preset-smoke.txt')
-    await writeFile(seedPath, 'MINIMAL_EDITOR_OK\n')
-    const editor = await scaffold.ctx.tools.execute({
-      signal,
-      callId: CallId('minimal-editor-smoke'),
-      name: 'str_replace_editor',
-      arguments: { command: 'view', path: seedPath },
       agent: agentHandle.agent,
     })
 
@@ -107,9 +117,11 @@ describe('minimal agent preset', () => {
       tools: requestHeader.tools?.map(tool => tool.name),
       bash: text(bash),
       editor: text(editor),
+      denied: text(denied),
     }).toMatchInlineSnapshot(`
       {
         "bash": "PERSISTED:{{cwd}}/persistent-state",
+        "denied": "Error: [sandbox: file access denied under read-only mode]",
         "editor": "Here's the content of {{cwd}}/preset-smoke.txt with line numbers (which has a total of 2 lines):
            1  MINIMAL_EDITOR_OK
            2",

@@ -8,11 +8,12 @@
  * same guard.
  */
 
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { writeFileAtomic } from '@arx-ai/arx-atomic-write'
 import { Context } from '@arx-ai/cordis'
 import Loader from '@arx-ai/cordis-plugin-loader'
 import Include from '@arx-ai/cordis-plugin-include'
@@ -50,11 +51,11 @@ afterEach(async () => {
  * Replaces a watched document in one rename. The watcher never observes the
  * empty document a truncating write passes through, which matters to a test
  * whose expectation depends on the snapshot observed before the new one.
+ * Windows refuses a rename onto a file that is open, as while the settings
+ * provider reads it, so this uses the write that retries that refusal.
  */
 async function replaceDocument(path: string, lines: readonly string[]): Promise<void> {
-  const staged = `${path}.staged`
-  await writeFile(staged, lines.join('\n'))
-  await rename(staged, path)
+  await writeFileAtomic(path, lines.join('\n'), { mode: 0o600 })
 }
 
 /**
@@ -198,12 +199,16 @@ describe('llm-pi-ai real dormant composition', () => {
 
     // A write that leaves the broken route unchanged is accepted, and the
     // route keeps serving its last serviceable profile.
+    errors.length = 0
     await ctx.settings.mutate(settingsNamespace('llm-pi-ai'), [
       { op: 'set', path: ['providers', 'openai', 'displayName'], value: 'OpenAI' },
     ])
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek', 'openai'])
     const third = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-pro', messages: [] })
     expect(third.message.content).toEqual([{ type: 'text', text: 'hello' }])
+    expect(server.headers[2]?.authorization).toBe('Bearer key-from-store')
+    expect(errors.at(-1)).toContain('keeps its last serviceable profile')
+    expect(errors.at(-1)).toContain('retired-model')
 
     // The next document is resolved as stored: the route it no longer names
     // loses its last serviceable profile.

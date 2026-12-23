@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import type { Agent } from '@arx-ai/arx-agent'
-import type { TerminalReadResult, TerminalSendResult, TerminalSessionId } from '@arx-ai/arx-terminal'
+import type { TerminalReadResult, TerminalSessionId } from '@arx-ai/arx-terminal'
 import { deadline, timeoutOf } from '@arx-ai/arx-timeout'
 import { defineTool } from '@arx-ai/arx-tools'
 
@@ -17,7 +17,7 @@ import { defineTool } from '@arx-ai/arx-tools'
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with Select-String in order to find the line numbers of what you are looking for.</NOTE>'
 const LOST_PREFIX_MESSAGE = '<response clipped><NOTE>The beginning of this command output was dropped by the terminal scrollback limit. The following text is the earliest retained output.</NOTE>\n'
 const SHELL_RESET_MESSAGE = 'The persistent pwsh shell was reset; the next pwsh call starts from the workspace with a fresh current directory and environment.'
-const SHELL_PROMPT = '__ARX_PERSISTENT_PWSH_PROMPT__ '
+const PROMPT_LINE_PREFIX = '__ARX_PERSISTENT_PWSH_PROMPT_'
 const TIMEOUT_CODE = 'PERSISTENT_PWSH_TIMEOUT'
 // One page is enough to find a just-emitted completion marker; the full
 // scrollback is assembled only when a command settles or needs partial output.
@@ -34,8 +34,11 @@ interface ResolvedConfig {
 }
 
 interface CommandMarkers {
+  nonce: string
   start: string
   end: string
+  /** Line the prompt function prints before the first prompt after this command; see {@link PWSH_PROMPT_SETUP}. */
+  prompt: string
 }
 
 interface RetainedOutput {
@@ -54,38 +57,42 @@ interface PersistentShells {
   reset(owner: Agent, reason: string): Promise<void>
 }
 
+/**
+ * Clip output above the limit in the middle: an error message is at the end of
+ * the output, and the beginning shows what the command did first. The notice
+ * touches the text on both sides, so a line cut in two does not look complete.
+ */
 function maybeTruncate(content: string, maxOutputChars: number, incomplete = false): string {
-  if (content.length <= maxOutputChars && !incomplete) return content
-  return content.length <= maxOutputChars
-    ? content + TRUNCATED_MESSAGE
-    : content.slice(0, maxOutputChars) + TRUNCATED_MESSAGE
+  if (content.length <= maxOutputChars) return incomplete ? content + TRUNCATED_MESSAGE : content
+  const tail = Math.floor(maxOutputChars / 2)
+  return `${content.slice(0, maxOutputChars - tail)}${TRUNCATED_MESSAGE}${content.slice(content.length - tail)}`
 }
 
 function markers(): CommandMarkers {
   const nonce = randomUUID()
   return {
+    nonce,
     start: `__ARX_PERSISTENT_PWSH_START_${nonce}__`,
     end: `__ARX_PERSISTENT_PWSH_END_${nonce}:`,
+    prompt: `${PROMPT_LINE_PREFIX}${nonce}__`,
   }
 }
 
 /**
- * Escape a command body for embedding in the wrapper's double-quoted string.
- * Backtick escapes keep every character literal: backtick first so the
- * escapes this function inserts are never re-escaped, `$` so no expansion
- * happens at wrapper construction, and `\r\n`/ESC so multi-line commands and
- * raw control bytes ride one physical input line without PSReadLine mangling.
+ * Escape a command body for embedding in the wrapper's double-quoted string so
+ * that the submitted line always parses and PSReadLine receives no control
+ * character as a key. PowerShell also closes a double-quoted string at the
+ * typographic double quotes U+201C, U+201D, and U+201E. A line that does not
+ * parse prints neither the END marker nor this command's prompt line.
  * @param value - the model's PowerShell command text.
  * @returns the escaped double-quoted-string body.
  */
 function quoteForPwsh(value: string): string {
   return value
-    .replaceAll('`', '``')
-    .replaceAll('"', '`"')
-    .replaceAll('$', '`$')
     .replaceAll('\r', '')
+    .replace(/[`"$\u201C-\u201E]/g, '`$&')
     .replaceAll('\n', '`n')
-    .replaceAll('\x1b', '`e')
+    .replace(/[\x00-\x1F\x7F-\x9F]/g, character => `$([char]${character.charCodeAt(0)})`)
 }
 
 function wrapCommand(command: string, marker: CommandMarkers): string {
@@ -94,16 +101,17 @@ function wrapCommand(command: string, marker: CommandMarkers): string {
   // The echoed END nonce can never fabricate completion because the status
   // regex needs digits immediately after it and the echo continues with
   // quote characters.
+  // The catch block writes the error record to the output stream, so the shell
+  // formats it after any object output that is still pending. A caught error
+  // reports 1 even when an earlier native program in the command exited 0.
   const body = quoteForPwsh(command)
-  return `Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
+  return `$global:__arxNonce = '${marker.nonce}'; Write-Output '${marker.start}'; $LASTEXITCODE = $null; try { Invoke-Expression "${body}"; $__ok = $?; $__s = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } elseif ($__ok) { 0 } else { 1 } } catch { $_; $__s = 1 }; Write-Output ('${marker.end}' + $__s)`
 }
 
-function stripPrompt(text: string): string {
-  let result = text.replace(/\r?\n$/, '')
-  while (result.endsWith(SHELL_PROMPT)) {
-    result = result.slice(0, -SHELL_PROMPT.length)
-  }
-  return result.endsWith('\n') ? result.slice(0, -1) : result
+/** Drop the shell's prompt, its marker line, and the line break before them from the end of partial output. */
+function stripPrompt(text: string, marker: CommandMarkers): string {
+  const prompt = text.lastIndexOf(marker.prompt)
+  return (prompt < 0 ? text : text.slice(0, prompt)).replace(/\r?\n$/, '')
 }
 
 function commandOutput(
@@ -130,10 +138,15 @@ function commandOutput(
   }
 }
 
-function promptCompleted(result: TerminalSendResult): boolean {
-  return result.viewport.endsWith(SHELL_PROMPT)
-    || result.viewport.endsWith(`${SHELL_PROMPT}\r\n`)
-    || result.viewport.endsWith(`${SHELL_PROMPT}\n`)
+/**
+ * Whether the shell returned to its prompt after this command: the output ends
+ * with this command's prompt line and one unterminated line after it. A
+ * command that prints prompt text or, outside the debugger, calls `prompt`
+ * cannot match, because the line is printed only when the host asks for a prompt.
+ */
+function promptReturned(text: string, marker: CommandMarkers): boolean {
+  const prompt = text.lastIndexOf(marker.prompt)
+  return prompt >= 0 && /^\r?\n[^\n]+$/.test(text.slice(prompt + marker.prompt.length))
 }
 
 function partialOutput(
@@ -146,7 +159,7 @@ function partialOutput(
   const startMarker = snapshot.text.lastIndexOf(marker.start)
   if (startMarker >= 0) {
     return {
-      text: stripPrompt(snapshot.text.slice(startMarker + marker.start.length).replace(/^\r?\n/, '')),
+      text: stripPrompt(snapshot.text.slice(startMarker + marker.start.length).replace(/^\r?\n/, ''), marker),
       incomplete: false,
     }
   }
@@ -157,7 +170,7 @@ function partialOutput(
   const fallbackEnd = afterStart.lastIndexOf(marker.end)
   const beforeEnd = fallbackEnd < 0 ? afterStart : afterStart.slice(0, fallbackEnd)
   return {
-    text: stripPrompt(beforeEnd.replaceAll(SHELL_PROMPT, '').replaceAll(wrapper, '')),
+    text: stripPrompt(beforeEnd.replaceAll(wrapper, ''), marker),
     incomplete: fallbackTruncated || fallbackStart < 0,
   }
 }
@@ -253,13 +266,19 @@ async function respondToSessionExit(
 }
 
 /**
- * The pwsh prompt function that overrides the backend bootstrap value with
- * this tool's own prompt. `[char]27`/`[char]7` build the OSC bytes at runtime
- * because raw ESC characters in submitted input are unreliable under
- * PSReadLine.
+ * Wraps the backend's own prompt function so that every prompt the host shows
+ * first prints a line naming the latest command. A `Runspace` origin marks the
+ * host's call; searching the call stack for it keeps the line when a later
+ * `prompt` function, such as a virtual environment's, calls this one. The
+ * debugger's prompt has no such origin, so while the debugger is active every
+ * call prints the line.
+ *
+ * The backend's marker and prompt text stay unchanged after that line, because
+ * its readiness check compares them exactly; replacing the prompt text would
+ * leave only its silence bound.
  */
 const PWSH_PROMPT_SETUP =
-  "function prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); '" + SHELL_PROMPT + "' }"
+  `$global:__arxPrompt = $function:prompt; function prompt { if ((Test-Path Variable:PSDebugContext) -or (Get-PSCallStack | Where-Object { $_.Command -eq 'prompt' -and $_.InvocationInfo.CommandOrigin -eq 'Runspace' })) { Write-Host "${PROMPT_LINE_PREFIX}\${global:__arxNonce}__" }; & $global:__arxPrompt }`
 
 function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShells {
   const pending = new WeakMap<Agent, Promise<TerminalSessionId>>()
@@ -375,7 +394,9 @@ async function executeCommand(
       throw error
     }
     const incremental = operation.readOutput()
-    fallback = incremental.delta.length > 0 ? fallback + incremental.delta : result.viewport
+    // A send that settles on silence brings no output; it must not erase what earlier sends returned.
+    if (incremental.delta.length > 0) fallback += incremental.delta
+    else if (result.viewport.length > 0) fallback = result.viewport
     fallbackTruncated ||= incremental.truncated || result.truncated
     const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
     const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)
@@ -406,7 +427,7 @@ async function executeCommand(
         ctx, shells, owner, id, result.sessionStatus, marker, wrapped, fallback, fallbackTruncated, config,
       )
     }
-    if (promptCompleted(result)) {
+    if (promptReturned(latest.text, marker)) {
       const snapshot = retainedScrollback(ctx, owner, id, latest)
       return renderCaptured(
         partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),

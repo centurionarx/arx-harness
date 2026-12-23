@@ -83,7 +83,7 @@ Each subscription roster now feeds its chat route through the Models page:
 - **Explicit Codex list.** After an update, the Codex route lists its models explicitly, so a later catalog addition reaches it only through its list, which the next update extends. An update that only brings levels up to the plan leaves a route whose catalog covers the roster on the catalog; [effort levels follow the plan and open from the model pick](2026-09-27-effort-follows-the-plan-and-the-model-pick.md) owns that case.
 - **Tool `strict` field.** pi-ai 0.87 sends a tool definition's `strict` field only when the catalog entry or the route sets `supportsStrictMode: true`, where 0.82 sent `"strict": false` on every `openai-completions` route except four named vendors. The examples' and the Python runtime's `deepseek-official` routes set neither, so their tool definitions drop the field, which OpenAI-compatible APIs read as `false`. The catalog's `deepseek` entries set it and keep the field.
 - **Output cap and affinity.** The `deepseek` provider and any base URL naming `deepseek.com` send the output cap as `max_tokens` in place of `max_completion_tokens`. OpenRouter routes send the session id the loop stamps on each request as an `x-session-id` header.
-- **Duplicate installs.** `@anthropic-ai/claude-agent-sdk@0.3.281` installs in two peer variants. `arx-subagent-claude-code` pins `@anthropic-ai/sdk` 0.93.0, while other importers resolve the peer to the 0.124.0 that pi-ai brings, and both variants share one platform payload. A Profile with the Codex subagent Bundle carries Codex 0.147.0 beside 0.156.1.
+- **Duplicate installs.** A Profile with the Codex subagent Bundle carries Codex 0.147.0 beside 0.156.1.
 
 ## Testing
 

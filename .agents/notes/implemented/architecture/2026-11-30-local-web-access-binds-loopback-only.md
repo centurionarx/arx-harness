@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-The arx CLI refused `arx web --host 0.0.0.0`, but a `cordis.yml` or a `--patch` overlay could still set the webserver row to `host: '0.0.0.0'`. In local access mode nothing authenticates `/api`, so every machine that reached the socket could call `session.prompt` and run bash through the agent. The `/api` fence decides "loopback" from the `Host` header ([browser-trust boundary](2026-07-28-api-browser-trust-boundary.md)), so a network client that sent `Host: 127.0.0.1` also passed the methods pinned to loopback: settings, credentials, authorization, and `host.exit`. The web-app runtime then trusted every LAN IPv4 literal and printed a LAN URL, which helped that exposure work.
+The arx CLI refused `arx web --host 0.0.0.0`, but a `cordis.yml` or a `--patch` overlay could still set the webserver row to `host: '0.0.0.0'`. In local access mode nothing authenticated `/api`, so every machine that reached the socket could call `session.prompt` and run bash through the agent. The `/api` fence decides "loopback" from the `Host` header ([browser-trust boundary](2026-07-28-api-browser-trust-boundary.md)), so a network client that sent `Host: 127.0.0.1` also passed the methods pinned to loopback: settings, credentials, authorization, and `host.exit`. The web-app runtime then trusted every LAN IPv4 literal and printed a LAN URL, which helped that exposure work.
 
 ## Decision
 
@@ -29,11 +29,11 @@ Decided on 2026-11-30 under the owner's delegation.
 
 **Check the socket's remote address for the loopback-only methods.** Once local mode binds loopback, every peer is a local process, so the check adds nothing; it would not cover a same-host proxy either, whose connections also arrive from loopback.
 
-**Issue a per-launch token.** Deferred to the owner's feature list: delivering it to the browser, the SDKs, and the agent's `ARX_WEB_URL` is product surface. It would close the same-host proxy case that the guide now warns about.
+**Issue a per-launch token.** Deferred to the owner's feature list, because delivering it to the browser is product surface. It was later added as the [per-launch web access credential](../feature/2026-12-22-per-launch-web-access-credential.md); this bind rule stays, because that credential has no accounts and no TLS.
 
 ## Consequences
 
 - A configuration that bound `0.0.0.0` without authentication now fails at startup with a message naming the supported routes.
 - A local-mode harness inside a container can no longer be reached through a published port (`docker run -p`), which forwards to the container's network interface, not its loopback. Routes that forward into the container's loopback, such as host networking or `kubectl port-forward`, were not verified for this change; the guide documents only the SSH tunnel.
 - The authenticated composition keeps every-interface serving, and the directory picker still chooses its browser backend for that bind.
-- Local processes and same-host proxies still reach the loopback-only methods through the `Host` header; the guide states the proxy requirement.
+- Local processes and same-host proxies still pass the `Host` check of the loopback-only methods; they also need the per-launch credential. The guide states the proxy requirement.

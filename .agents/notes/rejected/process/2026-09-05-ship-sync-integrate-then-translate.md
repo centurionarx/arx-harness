@@ -1,6 +1,6 @@
 # Agent Note: ship, sync, integrate, then translate — the harness in executable order
 
-Status: proposed
+Status: rejected — closed as a plan: the delivered phases have their own implemented notes, the upstream sync is abandoned, and the optional remainder needs a separate proposal for each item
 
 ## Problem
 

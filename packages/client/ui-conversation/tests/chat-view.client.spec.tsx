@@ -306,7 +306,8 @@ function readerScroll(element: HTMLElement, top: number): void {
   fireEvent.scroll(element)
 }
 
-function installScrollMetrics(element: HTMLElement, initialHeight: number, clientHeight: number) {
+function installScrollMetrics(element: HTMLElement, initialHeight: number, initialClientHeight: number) {
+  let clientHeight = initialClientHeight
   let scrollHeight = initialHeight
   let scrollTop = 0
   Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => scrollHeight })
@@ -318,6 +319,7 @@ function installScrollMetrics(element: HTMLElement, initialHeight: number, clien
   })
   return {
     setHeight: (value: number) => { scrollHeight = value },
+    setClientHeight: (value: number) => { clientHeight = value },
     setLayout: (height: number, top: number) => {
       scrollHeight = height
       scrollTop = Math.max(0, Math.min(top, scrollHeight - clientHeight))
@@ -372,6 +374,9 @@ describe('Chat node rendering', () => {
     expect(formatRunDuration(-500, t)).toBe('0s')
     expect(formatRunDuration(15_999, t)).toBe('15s')
     expect(formatRunDuration(125_000, t)).toBe('2m 05s')
+    expect(formatRunDuration(3_599_999, t)).toBe('59m 59s')
+    expect(formatRunDuration(3_600_000, t)).toBe('1h 00m 00s')
+    expect(formatRunDuration(97_505_000, t)).toBe('27h 05m 05s')
   })
 
 })
@@ -788,7 +793,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     expect(view.container.querySelectorAll('h1')).toHaveLength(1)
     const literal = view.getByText((_content, element) => (
-      element?.tagName === 'DIV' && element.childElementCount === 0 && element.textContent === markdown
+      element?.tagName === 'SPAN' && element.childElementCount === 0 && element.textContent === markdown
     ))
     expect(literal.querySelector('h1')).toBeNull()
 
@@ -1154,6 +1159,68 @@ describe('ChatView', () => {
     expect(scroller.scrollTop).toBe(900)
   })
 
+  it('releases follow for a reader scroll while an opening pane changes the scrollport width', () => {
+    let notify: (() => void) | undefined
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        notify = () => { callback([], this as unknown as ResizeObserver) }
+      }
+
+      observe = vi.fn()
+      disconnect = vi.fn()
+    })
+    const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    installScrollMetrics(scroller, 816, 444)
+    let clientWidth = 900
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => clientWidth })
+    act(() => { notify?.() })
+
+    clientWidth = 880
+    readerScroll(scroller, 100)
+    expect(scroller.scrollTop).toBe(100)
+    expect(view.getByLabelText('Back to bottom')).toBeTruthy()
+  })
+
+  it('keeps the follow state when a scrollport resize moves the position, and attributes the next scroll again', () => {
+    let notify: (() => void) | undefined
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        notify = () => { callback([], this as unknown as ResizeObserver) }
+      }
+
+      observe = vi.fn()
+      disconnect = vi.fn()
+    })
+    const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    const metrics = installScrollMetrics(scroller, 816, 444)
+    act(() => { notify?.() })
+    fireEvent.scroll(scroller)
+    expect(scroller.scrollTop).toBe(372)
+
+    // The window loses 80px. The browser clamps against an intermediate layout
+    // and delivers 348: neither the previous position nor the new floor (380).
+    metrics.setClientHeight(364)
+    metrics.setLayout(744, 348)
+    fireEvent.scroll(scroller)
+    expect(scroller.scrollTop).toBe(380)
+    expect(view.queryByLabelText('Back to bottom')).toBeNull()
+
+    // Once the resize is observed, a reader scroll releases follow, and a
+    // later resize does not re-pin a reader who scrolled away.
+    act(() => { notify?.() })
+    readerScroll(scroller, 100)
+    expect(view.getByLabelText('Back to bottom')).toBeTruthy()
+    metrics.setClientHeight(300)
+    scroller.scrollTop = 90
+    fireEvent.scroll(scroller)
+    expect(scroller.scrollTop).toBe(90)
+    expect(view.getByLabelText('Back to bottom')).toBeTruthy()
+  })
+
   it('uses the last delivered top when compositor scrolling precedes scroll delivery', () => {
     const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })
     const view = render(<h.ChatView {...h.props} />)
@@ -1196,7 +1263,7 @@ describe('ChatView', () => {
     Object.defineProperty(scroller, 'scrollHeight', { value: 1_400, writable: true })
     act(() => { notify?.() })
     expect(scroller.scrollTop).toBe(200)
-    expect(observe).toHaveBeenCalledTimes(1)
+    expect(observe).toHaveBeenCalledTimes(2) // the scrollport and the column
   })
 
   it('entering the at-bottom threshold does not snap the remaining scroll distance', () => {

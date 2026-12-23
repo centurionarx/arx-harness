@@ -318,6 +318,44 @@ describe('goal tool execution authority', () => {
     expect(resultGoal(paused)).toMatchObject({ phase: 'paused', revision: 2 })
   })
 
+  it('requires a human message newer than a goal clear in the same turn', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    // Each pass clears one goal; the second also follows a human message newer than the first clear.
+    for (const objective of ['first request', 'second request']) {
+      ctx.goals.clear(root.agent, ctx.goals.pauseKeepingTurn(
+        root.agent, ctx.goals.get(root.agent) ?? ctx.goals.create(root.agent, { objective: 'cleared by the human' }),
+      ))
+      const refused = await execute(ctx, 'create_goal', { objective: 'cleared by the human' }, root.agent)
+      expect(refused.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+      expect(refused.error?.message).toBe('this goal operation requires a direct human turn on a top-level agent; '
+        + 'after a human clears a goal, only a human message received later in the turn counts')
+      expect(ctx.goals.get(root.agent)).toBeUndefined()
+
+      root.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'work on this other goal' }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      const created = await execute(ctx, 'create_goal', { objective }, root.agent)
+      expect(resultGoal(created)).toMatchObject({ objective, phase: 'active' })
+    }
+  })
+
+  it('explains the clear when the model reports on a goal the human set after it', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    ctx.goals.clear(root.agent, ctx.goals.pauseKeepingTurn(
+      root.agent, ctx.goals.create(root.agent, { objective: 'cleared by the human' }),
+    ))
+    const goal = ctx.goals.create(root.agent, { objective: 'set by the human after the clear' })
+    const refused = await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'complete',
+    }, root.agent)
+    expect(refused.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    expect(refused.error?.message).toBe('complete and blocked require a direct human turn or the current goal round; '
+      + 'after a human clears a goal, only a human message received later in the turn counts')
+  })
+
   it('rejects an initiator different from exec.agent', async () => {
     const { ctx, root } = await harness()
     const other = stubAgent('goal-tool-other')

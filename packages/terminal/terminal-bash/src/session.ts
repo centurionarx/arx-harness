@@ -35,54 +35,79 @@ interface SignalPrompt {
   targetPgid: number | undefined
 }
 
-function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
-  if (Buffer.byteLength(text) <= maxBytes) return { text, truncated: false }
-  const chars = Array.from(text)
-  let bytes = 0
-  let start = chars.length
-  while (start > 0) {
-    const next = Buffer.byteLength(chars[start - 1] as string)
-    if (bytes + next > maxBytes) break
-    bytes += next
-    start -= 1
+/** Index of the first code point at or after `start` once at least `excessBytes` UTF-8 bytes from `start` are skipped. */
+function skipUtf8(text: string, start: number, excessBytes: number): number {
+  let index = start
+  let excess = excessBytes
+  while (excess > 0) {
+    const code = text.codePointAt(index) as number
+    excess -= code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    index += code < 0x10000 ? 1 : 2
   }
-  return { text: chars.slice(start).join(''), truncated: true }
+  return index
 }
 
+function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  const start = skipUtf8(text, 0, Buffer.byteLength(text) - maxBytes)
+  return { text: text.slice(start), truncated: start > 0 }
+}
+
+function countNewlines(text: string): number {
+  let count = 0
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) count += 1
+  return count
+}
+
+/**
+ * Newest text within a byte limit and an optional line limit. Reads return
+ * exactly the text within both limits. Between reads `append` lets the text
+ * exceed a limit by up to a quarter before cutting it, so the cost of a cut,
+ * which is proportional to the retained text, is spread over many appends.
+ */
 class BoundedTextBuffer {
   private value = ''
+  private bytes = 0
+  private newlines = 0
   private dropped = false
 
   constructor(
     private readonly maxBytes: number,
-    private readonly maxLines?: number,
+    private readonly maxLines = Infinity,
   ) {}
 
   append(text: string): void {
-    if (text.length === 0) return
     this.value += text
-    if (this.maxLines !== undefined) {
-      const lines = this.value.split('\n')
-      if (lines.length > this.maxLines) {
-        this.value = lines.slice(lines.length - this.maxLines).join('\n')
-        this.dropped = true
-      }
-    }
-    const tail = utf8Tail(this.value, this.maxBytes)
-    this.value = tail.text
-    this.dropped ||= tail.truncated
+    this.bytes += Buffer.byteLength(text)
+    this.newlines += countNewlines(text)
+    if (this.bytes > this.maxBytes * 1.25 || this.newlines >= this.maxLines * 1.25) this.trim()
   }
 
   consume(): TerminalSendRead {
-    const delta = this.value
-    const truncated = this.dropped
+    const { text: delta, truncated } = this.snapshot()
     this.value = ''
+    this.bytes = 0
+    this.newlines = 0
     this.dropped = false
     return { delta, truncated }
   }
 
   snapshot(): { text: string; truncated: boolean } {
+    this.trim()
     return { text: this.value, truncated: this.dropped }
+  }
+
+  private trim(): void {
+    let start = 0
+    for (let excess = this.newlines + 1 - this.maxLines; excess > 0; excess -= 1) {
+      start = this.value.indexOf('\n', start) + 1
+    }
+    start = skipUtf8(this.value, start, this.bytes - Buffer.byteLength(this.value.slice(0, start)) - this.maxBytes)
+    if (start === 0) return
+    const removed = this.value.slice(0, start)
+    this.value = this.value.slice(start)
+    this.bytes -= Buffer.byteLength(removed)
+    this.newlines -= countNewlines(removed)
+    this.dropped = true
   }
 }
 

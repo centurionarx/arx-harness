@@ -14,6 +14,12 @@ import type * as Esbuild from 'esbuild'
 /** A Worker entry: a filesystem path (built) or a `data:` URL holding the bundle (source). */
 export type WorkerEntry = string | URL
 
+/**
+ * Script name V8 reports in stack frames of the bundle. Without it every frame repeats the whole
+ * `data:` URL, which holds the bundled source text.
+ */
+const BUNDLE_SOURCE_URL = 'arx-workflow-worker.bundle.mjs'
+
 const IMPORT_META_URL = /\bimport\.meta\.url\b/g
 
 /**
@@ -68,5 +74,5 @@ export async function bundleWorkerSource(entryPoint: string): Promise<URL> {
   const [bundle] = outputFiles
   /* v8 ignore next -- one entry point without code splitting always yields exactly one output file */
   if (bundle === undefined) throw new Error(`esbuild produced no output for ${entryPoint}`)
-  return new URL(`data:text/javascript,${encodeURIComponent(bundle.text)}`)
+  return new URL(`data:text/javascript,${encodeURIComponent(`${bundle.text}\n//# sourceURL=${BUNDLE_SOURCE_URL}\n`)}`)
 }

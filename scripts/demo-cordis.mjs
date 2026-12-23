@@ -17,6 +17,5 @@ if (args === undefined || process.argv.length > 3) {
   process.exit(2)
 }
 
-if (surface === 'web') console.log('Cordis Web: http://127.0.0.1:3081')
 const child = spawn(process.execPath, args, { stdio: 'inherit' })
 child.on('exit', (code, signal) => { process.exit(signal === null ? code ?? 1 : 1) })
