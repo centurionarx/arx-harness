@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 /** Languages of this repository's symbols. JSON stays out: a version bump rewrites every package manifest. */
-const CODE = /\.(?:[cm]?[jt]sx?|py|sh|ps1|sql)$/;
+const CODE = /\.(?:[cm]?[jt]sx?|py|sh|ps1|sql|c|cpp)$/;
 
 /**
  * Hash changed code files.
@@ -41,7 +41,7 @@ export function pullRequestStamp(files) {
 export function branchStamp(root) {
   const git = (...args) => {
     const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    if (result.error || result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.error?.message ?? result.stderr.trim()}`);
+    if (result.error || result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.error?.message ?? (result.stderr.trim() || 'the branch shares no history with origin/master in this clone; fetch more history')}`);
     return result.stdout;
   };
   const uncommitted = git('status', '--porcelain', '-z', '--no-renames', '--untracked-files=all')
