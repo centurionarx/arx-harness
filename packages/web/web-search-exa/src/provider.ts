@@ -6,7 +6,7 @@
  * @module @arx-ai/arx-web-search-exa/provider
  */
 
-import { WebError } from '@arx-ai/arx-web'
+import { abortableResponse, WebError } from '@arx-ai/arx-web'
 import type {
   WebSearchProvider,
   WebSearchRequest,
@@ -108,7 +108,7 @@ export class ExaSearchProvider implements WebSearchProvider {
     const numResults = request.maxResults ?? this.options().numResults
     let response: Response
     try {
-      response = await fetch(`${this.options().baseURL}/search`, {
+      response = abortableResponse(await fetch(`${this.options().baseURL}/search`, {
         method: 'POST',
         redirect: 'error',
         headers: {
@@ -124,7 +124,7 @@ export class ExaSearchProvider implements WebSearchProvider {
           ...numResults !== undefined ? { numResults } : {},
         }),
         ...signal !== undefined ? { signal } : {},
-      })
+      }), signal)
     } catch (error: unknown) {
       if (isAbortError(error)) throw new WebError('Exa search aborted', 'WEB_ABORTED', { cause: error })
       throw new WebError(`Exa search request failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })

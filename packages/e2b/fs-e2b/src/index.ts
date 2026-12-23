@@ -24,6 +24,7 @@ import {
   FileNotFoundError,
   FileType,
   quoteE2BShellArg,
+  settleE2BRequest,
 } from '@arx-ai/arx-e2b'
 import type { EntryInfo, Sandbox } from '@arx-ai/arx-e2b'
 
@@ -95,17 +96,29 @@ async function openReadStream(
   target: FsTarget,
   signal: AbortSignal | undefined,
 ): Promise<ReadableStream<Uint8Array>> {
+  // The pinned SDK's stream overload lies for empty files: content-length 0
+  // returns '' instead of a ReadableStream.
+  const opening = sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
+    Promise<ReadableStream<Uint8Array> | string>
   try {
-    // The pinned SDK's stream overload lies for empty files: content-length 0
-    // returns '' instead of a ReadableStream.
-    const read = await sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
-      ReadableStream<Uint8Array> | string
-    return typeof read === 'string'
-      ? new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
-      : read
+    const read = await settleE2BRequest(opening, signal)
+    if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
+    // The SDK sends this read with the signal of a Request it then drops. Node
+    // links that signal to the caller's only weakly, so after a garbage
+    // collection an abort would not reach the transfer; the pipe holds the
+    // caller's signal itself.
+    return signal === undefined ? read : read.pipeThrough(new TransformStream(), { signal })
   } catch (error: unknown) {
+    void opening.then(late => typeof late === 'string' ? undefined : late.cancel()).catch(() => {
+      // The caller already has the failure; this only releases a stream that
+      // opened after the read was given up.
+    })
     throw mapError(error, 'read', target.displayPath, signal)
   }
+}
+
+function readWhole(sandbox: Sandbox, target: FsTarget, signal: AbortSignal | undefined): Promise<Uint8Array> {
+  return settleE2BRequest(sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) }), signal)
 }
 
 function entryType(entry: EntryInfo): FsInfo['type'] {
@@ -237,7 +250,7 @@ export class E2BFileSystem extends FileSystem {
     const sandbox = await this.ctx.e2b.getSandbox()
     await this.requireRegular(target, signal)
     try {
-      const bytes = await sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) })
+      const bytes = await readWhole(sandbox, target, signal)
       assertNotAborted(signal, 'read')
       return decodeText(bytes, target.displayPath, BINARY_SAMPLE_BYTES)
     } catch (error: unknown) {
@@ -487,7 +500,7 @@ export class E2BFileSystem extends FileSystem {
   private async readForDiff(target: FsTarget, signal?: AbortSignal): Promise<string | null> {
     try {
       const sandbox = await this.ctx.e2b.getSandbox()
-      const bytes = await sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) })
+      const bytes = await readWhole(sandbox, target, signal)
       assertNotAborted(signal, 'read')
       return normalizeLineEndings(decodeText(bytes, target.displayPath, bytes.length))
     } catch (error: unknown) {
@@ -499,7 +512,7 @@ export class E2BFileSystem extends FileSystem {
   private async readForEdit(target: FsTarget, signal?: AbortSignal): Promise<string> {
     try {
       const sandbox = await this.ctx.e2b.getSandbox()
-      const bytes = await sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) })
+      const bytes = await readWhole(sandbox, target, signal)
       assertNotAborted(signal, 'edit')
       return decodeText(bytes, target.displayPath, bytes.length)
     } catch (error: unknown) {
@@ -527,10 +540,10 @@ export class E2BFileSystem extends FileSystem {
       stagingDirectoryCreated = true
       await sandbox.commands.run(`chmod 700 -- ${quoteE2BShellArg(stagingDirectory)}`, commandOpts(signal))
       assertNotAborted(signal, 'write')
-      await sandbox.files.write(temporary, content, {
+      await settleE2BRequest(sandbox.files.write(temporary, content, {
         metadata: { [VERSION_METADATA_KEY]: versionId },
         ...signalOpts(signal),
-      })
+      }), signal)
       assertNotAborted(signal, 'write')
       const mode = existing === undefined ? 0o600 : existing.mode & 0o777
       await sandbox.commands.run(

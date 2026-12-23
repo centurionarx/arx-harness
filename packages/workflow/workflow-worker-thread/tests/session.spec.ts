@@ -298,6 +298,7 @@ describe('runWorkerSession over an in-process MessageChannel', () => {
     expect(result.stopReason).toBe('error')
     expect(result.error).toContain('does not parse')
     expect(result.agentsStarted).toBe(0)
+    expect(host.ofType(WorkerToHostType.Result)[0]!.diagnostic).toMatch(/does not parse.*\n +at /)
     host.close()
   })
 

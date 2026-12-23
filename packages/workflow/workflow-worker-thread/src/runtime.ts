@@ -22,10 +22,9 @@ import type {
   WorkflowAgentEndInfo,
   WorkflowAgentInfo,
   WorkflowMeta,
-  WorkflowResult,
 } from '@arx-ai/arx-workflow'
-import { materializeFromRealm, MaterializeError, renderThrown } from './realm.ts'
-import type { ChildHandle, ChildPort, WorkerLimits } from './types.ts'
+import { materializeFromRealm, MaterializeError, renderFailure, renderThrown } from './realm.ts'
+import type { ChildHandle, ChildPort, ExecutionOutcome, WorkerLimits } from './types.ts'
 
 /** The observers the execution reports progress through (the session posts them to the host). */
 export interface ExecutionObserver {
@@ -58,7 +57,7 @@ function defaultLabel(prompt: string): string {
 /**
  * One live script execution inside the worker. Constructed per run by the
  * session; `drive()` is called exactly once and NEVER rejects — every failure
- * becomes a {@link WorkflowResult} with a non-`completed` stop reason. The
+ * becomes a `WorkflowResult` with a non-`completed` stop reason. The
  * host owns cancellation and cleanup of any dropped child work.
  */
 export class WorkflowExecution {
@@ -152,14 +151,15 @@ export class WorkflowExecution {
 
   /**
    * Run the script to settlement. Resolves — never rejects — with the run's
-   * {@link WorkflowResult}: the materialized return value on `completed`, the
-   * failure message on `error`, and `cancelled` when the script died of
-   * cancellation. This method only chooses the result; the session publishes
-   * it and the host owns terminal child cancellation.
+   * `WorkflowResult`: the materialized return value on `completed`, the
+   * failure message and script frames on `error`, and `cancelled` when the
+   * script died of cancellation. An `error` outcome also carries the complete
+   * stack for the host log. This method only chooses the result; the session
+   * publishes it and the host owns terminal child cancellation.
    * @returns the settled outcome — this promise NEVER rejects (the seam's
    * `result`-never-rejects contract); every failure maps to a variant.
    */
-  async drive(): Promise<WorkflowResult> {
+  async drive(): Promise<ExecutionOutcome> {
     try {
       // Cancelled before the body ever ran (an already-aborted start signal,
       // relayed by the host before its `go`): the script must not execute at
@@ -172,17 +172,20 @@ export class WorkflowExecution {
       // holder asked for cancellation and `completed` would be a lie.
       if (this.isCancelled()) throw this.cancelledError()
       const value = raw === undefined ? null : this.materializeResult(raw)
-      return { value, stopReason: 'completed', agentsStarted: this.started }
+      return { result: { value, stopReason: 'completed', agentsStarted: this.started } }
     } catch (error: unknown) {
       // Any failure after cancel() reports `cancelled` with the canonical
       // reason — the reject path mirrors the resolve path's post-settle check.
       if (this.isCancelled()) {
-        return { value: null, stopReason: 'cancelled', error: this.cancelledError().message, agentsStarted: this.started }
+        return { result: { value: null, stopReason: 'cancelled', error: this.cancelledError().message, agentsStarted: this.started } }
       }
-      // renderThrown is total (thrown values of any realm), so this arm
-      // cannot throw — drive() resolving is the `result` never-rejects contract
+      // Both renderers are total (thrown values of any realm), so this arm
+      // cannot throw — drive() resolving is the `result` never-rejects
       // contract.
-      return { value: null, stopReason: 'error', error: renderThrown(error), agentsStarted: this.started }
+      return {
+        result: { value: null, stopReason: 'error', error: renderFailure(error), agentsStarted: this.started },
+        diagnostic: renderThrown(error),
+      }
     }
   }
 
@@ -285,7 +288,7 @@ export class WorkflowExecution {
         // races our own cancel state must read as the cancellation it is,
         // not as a broken contract.
         if (this.isCancelled()) throw this.cancelledError()
-        throw new WorkflowError(`agent() could not start a child: ${renderThrown(error)}`, 'AGENT_START', { cause: error })
+        throw new WorkflowError(`agent() could not start a child: ${renderFailure(error)}`, 'AGENT_START', { cause: error })
       }
       // The start round-trip yields to the event loop, so a cancel CAN land
       // between the host starting the child and this continuation running —
@@ -312,7 +315,7 @@ export class WorkflowExecution {
             throw this.cancelledError()
           }
           this.observer.agentEnd({ ...info, outcome: 'failed' })
-          throw new WorkflowError(`child agent run failed: ${renderThrown(error)}`, 'AGENT_RESULT', { cause: error })
+          throw new WorkflowError(`child agent run failed: ${renderFailure(error)}`, 'AGENT_RESULT', { cause: error })
         }
         if (result.stopReason === 'completed') {
           if (opts.schema !== undefined) {
