@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-message-feedback",
   "description": "Lifecycle-bound per-message rating and note sidecar for the arx Harness",
-  "version": "1.0.151",
+  "version": "1.0.152",
   "publishConfig": {
     "access": "public"
   },
