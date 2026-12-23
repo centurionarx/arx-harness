@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-api-gateway",
   "description": "Typert Remote Host dispatcher and Client API endpoint",
-  "version": "1.0.155",
+  "version": "1.0.156",
   "publishConfig": {
     "access": "public"
   },

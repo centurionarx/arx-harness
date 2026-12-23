@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-client-ui-settings-plugins",
   "description": "Plugins settings section with feature-owned tabs and configurable host-plane plugin cards",
-  "version": "1.0.155",
+  "version": "1.0.156",
   "publishConfig": {
     "access": "public"
   },
