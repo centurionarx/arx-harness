@@ -10,7 +10,7 @@ This directory owns the replay and real-model test composition for a headless co
 pnpm arx --profile headless "fix the failing test in this workspace"
 ```
 
-The product command is [`arx --profile headless`](../../apps/cli/README.md): it accepts one nonblank task, creates and persists a fresh session, prints the final assistant text, and exits. Its model routes and their endpoints come from `$ARX_HOME/settings.yaml`.
+The product command is [`arx --profile headless`](../../apps/cli/README.md): it accepts one nonblank task, creates and persists a fresh session, prints the final assistant text, and exits. Configure its model routes and their endpoints in the `llm-pi-ai:` section of `$ARX_HOME/settings.yaml` or in a [profile patch layer](../../packages/boot/app-boot/README.md).
 
 Snapshot suites run this directory's configuration through [`tests/fixtures/headless-driver.ts`](tests/fixtures/headless-driver.ts), an unexported test-only process that emits canonical session events as JSONL before its result record. That stream is test infrastructure, not a supported CLI output format. Child sessions surface only through parent tool events and results.
 

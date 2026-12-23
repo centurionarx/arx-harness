@@ -9,17 +9,28 @@ The library entry exports `startMockLlmServer(options)`, behavior and telemetry 
 Run the source entry from this repository:
 
 ```sh
-pnpm run mock:llm -- \
+pnpm run mock:llm \
   --port 8000 \
   --api-key mock-key \
   --sequence partial_disconnect,success \
-  --partial-text "discard this half"
+  --partial-text "discard this half" \
+  --repeat-last
 ```
 
-Point the shipped adapter at the server; it appends `/chat/completions` to the configured base:
+Point a model route at the server in `$ARX_HOME/settings.yaml`; the adapter appends `/chat/completions` to the configured base:
+
+```yaml
+llm-pi-ai:
+  providers:
+    deepseek:
+      apiKeyEnv: DEEPSEEK_API_KEY
+      baseURL: http://127.0.0.1:8000/v1
+agent-default-model:
+  provider: deepseek
+  model: deepseek-v4-pro
+```
 
 ```sh
-DEEPSEEK_BASE_URL=http://127.0.0.1:8000/v1 \
 DEEPSEEK_API_KEY=mock-key \
 pnpm arx --profile headless "test provider recovery"
 ```
@@ -53,7 +64,7 @@ The repository script writes JSONL to stdout: a `ready` record carries the `/v1`
 Use a repeating `random` entry for an open-ended mixed run:
 
 ```sh
-pnpm run mock:llm -- \
+pnpm run mock:llm \
   --port 8000 \
   --sequence random \
   --repeat-last \

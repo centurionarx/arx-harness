@@ -136,11 +136,11 @@ jobs:
 
   # The hosted macOS reference, run on demand through workflow_dispatch with
   # suite `hosted-macos-reference`: the unsharded primary aggregate, one gate at
-  # a time, in about 40 minutes. The keyless e2e files outside the built-bin list
-  # and the Graphify integration tests run only in the consumer lane of ci.yml.
-  # This suite does not run on master pushes, where it
-  # would hold the push concurrency group and delay the cache seeder of the next
-  # merge; the macOS leg of sandbox.yml runs the unit suite there.
+  # a time, in about 40 minutes. It omits the Graphify integration tests and the
+  # keyless e2e files outside the built-bin list, which the consumer lane of
+  # ci.yml runs. It does not run on master pushes, where it would hold the push
+  # concurrency group and delay the cache seeder of the next merge; the macOS leg
+  # of sandbox.yml runs the unit suite there.
   serial-macos:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'hosted-macos-reference'
     name: serial / macos

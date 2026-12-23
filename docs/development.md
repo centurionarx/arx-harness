@@ -95,10 +95,9 @@ The real provider adapter and key-backed agent demos read credentials from the e
 
 ```sh
 DEEPSEEK_API_KEY=sk-...
-DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` is optional: some real-API tests read it and use the public API without it. The shipped compositions do not read it, except the bundled Python runtime; they set the endpoint in the route's `baseURL`. Never commit real credentials. The real-API e2e suites self-skip when `DEEPSEEK_API_KEY` is not set.
+`DEEPSEEK_BASE_URL` is optional: some real-API tests and the bundled Python runtime read it and use the public API without it. Export it instead of writing it to `.env`: `arx` refuses to start when a `.env` file sets it. The other compositions do not read it; a route's `baseURL` overrides its endpoint. Never commit real credentials. The real-API e2e suites self-skip when `DEEPSEEK_API_KEY` is not set.
 
 ### Git integrations
 
