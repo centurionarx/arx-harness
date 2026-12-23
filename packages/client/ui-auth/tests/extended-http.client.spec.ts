@@ -37,7 +37,9 @@ describe('native UI mutations and recovery with real HTTP', () => {
     await screen.findByText('fixture-user-0')
     fireEvent.change(screen.getByLabelText('Nome de usuário'), { target: { value: 'ui-workflow' } })
     fireEvent.change(screen.getByLabelText('E-mail'), { target: { value: 'ui-workflow@fixture.test' } })
+    const created = bridge.answered('/admin/users')
     fireEvent.click(screen.getByRole('button', { name: 'Criar usuário' }))
+    await created
     const row = (await screen.findByText('ui-workflow')).closest('li')!
     expect(within(row).getByText('Estado: Pendente')).toBeTruthy()
     fireEvent.click(within(row).getByRole('button', { name: 'Corrigir e-mail do convite' }))

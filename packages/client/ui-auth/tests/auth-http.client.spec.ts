@@ -61,7 +61,9 @@ describe('native identity application with real HTTP authority', () => {
     expect(screen.queryByText('Meus projetos')).toBeNull(); expect(screen.queryByText('Histórico salvo')).toBeNull()
     fireEvent.change(screen.getByLabelText('Nome de usuário'), { target: { value: 'fixture-new' } })
     fireEvent.change(screen.getByLabelText('E-mail'), { target: { value: 'fixture-new@fixture.test' } })
+    const created = bridge.answered('/admin/users')
     fireEvent.click(screen.getByRole('button', { name: 'Criar usuário' }))
+    await created
     const row = (await screen.findByText('fixture-new')).closest('li')!
     expect(within(row).getByText('Estado: Pendente')).toBeTruthy()
     fireEvent.click(within(row).getByRole('button', { name: 'Liberar acesso' }))
