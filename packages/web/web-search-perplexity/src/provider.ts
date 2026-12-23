@@ -6,7 +6,7 @@
  * @module @arx-ai/arx-web-search-perplexity/provider
  */
 
-import { WebError } from '@arx-ai/arx-web'
+import { abortableResponse, WebError } from '@arx-ai/arx-web'
 import type {
   WebSearchProvider,
   WebSearchRequest,
@@ -111,7 +111,7 @@ export class PerplexitySearchProvider implements WebSearchProvider {
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     let response: Response
     try {
-      response = await fetch(`${this.options().baseURL}/chat/completions`, {
+      response = abortableResponse(await fetch(`${this.options().baseURL}/chat/completions`, {
         method: 'POST',
         redirect: 'error',
         headers: {
@@ -127,7 +127,7 @@ export class PerplexitySearchProvider implements WebSearchProvider {
           ...this.options().searchRecency !== undefined ? { search_recency_filter: this.options().searchRecency } : {},
         }),
         ...signal !== undefined ? { signal } : {},
-      })
+      }), signal)
     } catch (error: unknown) {
       if (isAbortError(error)) throw new WebError('Perplexity search aborted', 'WEB_ABORTED', { cause: error })
       throw new WebError(`Perplexity search request failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })
