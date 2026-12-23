@@ -118,6 +118,15 @@ export const PROVIDER_GUIDE_COPY = {
   },
 } as const
 
+/** How far before the current instant a seeded Session is dated. */
+const SEED_AGE_MS = 60_000
+
+/**
+ * The earliest date a message of this test file can carry. Vitest evaluates
+ * this module once per test file, before the file seeds or records a message.
+ */
+const OLDEST_RUN_MESSAGE = new Date(Date.now() - SEED_AGE_MS)
+
 /** Snapshot mode for the lane, from $ARX_SNAPSHOT (same vocabulary as the other snapshot suites). */
 export type WebSnapshotMode = 'replay' | 'record' | 'refresh'
 
@@ -914,7 +923,7 @@ export async function seedSession(
   const meta: SessionHeader = {
     version: SESSION_FORMAT_VERSION,
     id: SessionId(id),
-    createdAt: Date.now() - 60_000,
+    createdAt: Date.now() - SEED_AGE_MS,
     cwd: scaffold.workspaceCwd,
     delegationDepth: 0,
     ...agentPreset === undefined ? {} : { agentPreset },
@@ -938,7 +947,7 @@ export async function seedBlankSession(
   const meta: SessionHeader = {
     version: SESSION_FORMAT_VERSION,
     id: SessionId(id),
-    createdAt: Date.now() - 60_000,
+    createdAt: Date.now() - SEED_AGE_MS,
     cwd,
     delegationDepth: 0,
   }
@@ -969,12 +978,6 @@ async function persistSeedSession(
     await seeder.fiber.dispose()
   }
 }
-
-/**
- * When this test file started. Vitest evaluates this module once per test file,
- * before the file builds any fixture, so no message a test records is older.
- */
-const FILE_STARTED = new Date()
 
 /**
  * Normalize an aria snapshot: uuid, cwd, workspace-basename, duration,
@@ -1010,7 +1013,7 @@ function normalizeAria(snapshot: string, workspaceCwd: string): string {
     // clock carries is normalizeClockDates' concern.
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '{{timestamp}}')
     .replace(/(?<!\d)\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*[AP]M)?(?!\d)/gi, '{{clock}}')
-    .replace(/(?<!\d)\d{2}:\d{2}(?!\d)/g, '{{clock}}'), FILE_STARTED, new Date())
+    .replace(/(?<!\d)\d{2}:\d{2}(?!\d)/g, '{{clock}}'), OLDEST_RUN_MESSAGE, new Date())
 }
 
 /**
