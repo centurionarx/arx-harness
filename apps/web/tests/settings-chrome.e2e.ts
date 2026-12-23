@@ -192,10 +192,10 @@ describe('web e2e: settings modal and General preferences', () => {
 
     // Hold real plugin bundles so the shell-owned loading page remains observable.
     // The route stays registered and passes requests through once released.
-    // Playwright pauses every request of a page that has a route, and removing
-    // the last route during the load can leave one paused in Chromium 149, so
-    // the page never finishes loading. `unrouteAll({ behavior: 'wait' })` waits
-    // only for this handler, not for the other paused requests.
+    // Playwright intercepts every request of a page that has a route, and
+    // removing the last route during the load can leave requests unanswered in
+    // Chromium 149, so the page never finishes loading. `unrouteAll` with
+    // `behavior: 'wait'` waits only for this handler, not for other requests.
     const pluginPattern = /\/plugins\/@arx-ai\/arx-client-ui-theme\/client\.js(?:\?.*)?$/
     let releaseBundles = (): void => {}
     const bundlesReleased = new Promise<void>((resolve) => { releaseBundles = resolve })
