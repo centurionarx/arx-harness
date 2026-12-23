@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "op": "initialize" },
+    { "op": "newSession" },
+    { "op": "prompt", "text": "Use the pwsh tool to run exactly: Write-Output before; throw 'boom'. Then reply with the single word DONE and stop." }
+  ]
+}

@@ -97,8 +97,11 @@ function wrapCommand(command: string, marker: CommandMarkers): string {
   // The echoed END nonce can never fabricate completion because the status
   // regex needs digits immediately after it and the echo continues with
   // quote characters.
+  // The catch block writes the error record to the output stream, so the shell
+  // formats it after any object output that is still pending. A caught error
+  // reports 1 even when an earlier native program in the command exited 0.
   const body = quoteForPwsh(command)
-  return `$global:__arxNonce = '${marker.nonce}'; Write-Output '${marker.start}'; $LASTEXITCODE = $null; $__s = 1; try { Invoke-Expression "${body}"; $__ok = $? } catch { $__ok = $false }; if ($null -ne $LASTEXITCODE) { $__s = [int]$LASTEXITCODE } else { $__s = if ($__ok) { 0 } else { 1 } }; Write-Output ('${marker.end}' + $__s)`
+  return `$global:__arxNonce = '${marker.nonce}'; Write-Output '${marker.start}'; $LASTEXITCODE = $null; try { Invoke-Expression "${body}"; $__ok = $?; $__s = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } elseif ($__ok) { 0 } else { 1 } } catch { $_; $__s = 1 }; Write-Output ('${marker.end}' + $__s)`
 }
 
 /** Drop the shell's prompt, its marker line, and the line break before them from the end of partial output. */
