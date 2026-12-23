@@ -17,8 +17,9 @@ import type { ConfinedArgv, ConfinedWorkerSpec, SandboxPolicy } from '@arx-ai/ar
 import { SandboxProvider } from '@arx-ai/arx-sandbox'
 import type { SubprocessHandle } from '@arx-ai/arx-subprocess'
 import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
+import { laneTimeoutAtLeast } from '../../../../scripts/coverage-partitions.ts'
 
-vi.setConfig({ testTimeout: 30_000 })
+vi.setConfig({ testTimeout: laneTimeoutAtLeast(30_000) })
 
 type Wrap = (argv: readonly string[]) => string[]
 
@@ -99,7 +100,7 @@ describe('ConfinedWorker', () => {
     const large = 'x'.repeat(2_000_000)
     worker.postMessage('a\u2028b\u2029c\nd')
     worker.postMessage(large)
-    await vi.waitFor(() => { expect(messages).toHaveLength(2) }, 20_000)
+    await vi.waitFor(() => { expect(messages).toHaveLength(2) }, laneTimeoutAtLeast(20_000))
     expect(messages).toEqual([
       { message: 'a\u2028b\u2029c\nd', workerData: { prompt: 'line\u2028separator' }, env: {} },
       { message: large, workerData: { prompt: 'line\u2028separator' }, env: {} },
@@ -278,7 +279,7 @@ describe('ConfinedWorker', () => {
     const { worker, messages, exit } = start('parentPort.on("message", message => parentPort.postMessage(message.length))', { maxMessageBytes: 1000 })
     const large = 'x'.repeat(5_000_000)
     for (let index = 0; index < 4; index += 1) worker.postMessage(large)
-    await vi.waitFor(() => { expect(messages).toEqual([5_000_000, 5_000_000, 5_000_000, 5_000_000]) }, 20_000)
+    await vi.waitFor(() => { expect(messages).toEqual([5_000_000, 5_000_000, 5_000_000, 5_000_000]) }, laneTimeoutAtLeast(20_000))
     await worker.terminate()
     await exit
   })
@@ -289,7 +290,7 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([])
     expect(messages).toHaveLength(200_000)
     expect(messages.every((message, index) => message === index)).toBe(true)
-  }, 20_000)
+  })
 
   it('ends a worker that sends messages faster than they are read', async () => {
     // A program that inherits stdout leaves the pipe blocking on Linux, as it always is on Windows.
