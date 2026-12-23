@@ -887,6 +887,22 @@ describe('same-session goal driving', () => {
     expect(test.adapter.requests.map(requestText)).toEqual([expect.stringContaining('hello after the reload')])
   })
 
+  it('still drives an armed goal after a message queued behind its round is removed', async () => {
+    const test = await harness([textResponse('round one')])
+    let release!: () => void
+    const maintenance = test.agent.runMaintenance(() => new Promise<void>((resolve) => { release = resolve }))
+    test.ctx.goals.create(test.agent, { objective: 'outlast a removed message', maxGoalRounds: 1 })
+    await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+    const removed = userText('removed before it runs')
+    test.agent.followup(removed)
+    test.agent.inbox.remove(removed.id)
+    release()
+    await maintenance
+
+    await waitForGoal(test.ctx, test.agent, goal => goal?.roundsStarted === 1)
+    await waitForRequests(test.adapter, 1)
+  })
+
   it.each([
     { name: 'a stop', disarm: (test: Harness) => { test.agent.cancel({ kind: 'user' }, { keepInbox: true }) } },
     { name: 'a goal pause', disarm: (test: Harness) => {

@@ -142,13 +142,13 @@ export function apply(ctx: Context): void {
   }
 
   /**
-   * Remove pending rounds other than the current reservation, such as one
-   * restored after a restart or left by a stop. Step entry rejects such a
-   * round, and that rejection ends the turn that another message started.
+   * Remove pending rounds that no reservation owns, such as one restored after
+   * a restart. Step entry rejects such a round, and that rejection ends the
+   * turn that the next user message started.
    */
-  function removeUnownedRounds({ agent, attempt }: DriverState): void {
+  function discardUnownedRounds(agent: Agent): void {
     for (const message of agent.inbox.nextTurn.filter(candidate => isGoalRoundSource(candidate.source))) {
-      if (message.id !== attempt?.messageId) agent.inbox.remove(message.id)
+      agent.inbox.remove(message.id)
     }
   }
 
@@ -274,7 +274,7 @@ export function apply(ctx: Context): void {
       state.competingQueued = false
       state.needsCheckpoint = false
       state.pauseCancelledActivity = false
-      removeUnownedRounds(state)
+      discardUnownedRounds(agent)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -295,6 +295,12 @@ export function apply(ctx: Context): void {
             disarm(state)
           }
         }
+        // A stop, a pause, or an error can disarm the goal while its round
+        // waits behind another message.
+        if (currentGoal(state)?.activation !== 'armed') {
+          if (state.attempt?.phase === 'queued') state.attempt = undefined
+          discardUnownedRounds(agent)
+        }
         requestDrive(state)
       }
     })
@@ -306,14 +312,12 @@ export function apply(ctx: Context): void {
     })
 
     ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+      if (!agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) return
       const state = stateFor(agent)
-      if (message.id !== state.attempt?.messageId
-        && agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) {
-        state.competingQueued = true
-        if (state.attempt?.phase === 'queued') state.attempt = undefined
-      }
-      // This runs before the inserted message can start a turn.
-      removeUnownedRounds(state)
+      const attempt = state.attempt
+      if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) return
+      state.competingQueued = true
+      if (attempt?.phase === 'queued') attempt.stale = true
     })
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       const state = stateFor(agent)
@@ -386,7 +390,11 @@ export function apply(ctx: Context): void {
         disarm(state)
       }
       if (!valid) {
-        state.attempt = undefined
+        const attempt = state.attempt
+        if (attempt !== undefined && sameRound(source, attempt)) {
+          attempt.stale = true
+          state.attempt = undefined
+        }
         restoreOtherClaimed(agent, messages, submitted.id)
         requestDrive(state)
         return { kind: 'reject' }
@@ -440,6 +448,7 @@ export function apply(ctx: Context): void {
     for (const agent of ctx.agents.list()) {
       const state = stateFor(agent)
       disarm(state)
+      discardUnownedRounds(agent)
     }
 
     // Yielded after listener registration, so this close runs first and the
