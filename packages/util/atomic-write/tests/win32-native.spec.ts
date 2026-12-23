@@ -149,3 +149,28 @@ it.runIf(process.platform === 'win32')('takes over a lock whose pid a process wi
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it.runIf(process.platform === 'win32')('judges a lock at the pid of the protected System process, which refuses the signal check, by its creation time', async () => {
+  const system = 4
+  expect(() => process.kill(system, 0)).toThrow(expect.objectContaining({ code: 'EPERM' }))
+  const start = await processStartWin32(system)
+  // A CI runner is an administrator, which can read the creation time; a standard user usually cannot.
+  if (process.env.CI === 'true') expect(start).toMatch(/^\d+$/)
+  const root = await mkdtemp(join(tmpdir(), 'arx-lock-system-'))
+  try {
+    const target = join(root, 'document')
+    const lockPath = `${target}.lock`
+    const own = await withFileLock(target, async () => JSON.parse(await readFile(lockPath, 'utf8')) as Record<string, unknown>)
+    const record = (windowsStart: string): string => `${JSON.stringify({ ...own, pid: system, nonce: 'system', windowsStart })}\n`
+    const kept = record(start ?? '1')
+    await writeFile(lockPath, kept)
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
+    expect(await readFile(lockPath, 'utf8')).toBe(kept)
+    if (start !== undefined) {
+      await writeFile(lockPath, record('1'))
+      await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

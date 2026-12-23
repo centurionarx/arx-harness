@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-client-connection",
   "description": "Wire consumer layer: HTTP-up/WebSocket-down client, ConnectionController dual streams with reconnect, and fixture api",
-  "version": "1.0.145",
+  "version": "1.0.147",
   "publishConfig": {
     "access": "public"
   },
@@ -39,7 +39,7 @@
   "license": "MIT",
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "ws": "^8.21.0"
+    "ws": "^8.23.4"
   },
   "files": [
     "lib/index.js",
@@ -63,7 +63,7 @@
   "devDependencies": {
     "@arx-ai/arx-host-webserver": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
-    "@types/ws": "^8.18.1",
+    "@types/ws": "^8.18.2",
     "@arx-ai/cordis": "workspace:^",
     "@arx-ai/arx-attachment": "workspace:^",
     "@arx-ai/arx-host-apiproxy": "workspace:^",
