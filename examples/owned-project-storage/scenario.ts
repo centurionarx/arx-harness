@@ -132,8 +132,12 @@ export async function ownedStorageScenario(): Promise<string> {
       authorityHead: fixture.ctx.identityAuthorityJournal.head, files: manifest }) + '\n', { mode: 0o600 })
     await fixture.ctx.projectStorage.removeGrouping(owner.authority, workspace.workspaceId)
     if ((await fixture.ctx.projectStorage.workspaces(owner.authority,
-      project.projectId)).workspaces.length !== 0) throw new Error('fixture grouping')
+      project.projectId)).workspaces[0]?.grouped !== false) throw new Error('fixture grouping')
     await fixture.ctx.projectStorage.deleteSession(owner.authority, header.id)
+    await fixture.ctx.projectStorage.deleteWorkspace(owner.authority, workspace.workspaceId)
+    if ((await fixture.ctx.projectStorage.workspaces(owner.authority,
+      project.projectId)).workspaces.length !== 0) throw new Error('fixture workspace deletion')
+    if (await readFile(join(present(header.cwd), 'keep.txt'), 'utf8') !== 'synthetic-owned-file') throw new Error('fixture deleted workspace files')
     await fixture.ctx.webIdentity.setStatus(present(fixture.master), owner.userId, 'BLOCKED')
     const latestHead = fixture.ctx.identityAuthorityJournal.head
     await fixture.close(false); closed = true
@@ -165,6 +169,8 @@ export async function ownedStorageScenario(): Promise<string> {
     catch (error) { if ((error as { status?: number }).status !== 403) throw error }
     if ((await resumed.ctx.projectStorage.list(current, { kind: 'project',
       projectId: project.projectId })).sessions.length !== 0) throw new Error('fixture stale index authorized a tombstone')
+    if ((await resumed.ctx.projectStorage.workspaces(current,
+      project.projectId)).workspaces.length !== 0) throw new Error('fixture stale index listed a deleted workspace')
     if (!(await readFile(log)).equals(rawBefore) || await readFile(join(present(header.cwd), 'keep.txt'),
       'utf8') !== 'synthetic-owned-file') throw new Error('fixture lost own bytes')
     const legacy = { id: SessionId('unmapped-legacy-' + randomUUID()), version: SESSION_FORMAT_VERSION,
@@ -179,7 +185,8 @@ export async function ownedStorageScenario(): Promise<string> {
       '- USER: projects and workspaces use generated opaque ids.',
       '- History: 6 durable events, one owned metadata row, original raw JSONL page.',
       '- USER_B and MASTER_ADMIN: both denied before history access.',
-      '- Grouping removal: histories and own workspace files preserved.',
+      '- Grouping removal: workspace still listed as not grouped; histories and own workspace files preserved.',
+      '- Workspace deletion: absent from the listing, also with an older index restored; its files stay on disk.',
       '- Backup: private SQLite snapshots, histories and own volumes; keys and authority journal excluded.',
       '- Restore: old cookies revoked, blocked USER stayed blocked, deleted session stayed denied.',
       '- Legacy migration: unmapped logs denied; owner was never inferred from cwd.',

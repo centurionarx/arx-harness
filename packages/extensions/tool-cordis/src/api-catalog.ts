@@ -1554,8 +1554,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async workspaces(authority: RequestAuthority, projectId: ProjectId, cursor?: string): Promise<WorkspacesPage>',
-        description: 'List grouping metadata without inspecting any user directory.',
-        parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'projectId', description: 'Owned project.' }, { name: 'cursor', description: 'Last returned workspace id.' }],
+        description: 'List workspace metadata without inspecting any user directory. Workspaces removed from grouping are included with `grouped: false`, because they still count toward `maxWorkspacesPerUser`; a page can hold fewer entries than `pageSize` when the index still has a row whose workspace was deleted.',
+        parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'projectId', description: 'Owned project.' }, { name: 'cursor', description: 'Last scanned workspace id.' }],
         returns: 'Owner-authorized workspace metadata page.',
       },
       {
@@ -1574,6 +1574,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async removeGrouping(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>',
         description: 'Remove a grouping registration while preserving every identity, history artifact and workspace file.',
         parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'workspaceId', description: 'Owned workspace.' }],
+      },
+      {
+        signature: 'async deleteWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>',
+        description: 'Delete a workspace and release its place in `maxWorkspacesPerUser`. The identity tombstone commits first and denies the workspace and its sessions; the call then waits until every running operation of the user has stopped. The volume directory and the session logs stay on disk for the operator.',
+        parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'workspaceId', description: 'Owned workspace, grouped or not.' }],
+        throws: ['WebIdentityError `AUTH_QUIESCENCE_FAILED` (503) when the workspace is deleted but a stop is unconfirmed.'],
       },
       {
         signature: 'async rename(authority: RequestAuthority, id: SessionId, title: string): Promise<StoredSessionSummary>',

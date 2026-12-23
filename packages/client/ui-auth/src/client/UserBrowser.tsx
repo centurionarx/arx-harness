@@ -88,12 +88,19 @@ export function UserBrowser(props: BrowserProps): ReactNode {
       </form>
       <ul className={css.list}>{state.workspaces.map(workspace => <li className={css.user} key={workspace.workspaceId}>
         <strong>{workspace.name}</strong>
+        {!workspace.grouped && <span className={css.secondary}>{props.t('ungrouped')}</span>}
         <div className={css.row}>
           <button className={css.button} type="button" disabled={state.busy || !props.projectRuntimeAvailable}
             onClick={() => { props.openWorkspace(workspace.workspaceId) }}>{props.t('openWorkspace')}</button>
           {workspace.grouped && <button className={css.button} type="button" disabled={state.busy}
             onClick={() => { props.ungroup(workspace.workspaceId) }}>{props.t('ungroup')}</button>}
+          <button className={css.button} type="button" disabled={state.busy}
+            onClick={() => {
+              if (deleteId === workspace.workspaceId) { props.deleteWorkspace(workspace.workspaceId); setDeleteId(undefined) }
+              else setDeleteId(workspace.workspaceId)
+            }}>{props.t(deleteId === workspace.workspaceId ? 'confirmDeleteWorkspace' : 'deleteWorkspace')}</button>
         </div>
+        {deleteId === workspace.workspaceId && <p className={css.secondary}>{props.t('deleteWorkspaceNote')}</p>}
       </li>)}</ul>
       <p className={css.secondary}>{props.t('ungroupNote')}</p>
       {state.workspaces.length === 0 && !state.busy && <p>{props.t('noWorkspaces')}</p>}

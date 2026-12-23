@@ -335,10 +335,12 @@ async projects(authority: RequestAuthority, cursor?: string): Promise<ProjectsPa
 async createWorkspace(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary>
 
 /**
- * List grouping metadata without inspecting any user directory.
+ * List workspace metadata without inspecting any user directory. Workspaces removed from grouping are
+ * included with `grouped: false`, because they still count toward `maxWorkspacesPerUser`; a page can hold
+ * fewer entries than `pageSize` when the index still has a row whose workspace was deleted.
  * @param authority - Issued USER authority.
  * @param projectId - Owned project.
- * @param cursor - Last returned workspace id.
+ * @param cursor - Last scanned workspace id.
  * @returns Owner-authorized workspace metadata page.
  */
 async workspaces(authority: RequestAuthority, projectId: ProjectId, cursor?: string): Promise<WorkspacesPage>
@@ -368,6 +370,16 @@ async moveWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId, befor
  * @param workspaceId - Owned workspace.
  */
 async removeGrouping(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>
+
+/**
+ * Delete a workspace and release its place in `maxWorkspacesPerUser`. The identity tombstone commits first and
+ * denies the workspace and its sessions; the call then waits until every running operation of the user has
+ * stopped. The volume directory and the session logs stay on disk for the operator.
+ * @param authority - Issued USER authority.
+ * @param workspaceId - Owned workspace, grouped or not.
+ * @throws WebIdentityError `AUTH_QUIESCENCE_FAILED` (503) when the workspace is deleted but a stop is unconfirmed.
+ */
+async deleteWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>
 
 /**
  * Rename only the index title; the canonical session stream is unchanged.

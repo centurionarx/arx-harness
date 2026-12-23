@@ -255,6 +255,10 @@ function installUser(ctx: Context, publicFace: () => PublicInjected, projectRunt
         await auth.userRequest('DELETE', '/user/workspaces/' + encodeURIComponent(workspaceId) + '/grouping')
         if (same(epoch)) await refreshProject(epoch)
       }) },
+      deleteWorkspace: (workspaceId) => { void perform(async (epoch) => {
+        await auth.userRequest('DELETE', '/user/workspaces/' + encodeURIComponent(workspaceId))
+        if (same(epoch)) { actions.closeHistory(); await refreshProject(epoch) }
+      }) },
     }
   }
   if (!projectRuntimeAvailable) {

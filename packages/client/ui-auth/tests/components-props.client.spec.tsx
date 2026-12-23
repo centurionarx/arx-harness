@@ -143,7 +143,7 @@ describe('owner browser view', () => {
       useStore: useStoreOf(handle), actions: handle.actions, t, projectRuntimeAvailable: true,
       refreshProjects: vi.fn(), selectProject: vi.fn(), createProject: vi.fn(), createWorkspace: vi.fn(),
       moreWorkspaces: vi.fn(), moreSessions: vi.fn(), resume: vi.fn(), fork: vi.fn(), history: vi.fn(),
-      export: vi.fn(), deleteSession: vi.fn(), ungroup: vi.fn(), rename: vi.fn(), openWorkspace: vi.fn(),
+      export: vi.fn(), deleteSession: vi.fn(), ungroup: vi.fn(), deleteWorkspace: vi.fn(), rename: vi.fn(), openWorkspace: vi.fn(),
       expandSidebar: vi.fn(), ...overrides,
     }
     const view = render(<UserBrowser {...asProps(UserBrowser, props)} />)
@@ -179,6 +179,21 @@ describe('owner browser view', () => {
     fireEvent.click(more[2]!)
     expect(props.moreSessions).toHaveBeenCalledWith('sc')
     expect(screen.queryByText('storedRecords:{"count":3}')).not.toBeNull()
+  })
+
+  it('asks for confirmation before deleting a workspace and offers deletion of one removed from grouping', () => {
+    const { props } = setup({}, (actions) => {
+      actions.workspaces([{ workspaceId, projectId, name: 'Work', createdAt: 1, grouped: false }] as never, undefined, false)
+    })
+    const workspace = screen.getByText('Work').closest('li')!
+    expect(within(workspace).queryByText('ungrouped')).not.toBeNull()
+    expect(within(workspace).queryByRole('button', { name: 'ungroup' })).toBeNull()
+    fireEvent.click(within(workspace).getByRole('button', { name: 'deleteWorkspace' }))
+    expect(props.deleteWorkspace).not.toHaveBeenCalled()
+    expect(within(workspace).queryByText('deleteWorkspaceNote')).not.toBeNull()
+    fireEvent.click(within(workspace).getByRole('button', { name: 'confirmDeleteWorkspace' }))
+    expect(props.deleteWorkspace).toHaveBeenCalledWith(workspaceId)
+    expect(screen.queryByText('deleteWorkspaceNote')).toBeNull()
   })
 
   it('asks for confirmation before deleting a session and renames through an inline form', () => {

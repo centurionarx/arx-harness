@@ -615,18 +615,18 @@ describe('owner browser install', () => {
     expect(t.calls.some(call => call.path === '/user/projects/' + p + '/sessions')).toBe(false)
   })
 
-  it('ungroups a workspace and reloads the project only while it is still selected', async () => {
+  it.each([['ungroup', '/grouping'], ['deleteWorkspace', '']] as const)('applies %s to a workspace and reloads the project only while it is still selected', async (command, suffix) => {
     const t = owner()
     const p = uuid(), w = uuid()
     t.face.selectProject(p); await settle()
     t.calls.length = 0
-    t.face.ungroup(w as never); await settle()
-    t.answer('DELETE', '/user/workspaces/' + w + '/grouping', {}); await settle()
+    t.face[command](w as never); await settle()
+    t.answer('DELETE', '/user/workspaces/' + w + suffix, {}); await settle()
     expect(t.calls.map(call => call.path).sort()).toEqual(['/user/projects/' + p + '/sessions', '/user/projects/' + p + '/workspaces'])
     t.calls.length = 0
-    t.face.ungroup(w as never); await settle()
+    t.face[command](w as never); await settle()
     t.face.selectProject(uuid()); await settle()
-    t.answer('DELETE', '/user/workspaces/' + w + '/grouping', {}); await settle()
+    t.answer('DELETE', '/user/workspaces/' + w + suffix, {}); await settle()
     expect(t.calls.some(call => call.path.startsWith('/user/projects/' + p))).toBe(false)
   })
 

@@ -22,6 +22,8 @@ Two properties of project storage also blocked the deployment. The volume direct
 
 **Volume names have 30 hexadecimal characters and workspaces have a limit.** `workspaceVolumeName` keeps 120 bits of the same digest, so a collision remains infeasible, and leaves room for a one-letter prefix within 31 characters. `maxWorkspacesPerUser` is required, because no default suits every machine. The count runs in the existing per-user queue of project storage and includes workspaces removed from grouping, whose files and possible workers remain.
 
+**Deleting a workspace releases its place and keeps its bytes.** The authenticated page had no control that deletes a workspace, and the `workspace.delete` RPC removed it only from the registry of its worker, so a user at the limit was stuck. The page, a USER HTTP route and the RPC now call one project storage operation that commits the identity tombstone. The files and logs stay on disk, because a mistaken click must not destroy work that the operator can still recover. Workspaces removed from grouping stay in the listing; hidden, they would hold a place that nobody can release.
+
 ## Alternatives considered
 
 **Pass the assignment in the environment or in a file.** Child processes inherit the environment, and a file needs a writer with access to the worker's private directory. The socket already exists and only the supervisor can open it.
@@ -38,7 +40,8 @@ Two properties of project storage also blocked the deployment. The volume direct
 
 - Project volumes created before this change keep the long name and are not found. Only disposable fixtures have them.
 - Every deployment of project storage must set `maxWorkspacesPerUser`; the plugin refuses to load without it.
-- A user at the limit cannot free a place, because no user operation deletes a workspace in the identity service.
+- The workspace limit does not bound disk use: repeated creation and deletion leaves directories for the operator, so a deployment with untrusted users needs a disk quota and a cleanup procedure.
+- Deleting one workspace stops the running operations of all workspaces of that user, as every ownership deletion does.
 - Code that the agent runs has the worker's system user, so it may read the relay token and the history capability from the worker's memory. It can then use the model, and read, extend and fork the history of its own workspace. The supervisor must bound model use per worker, the service units restrict process tracing, and control treats worker history as written by the agent.
 - The composition ran inside a transient systemd unit with a dynamic user, a private network and only its volume mounted: it booted in under one second, completed a tool turn, kept history only in the relay and used about 150 MB. That run is not automated in the repository.
 - The behavior visible to the model has unit coverage of the real composition. The assembled transcript needs a runnable supervisor and is a merge requirement of that change.

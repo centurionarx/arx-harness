@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cp, mkdtemp, rm, realpath } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -147,11 +147,36 @@ describe('workspace limit per user', () => {
     await expect(f.storage.createWorkspace(f.authority, f.project.projectId, 'Fourth')).rejects.toMatchObject(refused)
   })
 
-  it('releases the place of a deleted workspace', async () => {
+  it('releases the place of a deleted workspace, grouped or not, and keeps its files', async () => {
     const f = await fixture(3)
-    await f.h.ctx.webIdentity.deleteWorkspace(f.authority, f.second)
+    const listed = async () => (await f.storage.workspaces(f.authority, f.project.projectId)).workspaces
+    const { volumePath } = await f.storage.provision(f.authority, f.second)
+    await writeFile(join(volumePath, 'keep.txt'), 'owned')
+    await f.storage.removeGrouping(f.authority, f.second)
+    expect((await listed()).find(workspace => workspace.workspaceId === f.second)).toMatchObject({ grouped: false })
+    await f.storage.deleteWorkspace(f.authority, f.second)
+    expect((await listed()).map(workspace => workspace.workspaceId).sort()).toEqual([f.first, f.third].sort())
     const fourth = await f.storage.createWorkspace(f.authority, f.project.projectId, 'Fourth')
     expect(await f.storage.workspaceOrder(f.authority)).toEqual([f.first, f.third, fourth.workspaceId])
+    await expect(f.storage.createWorkspace(f.authority, f.project.projectId, 'Fifth')).rejects.toMatchObject(refused)
+    await expect(f.storage.deleteWorkspace(f.authority, f.second)).rejects.toMatchObject({ status: 403 })
+    expect(await readFile(join(volumePath, 'keep.txt'), 'utf8')).toBe('owned')
+  })
+
+  it('refuses to delete the workspace of another user', async () => {
+    const f = await fixture(3)
+    await expect(f.storage.deleteWorkspace(f.h.users[1]!.authority, f.second)).rejects.toMatchObject({ status: 403 })
+    expect(await f.storage.workspaceOrder(f.authority)).toEqual([f.first, f.second, f.third])
+  })
+
+  it('keeps the project listing and the released place after a deletion whose stop was not confirmed', async () => {
+    const f = await fixture(3)
+    const stop = f.h.ctx.on('web-identity/ownership-deleted', () => { throw new Error('fixture stop unconfirmed') })
+    await expect(f.storage.deleteWorkspace(f.authority, f.second)).rejects.toMatchObject({ code: 'AUTH_QUIESCENCE_FAILED', status: 503 })
+    stop()
+    const { workspaces } = await f.storage.workspaces(f.authority, f.project.projectId)
+    expect(workspaces.map(workspace => workspace.workspaceId).sort()).toEqual([f.first, f.third].sort())
+    await f.storage.createWorkspace(f.authority, f.project.projectId, 'Fourth')
   })
 
   it('keeps every existing workspace usable when the limit is lowered below their number', async () => {

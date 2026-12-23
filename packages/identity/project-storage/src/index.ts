@@ -261,7 +261,7 @@ export class ProjectStorage extends Service {
     finally { if (this.userTails.get(user) === task) this.userTails.delete(user) }
   }
 
-  /** Keep the workspaces the authority still owns; deleted ones stay in the index and are dropped here. */
+  /** Keep the workspaces the authority still owns. A deletion whose quiescence failed leaves its index row, dropped here. */
   private async owned(authority: RequestAuthority, ids: readonly WorkspaceId[]): Promise<WorkspaceId[]> {
     const live: WorkspaceId[] = []
     for (const workspaceId of ids) {
@@ -304,24 +304,25 @@ export class ProjectStorage extends Service {
   }
 
   /**
-   * List grouping metadata without inspecting any user directory.
+   * List workspace metadata without inspecting any user directory. Workspaces removed from grouping are
+   * included with `grouped: false`, because they still count toward `maxWorkspacesPerUser`; a page can hold
+   * fewer entries than `pageSize` when the index still has a row whose workspace was deleted.
    * @param authority - Issued USER authority.
    * @param projectId - Owned project.
-   * @param cursor - Last returned workspace id.
+   * @param cursor - Last scanned workspace id.
    * @returns Owner-authorized workspace metadata page.
    */
   async workspaces(authority: RequestAuthority, projectId: ProjectId, cursor?: string): Promise<WorkspacesPage> {
     const scope = await this.ctx.webIdentity.authorizeOwner(authority, { kind: 'project', projectId }, ModuleId('storage'))
-    const found = this.database().prepare('SELECT * FROM workspaces WHERE user=? AND project=? AND workspace>? AND grouped=1 ORDER BY workspace LIMIT ?')
+    const found = this.database().prepare('SELECT * FROM workspaces WHERE user=? AND project=? AND workspace>? ORDER BY workspace LIMIT ?')
       .all(scope.userId, projectId, cursor ?? '', this.config.pageSize + 1)
-    const workspaces: UserWorkspaceSummary[] = []
-    for (const value of found.slice(0, this.config.pageSize)) {
-      const workspaceId = String(value.workspace) as WorkspaceId
-      await this.ctx.webIdentity.authorizeOwner(authority, { kind: 'workspace', workspaceId }, ModuleId('storage'))
-      workspaces.push({ workspaceId, projectId, name: String(value.name), createdAt: Number(value.created), grouped: true })
-    }
-    const last = workspaces[workspaces.length - 1]
-    const result = { workspaces, ...(found.length > workspaces.length && last !== undefined ? { nextCursor: last.workspaceId } : {}) }
+    const page: UserWorkspaceSummary[] = found.slice(0, this.config.pageSize).map(value => ({
+      workspaceId: String(value.workspace) as WorkspaceId, projectId, name: String(value.name),
+      createdAt: Number(value.created), grouped: value.grouped === 1 }))
+    const live = await this.owned(authority, page.map(workspace => workspace.workspaceId))
+    const last = page[page.length - 1]
+    const result = { workspaces: page.filter(workspace => live.includes(workspace.workspaceId)),
+      ...(found.length > page.length && last !== undefined ? { nextCursor: last.workspaceId } : {}) }
     if (bytes(result) > this.config.maxPageBytes) throw new WebIdentityError('HISTORY_LIMIT', 413, 'Workspace metadata limit exceeded')
     await this.ctx.webIdentity.revalidate(authority)
     return result
@@ -389,6 +390,21 @@ export class ProjectStorage extends Service {
       this.database().exec('ROLLBACK')
       throw error
     }
+  }
+
+  /**
+   * Delete a workspace and release its place in `maxWorkspacesPerUser`. The identity tombstone commits first and
+   * denies the workspace and its sessions; the call then waits until every running operation of the user has
+   * stopped. The volume directory and the session logs stay on disk for the operator.
+   * @param authority - Issued USER authority.
+   * @param workspaceId - Owned workspace, grouped or not.
+   * @throws WebIdentityError `AUTH_QUIESCENCE_FAILED` (503) when the workspace is deleted but a stop is unconfirmed.
+   */
+  async deleteWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void> {
+    await this.scope(authority, { kind: 'workspace', workspaceId })
+    await this.ctx.webIdentity.deleteWorkspace(authority, workspaceId)
+    this.database().prepare('DELETE FROM history WHERE workspace=?').run(workspaceId)
+    this.database().prepare('DELETE FROM workspaces WHERE workspace=?').run(workspaceId)
   }
 
   /**
