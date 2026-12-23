@@ -108,12 +108,10 @@ describe('cordis_run approval in a confined session', () => {
 
   it('asks for a package with Client code only, because page code can start Host code that the user refused', async () => {
     await mount('read-only')
-    const requested: unknown[] = []
-    ctx.on('cordis/request-run', (request) => { requested.push(request) })
-    const refuse = answer('rejected')
+    const reasons = answer('rejected')
     expect(await run(define({ client: CLIENT }))).toMatchObject({ isError: true })
-    expect(refuse).toHaveLength(1)
-    expect(requested).toEqual([])
+    expect(reasons).toHaveLength(1)
+    expect(ctx.dynamicCordisRunner.snapshot(agent)[0]?.latestRun).toBeUndefined()
   })
 
   it('starts an approved package with both halves without a second approval', async () => {
