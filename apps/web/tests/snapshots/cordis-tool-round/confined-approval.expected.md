@@ -1,0 +1,4 @@
+- text: Waiting for approval
+- group "Approval details": "escalate sandbox to danger-full-access: this plugin code runs inside arx with full access to your computer, and no sandbox limits it. It can read, change, and delete any of your files and start programs. Package snap-1/pkg-1, named by the model: \"snapshot noop\""
+- button "Reject"
+- button "Allow once"

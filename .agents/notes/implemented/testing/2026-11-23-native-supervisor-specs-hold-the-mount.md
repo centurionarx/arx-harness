@@ -28,7 +28,7 @@ The stream deadline test counts only the cancel requests that name the stream's 
 
 The unit step of the macOS leg sets `ARX_COVERAGE_TEST_TIMEOUT_MS` to `30000`, the value the coverage lanes of `ci.yml` set. [vitest.config.ts](../../../../vitest.config.ts) applies it to the test, hook and poll limits of every project, so `pnpm run test` uses it without another mechanism.
 
-The HTTP bridge of the `client/ui-auth` specs has `answered(path)`, which settles when the next request to a path has an answer. The six form submissions of `auth-http.client.spec.ts` and `extended-http.client.spec.ts` whose server answer the test waits for await that answer before the Testing Library wait, so the 1-second wait covers only the rendering that follows the answer.
+The specs that use the HTTP bridge of `client/ui-auth` (eight there and one in `client/runtime`) render against a real server, and one step can need several answers: creating a user sends the request and then reads the users and modules again. `http-fixture.client.ts` sets the Testing Library wait limit to 80% of the running test's own limit, so the coverage lanes' budget also covers these waits. A wait that never completes fails with the rendered page when it starts within the first fifth of the test's limit; a later one ends at the test's limit, without the page.
 
 The macOS leg of the [Sandbox workflow](../../../../.github/workflows/sandbox.yml) has a 30-minute limit; the three Linux legs keep 20. A pull request that changes the workflow file runs the workflow, so a change to it is exercised on every leg before the merge.
 

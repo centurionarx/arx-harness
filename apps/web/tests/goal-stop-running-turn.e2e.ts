@@ -1,9 +1,9 @@
-// Web e2e scenario: pausing a goal from the goal bar in the middle of a turn
-// stops that turn. The override-only replay answers the first model call with
-// `create_goal` and holds the second call open until it is cancelled. While
-// that call is open, the goal bar's pause control is clicked; the goal is
-// paused, the turn ends cancelled by the user, no goal round is scheduled,
-// and the bar offers resume.
+// Web e2e scenarios: pausing or clearing a goal from the goal bar in the
+// middle of a turn stops that turn. The override-only replay answers the first
+// model call with `create_goal` and holds the second call open until it is
+// cancelled. While that call is open, the goal bar's control is clicked; the
+// turn ends cancelled by the user and no goal round is scheduled. After a
+// pause the bar offers resume; after a clear the bar is gone.
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright'
@@ -17,18 +17,17 @@ import {
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
-const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/goal-pause-running-turn', import.meta.url))
+const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/goal-stop-running-turn', import.meta.url))
 // Override-only fixture: replay.override.json replaces the derived script, so
 // the deliberately absent session.jsonl is never read.
 const FIXTURE = join(SNAPSHOT_DIR, 'session.jsonl')
 const OVERRIDE = join(SNAPSHOT_DIR, 'replay.override.json')
-const LOG_EXPECTED = join(SNAPSHOT_DIR, 'session-log.expected.txt')
 const BAR_EXPECTED = join(SNAPSHOT_DIR, 'paused-bar.expected.md')
 const MODE = webSnapshotMode()
 const PROMPT = 'Keep the marker file current as a long-running goal.'
 
 /**
- * Project the session log onto the facts the pause must leave: message
+ * Project the session log onto the facts a stopped turn must leave: message
  * sources, goal mutations, tool outcomes, and how the turn ended. Message
  * text, timestamps, and the generated goal id are left out.
  * @param events - the session's events in log order.
@@ -77,7 +76,7 @@ function projectLog(events: readonly SessionEvent[]): string {
   return lines.join('\n')
 }
 
-describe.skipIf(MODE === 'record')('web e2e: pausing a goal stops the running turn', () => {
+describe.skipIf(MODE === 'record').each(['pause', 'clear'] as const)('web e2e: goal %s stops the running turn', (control) => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -104,8 +103,8 @@ describe.skipIf(MODE === 'record')('web e2e: pausing a goal stops the running tu
     await scaffold?.close()
   })
 
-  it('cancels the turn that created the goal and leaves the goal paused', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-goal-pause-running-turn'))
+  it('cancels the turn that created the goal and schedules no round', async () => {
+    onTestFailed(() => saveFailureShot(page, `web-e2e-goal-${control}-running-turn`))
     const settled = scaffold.whenTurnSettled(60_000)
     const input = page.locator('textarea').first()
     await input.fill(PROMPT)
@@ -120,27 +119,37 @@ describe.skipIf(MODE === 'record')('web e2e: pausing a goal stops the running tu
     expect(scaffold.ctx.goals.get(agent)).toMatchObject({ phase: 'active', activation: 'armed' })
 
     const bar = page.locator('[data-goal-bar]')
-    await bar.getByRole('button', { name: 'Pause goal' }).click({ timeout: 10_000 })
-    // Resume goal renders under the pointer, and whether its tooltip opens
+    await bar.getByRole('button', { name: control === 'pause' ? 'Pause goal' : 'Clear goal' }).click({ timeout: 10_000 })
+    // After a pause, Resume goal renders under the pointer, and whether its tooltip opens
     // depends on timing. The golden is the bar without a tooltip, so the
     // pointer leaves the bar, which also closes an open tooltip.
     await page.mouse.move(0, 0)
 
     expect(await settled).toBe(sessionId)
     await agent.whenIdle()
-    await bar.getByRole('button', { name: 'Resume goal' }).waitFor({ timeout: 10_000 })
+    if (control === 'pause') await bar.getByRole('button', { name: 'Resume goal' }).waitFor({ timeout: 10_000 })
+    else await bar.waitFor({ state: 'detached', timeout: 10_000 })
     // An armed goal would reserve its first round at this idle edge.
     await new Promise(resolve => setTimeout(resolve, 500))
 
-    expect(scaffold.ctx.goals.get(agent)).toMatchObject({ phase: 'paused', activation: 'disarmed', roundsStarted: 0 })
     expect(agent.status).toBe('idle')
-    await compareOrRefreshGolden(LOG_EXPECTED, projectLog(sessionEvents), MODE)
-    const snapshot = await captureStableAria(page, '[data-goal-bar]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(BAR_EXPECTED, snapshot, MODE)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, `${control}-session-log.expected.txt`), projectLog(sessionEvents), MODE)
+    if (control === 'pause') {
+      expect(scaffold.ctx.goals.get(agent)).toMatchObject({ phase: 'paused', activation: 'disarmed', roundsStarted: 0 })
+      const snapshot = await captureStableAria(page, '[data-goal-bar]', scaffold.workspaceCwd)
+      await compareOrRefreshGolden(BAR_EXPECTED, snapshot, MODE)
+    } else {
+      expect(scaffold.ctx.goals.get(agent)).toBeUndefined()
+      expect(await bar.count()).toBe(0)
+    }
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
+})
 
+describe.skipIf(MODE === 'record')('web e2e: goal stop fixtures', () => {
   it('keeps the fixture inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['paused-bar.expected.md', 'replay.override.json', 'session-log.expected.txt'])
+    await assertFixtureInventory(SNAPSHOT_DIR, [
+      'clear-session-log.expected.txt', 'pause-session-log.expected.txt', 'paused-bar.expected.md', 'replay.override.json',
+    ])
   })
 })

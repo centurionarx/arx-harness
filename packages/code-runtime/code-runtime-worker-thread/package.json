@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-code-runtime-worker-thread",
   "description": "Worker-thread implementation of the arx Harness code-execution seam",
-  "version": "1.0.149",
+  "version": "1.0.157",
   "publishConfig": {
     "access": "public"
   },
@@ -38,7 +38,10 @@
   "peerDependencies": {
     "@arx-ai/arx-code-runtime": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-sandbox": "workspace:^",
+    "@arx-ai/arx-sandbox-policy": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
+    "@arx-ai/arx-subprocess": "workspace:^",
     "@arx-ai/arx-timeout": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   },
@@ -48,7 +51,12 @@
   "devDependencies": {
     "@arx-ai/arx-code-runtime": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-sandbox": "workspace:^",
+    "@arx-ai/arx-sandbox-local": "workspace:^",
+    "@arx-ai/arx-sandbox-policy": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
+    "@arx-ai/arx-subprocess": "workspace:^",
+    "@arx-ai/arx-subprocess-local": "workspace:^",
     "@arx-ai/arx-timeout": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   }

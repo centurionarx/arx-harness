@@ -369,6 +369,33 @@ const SCENARIOS: Scenario[] = [
     },
     posixOnly: true,
   },
+  // The same missing runner refuses a workflow: its script must not fall back to
+  // a thread of the unconfined host.
+  {
+    name: 'missing-sandbox-runner-workflow',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'sandbox',
+    configPath: PARTIAL_LANDLOCK_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
+  // It also refuses a Code Mode program.
+  {
+    name: 'missing-sandbox-runner-code',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'code',
+    configPath: CODE_MODE_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
   { name: 'todo-write', hasModelTurn: true, recorded: true },
   {
     name: 'skill-load',
@@ -649,6 +676,15 @@ const SCENARIOS: Scenario[] = [
     pinsHeader: true,
     headerClass: 'advanced',
     configPath: ADVANCED_CONFIG,
+  },
+  // Host code cannot run under a file policy, so a confined session asks for full access first.
+  {
+    name: 'cordis-host-code-rejected',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'advanced',
+    configPath: ADVANCED_CONFIG,
+    env: { ARX_PERMISSION_MODE: 'workspace-write' },
   },
   {
     name: 'cordis-inspect-jsdoc',

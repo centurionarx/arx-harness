@@ -40,7 +40,7 @@ export interface WorkerInit {
 export interface ExecutionOutcome {
   /** The outcome the workflow's caller receives. */
   result: WorkflowResult
-  /** The complete stack of the thrown value, present iff `stopReason` is `error`; the host writes it to its log only. */
+  /** The complete stack of the thrown value, only with `stopReason` `error`; the host logs its first 16,384 characters. */
   diagnostic?: string
 }
 

@@ -447,8 +447,10 @@ describe('SessionProjectionCache record keys', () => {
     const live = first.ctx.sessionProjections.snapshot(session).values['cache-test/counts']
     expect(live).toEqual({ counts: [['__proto__', 1], ['plain', 1]] })
     // Durable backends store JSON text; reread the record the way they do.
-    const sessions = first.pool.media.get('session_projcache')?.tables.get('sessions')
-    sessions?.set(String(session.id), JSON.parse(JSON.stringify(sessions.get(String(session.id)))))
+    const sessions = first.pool.media.get('session_projcache')!.tables.get('sessions')!
+    const record = sessions.get(String(session.id))
+    expect(record).toBeDefined()
+    sessions.set(String(session.id), JSON.parse(JSON.stringify(record)))
     const reopened = await harness({ pool: first.pool })
     reopened.ctx.sessionProjections.register(countsUnit)
     expect(reopened.cache.cachedSnapshot(session.header)?.values['cache-test/counts']).toEqual(live)

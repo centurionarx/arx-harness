@@ -136,10 +136,10 @@ interface GoalChanged {
   /** Absent for a clear tombstone. */
   readonly goal?: GoalView
   /**
-   * Present on a pause that cancels the agent's running turn right after this
-   * notification. A continuation consumer treats the `aborted` ending of that
-   * turn as accounted for by this pause, so a later mutation such as a human
-   * resume stays in effect.
+   * Present on a pause or clear that cancels the agent's running turn right
+   * after this notification. A continuation consumer treats the `aborted`
+   * ending of that turn as accounted for by this mutation, so a later one,
+   * such as a human resume or a newly created goal, stays in effect.
    */
   readonly cancelsRunningTurn?: true
 }
@@ -254,6 +254,12 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
 
 /**
  * Clear the current goal while retaining a durable tombstone and history.
+ * Clearing an active goal also cancels the running turn of a runtime-root
+ * agent under the terms of {@link pause}: the clear commits first, a
+ * rejected ref cancels nothing, the cancellation records the `user` cause,
+ * pending inbox input stays queued, and a live child agent keeps its turn.
+ * Clearing a paused, blocked, or complete goal leaves the running turn
+ * untouched.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @returns the tombstone ref whose revision is one past the cleared snapshot.

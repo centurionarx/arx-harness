@@ -27,11 +27,11 @@ describe('ACP machine permission policy', () => {
   it('maps the two advertised one-shot choices', async () => {
     harness = await makeBridgeHarness()
     harness.onPermission = () => ({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
-    const request = await ownedRequest()
+    const request = await ownedRequest({ reason: 'why it asks' })
     await expect(harness.ctx.approval.request(request)).resolves.toBe('allowed-once')
     expect(harness.permissionRequests[0]).toMatchObject({
       sessionId: request.agent.session.id,
-      toolCall: { toolCallId: 'call-9' },
+      toolCall: { toolCallId: 'call-9', title: 'why it asks' },
       options: [
         { optionId: 'allow-once', kind: 'allow_once' },
         { optionId: 'reject-once', kind: 'reject_once' },

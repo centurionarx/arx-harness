@@ -90,6 +90,29 @@ describe('shipped preset root at boot', () => {
     })
   })
 
+  it('evaluates !!js expressions nested in a literal roots list, after the shipped root', () => {
+    const row: PatchOptions = {
+      insert: [{
+        id: 'agent-presets', name: 'x',
+        config: { roots: [{ path: { __jsExpr: 'team' }, trust: 'user' }, { __jsExpr: 'extra' }] },
+      }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ team: '/srv/team-presets', extra: { path: '/srv/extra', trust: 'user' } }, config)).toEqual({
+      roots: [{ path: '/shipped', trust: 'system' }, TEAM_ROOT, { path: '/srv/extra', trust: 'user' }],
+    })
+  })
+
+  it('fails when a !!js roots expression evaluates to a value that is not a list', () => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { roots: { __jsExpr: 'shared' } } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(() => { interpolate({ shared: { path: '/srv/team-presets' } }, config) }).toThrow(TypeError)
+  })
+
   it.each(['shared // team roots', 'shared;'])('keeps the !!js roots expression %j valid', (expression) => {
     const row: PatchOptions = {
       insert: [{ id: 'agent-presets', name: 'x', config: { roots: { __jsExpr: expression } } }],

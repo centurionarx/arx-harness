@@ -19,7 +19,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { saveFailureShot } from './support.ts'
+import { saveFailureShot, newAuthorizedPage } from './support.ts'
 
 /** Starts the Agent default on this scenario's declared reasoning model. */
 const OVERLAY = fileURLToPath(new URL('./portuguese-locale.overlay.yml', import.meta.url))
@@ -77,7 +77,7 @@ describe.skipIf(MODE === 'record')('web e2e: the composer and its pickers in Bra
       },
     })
     browser = await chromium.launch()
-    page = await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: 'pt-BR' })
+    page = await newAuthorizedPage(browser, { viewport: { width: 1680, height: 1000 }, locale: 'pt-BR' })
     tripwire = watchConsole(page)
     await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
