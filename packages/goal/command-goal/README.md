@@ -11,7 +11,7 @@ Human-facing `/goal` control over [`ctx.goals`](../goal/README.md). The plugin r
 | `/goal edit <objective>` | Edit the current objective without changing its phase or activation. Editing a completed goal creates a fresh active goal. |
 | `/goal pause` | Pause an active goal, disarm continuation, and cancel the running turn of a top-level agent, including a human turn unrelated to the goal. Queued input stays queued. |
 | `/goal resume` | Resume a stopped goal or rearm an active goal after session resume/fork, subject to its remaining round cap. |
-| `/goal clear` | Clear the current pointer while retaining its durable history and tombstone. |
+| `/goal clear` | Clear the current pointer while retaining its durable history and tombstone. Clearing an active goal also cancels the running turn as `/goal pause` does; clearing a paused, blocked, or complete goal does not. |
 
 Control words are case-insensitive only when they occupy the complete input. Every other non-empty suffix is an objective, so `/goal pause after verification` creates that literal objective. The goal domain trims and validates objectives. Because the generic command plane has no modal editor or confirmation primitive, `edit` takes its replacement inline and an unfinished replacement returns a direct error instructing the user to edit or clear.
 
@@ -40,7 +40,7 @@ The shipped `arx` base enables the persisted-goal stack and this command; the We
 
 #### What the model sees
 
-The slash input, mutation, and direct status/error output are absent from model requests. `/goal pause` during a running turn cancels that turn, so later requests carry the interrupted assistant message and the recovery results of its unfinished tool calls, as after any user cancellation. The goal domain records the mutation as `goal/change`; an enabled same-session driver may expose the resulting state in a later continuation prompt. Presentation text is never logged. When a create or edit carries image attachments, the model sees one ordinary user message: the image blocks followed by the text `Reference images for the goal objective.`; it precedes the next goal round in session history.
+The slash input, mutation, and direct status/error output are absent from model requests. `/goal pause`, or `/goal clear` of an active goal, during a running turn cancels that turn, so later requests carry the interrupted assistant message and the recovery results of its unfinished tool calls, as after any user cancellation. The goal domain records the mutation as `goal/change`; an enabled same-session driver may expose the resulting state in a later continuation prompt. Presentation text is never logged. When a create or edit carries image attachments, the model sees one ordinary user message: the image blocks followed by the text `Reference images for the goal objective.`; it precedes the next goal round in session history.
 
 #### Token effect
 
