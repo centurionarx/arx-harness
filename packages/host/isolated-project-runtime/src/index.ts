@@ -220,6 +220,12 @@ export class IsolatedProjectRuntime extends Service {
     lease: Lease }>()
   private closing = false
   private unsafe = false
+  private readonly closure = Promise.withResolvers<void>()
+  /**
+   * Resolves when a cancellation without a receipt closes the adapter for the rest of the process. The host then
+   * replaces the process, after every worker has stopped.
+   */
+  readonly closed: Promise<void> = this.closure.promise
 
   constructor(ctx: Context, readonly config: Config) {
     super(ctx, 'isolatedProjectRuntime')
@@ -338,6 +344,7 @@ export class IsolatedProjectRuntime extends Service {
       } catch (error) {
         const closes = !this.unsafe
         this.unsafe = true
+        this.closure.resolve()
         // The adapter stays closed until the process restarts; this line is the only record of what closed it.
         // It names the error class and, for a WebIdentityError, its code, a fixed string of this package.
         // Never the message, cause or stack: they can carry the supervisor credential or response bytes.

@@ -61,6 +61,8 @@ With a second argument, the path of a file with a password, the program creates 
 
 The configuration is one JSON object, [`controlConfigSchema`](src/control.ts). It contains the identity key, the credential for the supervisor and the mail key, so only control's own system user may read it. `RUNTIME_DIRECTORY` names a private directory, in memory where possible, into which the program writes these keys as files with mode 0600, because the providers accept only files.
 
+When a worker operation ends without a confirmation, for example because the supervisor crashed, control ends with 1, and the service manager starts control and the supervisor again. Error lines on stderr name the reporting plugin and give an error object only by its class.
+
 A restart of control ends every running turn, because the supervisor must restart with it. Logins and stored history remain. An open page then shows that it could not check the session, and works again after a reload.
 
 ## systemd units
@@ -72,7 +74,7 @@ A restart of control ends every running turn, because the supervisor must restar
 | `arx-control.service` | Control. It alone reads its configuration and writes accounts and history. |
 | `arx-control-initialize.service` | The first start of a deployment, with the administrator's first password. It never runs beside control. |
 | `arx-supervisor.service.d/control.conf` | Drop-in that stops and starts the supervisor together with control. |
-| `arx-supervisor.service` | The supervisor. It alone reads the configuration, through `LoadCredential`. A missed watchdog or a failure restarts it, and systemd stops every worker first. |
+| `arx-supervisor.service` | The supervisor. It alone reads the configuration, through `LoadCredential`. A missed watchdog or a failure restarts it, and systemd stops every worker first. Control then restarts too when it cannot confirm the end of a request. |
 | `arx-worker@<volume>.socket`, `.service` | One worker for one workspace volume. The supervisor starts the socket; the first connection starts the service. |
 | `arx-relay.socket` | The supervisor's relay socket, open to the group `arx-relay` alone. |
 | `arx-relay@<volume>.socket`, `.service` | One forwarder per worker with at most 64 connections, so a worker can use up only its own. |
@@ -83,7 +85,7 @@ A restart of control ends every running turn, because the supervisor must restar
 | `nginx.conf` | HTTPS for the two sites, as a sample for the operator's proxy. |
 | `50-arx-supervisor.rules` | Lets the user `arx-supervisor` start and stop worker instances and no other unit. |
 
-A worker has a dynamic system user, no capabilities, a private network namespace without a route, its own volume at `/var/lib/arx/volumes/<volume>`, and no view of other volumes, of `/etc/arx` or of other users' processes. The volume lives in `/var/lib/arx-worker/<volume>` on the machine. Its home is private and new for every process. Memory, processes and CPU are limited; change the values with a drop-in.
+A worker has a dynamic system user, no capabilities, a private network namespace without a route, its own volume at `/var/lib/arx/volumes/<volume>`, and no view of other volumes, of `/etc/arx` or of other users' processes. The volume lives in `/var/lib/private/arx-worker/<volume>` on the machine; systemd keeps a link to it in `/var/lib/arx-worker`. Its home is private and new for every process. Memory, processes and CPU are limited; change the values with a drop-in.
 
 The host confirms a stop only when the kernel reports the worker's control group empty, because a unit can be stopped while a process of it remains.
 
@@ -160,8 +162,8 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 
 - **The units are not exercised in CI** — tests cover the program, its `systemctl` calls and the polkit rule. The isolation itself needs a machine with systemd and is checked by hand.
 - **One machine** — the history server listens on loopback, so control and the supervisor run on the same machine.
-- **Files of a deleted workspace remain** — control removes its own records; the operator removes the directory in `/var/lib/arx-worker`.
-- **Volumes have no size limit** — one workspace can fill the file system that holds `/var/lib/arx-worker`. The operator sets a quota there.
+- **Files of a deleted workspace remain** — control removes its own records; the operator removes the directory in `/var/lib/private/arx-worker`.
+- **Volumes have no size limit** — one workspace can fill the file system that holds `/var/lib/private/arx-worker`. The operator sets a quota there.
 - **Model limits are not a spending limit** — they count requests, not tokens or money, and restart from zero with the supervisor. Do not open a deployment to unknown users until each of them has a spending limit.
 - **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.
 - **An idle stop ends background jobs** — a job that outlives its turn does not make an agent busy, so it ends with the worker after `idleWorkerMs` or when another workspace needs the place.

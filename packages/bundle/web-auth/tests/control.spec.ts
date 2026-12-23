@@ -26,8 +26,8 @@ async function freePort(): Promise<number> {
   return port
 }
 const start = async (): Promise<Context> => (running = await startControl(config, join(root, 'secrets')))
-async function call(port: number, host: string, path: string, body?: object, session?: { cookie: string; csrf: string }) {
-  const request = httpRequest({ host: '127.0.0.1', port, path, method: body === undefined ? 'GET' : 'POST', agent: false,
+async function call(port: number, host: string, path: string, body?: object, session?: { cookie: string; csrf: string }, method = 'POST') {
+  const request = httpRequest({ host: '127.0.0.1', port, path, method: body === undefined ? 'GET' : method, agent: false,
     headers: { host, origin: `https://${host}`, 'x-arx-auth': '1', 'content-type': 'application/json',
       ...(session === undefined ? {} : { cookie: session.cookie, 'x-arx-csrf': session.csrf }) } })
   request.end(body === undefined ? undefined : JSON.stringify(body))
@@ -84,7 +84,8 @@ describe.skipIf(process.platform === 'win32')('control', () => {
     expect((await call(admin.port, ADMIN, '/admin/users', undefined, first.session)).status).toBe(403)
     const master = await call(admin.port, ADMIN, '/auth/password/change', { currentPassword: FIRST, newPassword: SECOND }, first.session)
     expect(master.status).toBe(200)
-    expect((await call(admin.port, ADMIN, '/admin/users', { username: 'maria', email: 'maria@arx.example' }, master.session)).status).toBe(201)
+    const created = await call(admin.port, ADMIN, '/admin/users', { username: 'maria', email: 'maria@arx.example' }, master.session)
+    expect(created.status).toBe(201)
     await vi.waitFor(() => { expect(mail).toHaveBeenCalledOnce() })
     expect(mail.mock.calls[0]?.[1]?.body).toContain(`https://${USER}/invite#invite=`)
 
@@ -97,10 +98,26 @@ describe.skipIf(process.platform === 'win32')('control', () => {
     expect((await call(user.port, USER, '/api/host.describe', describeHost)).status).toBe(401)
     expect((await call(user.port, 'other.example', '/api/host.describe', describeHost)).status).toBe(403)
 
+    // An invited user reaches the API with the approved modules. Control reads at most the configured size.
+    const account = `/admin/users/${(created.json.user as { userId: string }).userId}`
+    expect((await call(admin.port, ADMIN, `${account}/status`, { status: 'ACTIVE' }, master.session, 'PATCH')).status).toBe(200)
+    expect((await call(admin.port, ADMIN, `${account}/modules`, { grants: ['runtime', 'storage'] }, master.session, 'PUT')).status).toBe(200)
+    const token = /#invite=([\w-]+)/.exec(mail.mock.calls[0]?.[1]?.body as string)?.[1]
+    expect((await call(user.port, USER, '/auth/invitation/accept', { token, newPassword: SECOND })).status).toBe(200)
+    const maria = await call(user.port, USER, '/auth/login', { identifier: 'maria', password: SECOND })
+    expect((await call(user.port, USER, '/api/host.describe', describeHost, maria.session)).json).toMatchObject({ result: { ok: true } })
+    expect((await call(user.port, USER, '/api/host.describe', { ...describeHost, payload: { filler: 'x'.repeat(config.maxRequestBytes) } }, maria.session)).status).toBe(413)
+
+    // An error line has the class of an error object and never its message.
+    const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    running?.logger('part').error('operation %s failed', 'o1', new TypeError('secret-value'))
+    expect(output.mock.calls).toEqual([['arx-web-auth-control: error in part: operation o1 failed TypeError\n']])
+    output.mockRestore()
+
     // Only the history server knows the route of the supervisor.
     expect((await call(historyPort, `127.0.0.1:${String(historyPort)}`, '/_arx/worker-history', {})).json).toEqual({ error: 'Worker operation refused' })
-    expect((await call(user.port, USER, '/_arx/worker-history', {})).json).toEqual({})
-    expect((await call(admin.port, ADMIN, '/_arx/worker-history', {})).json).toEqual({})
+    expect((await call(user.port, USER, '/_arx/worker-history', {})).status).toBe(405)
+    expect((await call(admin.port, ADMIN, '/_arx/worker-history', {})).status).toBe(405)
     expect((await call(historyPort, `127.0.0.1:${String(historyPort)}`, '/auth/session')).status).toBe(404)
   })
 })

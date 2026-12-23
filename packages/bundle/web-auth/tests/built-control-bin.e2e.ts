@@ -60,8 +60,8 @@ describe.skipIf(process.platform === 'win32')('arx-web-auth-control process', ()
 
     const control = start(path)
     await vi.waitFor(async () => {
-      const [response] = await once(get({ host: '127.0.0.1', port, headers: { host: 'arx.example' } }), 'response') as [IncomingMessage]
-      expect(await text(response)).toContain('<!doctype html>')
+      const [response] = await once(get({ host: '127.0.0.1', port, path: '/auth/session', headers: { host: 'arx.example' } }), 'response') as [IncomingMessage]
+      expect(await text(response)).toContain('"authenticated":false')
     }, { timeout: LOADER_SMOKE_TEST_TIMEOUT_MS / 2 })
     control.child.kill('SIGTERM')
     expect(await control.exited).toEqual([0, null])

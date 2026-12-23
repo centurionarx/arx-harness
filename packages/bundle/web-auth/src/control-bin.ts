@@ -15,4 +15,7 @@ const config = await readServiceConfig(configPath, controlConfigSchema)
 if (passwordPath === undefined) {
   const ctx = await startControl(config, secrets)
   runService(CONTROL_NAME, () => ctx.fiber.dispose())
+  // This process can no longer confirm the end of any work. The unhandled rejection ends it with 1, and the service
+  // manager then replaces it together with the supervisor and every worker.
+  void ctx.isolatedProjectRuntime.closed.then(() => { throw new Error('a worker operation has no confirmed end') })
 } else await initializeControl(config, secrets, (await readFile(passwordPath, 'utf8')).trim())

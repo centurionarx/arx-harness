@@ -2,7 +2,7 @@
 [Unit]
 Description=arx web-auth control
 Wants=network-online.target arx-supervisor.service
-After=network-online.target
+After=network-online.target arx-control-initialize.service
 
 [Service]
 Type=notify
@@ -19,8 +19,8 @@ RuntimeDirectory=arx-control
 RuntimeDirectoryMode=0700
 # The certificate of the supervisor. It is not secret.
 Environment=NODE_EXTRA_CA_CERTS=/etc/arx/supervisor-ca.pem
-# A killed control leaves the lock of its journal behind. systemd starts this service only after every process of the
-# last one has ended, and never beside arx-control-initialize, so nothing else can hold the lock.
+# A killed control leaves the lock of its journal behind. The last control has stopped when systemd starts this one, and
+# arx-control-initialize never runs beside it, so the lock has no owner.
 ExecStartPre=/bin/rm -f /var/lib/arx-authority/writer.lock
 ExecStart=/opt/arx/node/bin/node /opt/arx/current/node_modules/@arx-ai/arx-web-auth/lib/types/control-bin.js ${CREDENTIALS_DIRECTORY}/control.json
 Restart=on-failure

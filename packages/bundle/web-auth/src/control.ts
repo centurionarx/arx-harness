@@ -5,11 +5,13 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { format } from 'node:util'
 import { z } from 'zod'
 import type { Context } from '@arx-ai/cordis'
 import { boot } from '@arx-ai/arx-app-boot'
 import { credentialRef } from '@arx-ai/arx-credentials'
+import type {} from '@arx-ai/arx-isolated-project-runtime'
 import type {} from '@arx-ai/arx-web-identity'
 
 /** Diagnostic prefix of the control program. */
@@ -61,7 +63,7 @@ export const controlConfigSchema = z.object({
     stopTimeoutMs: milliseconds,
   }).strict(),
   maxWorkspacesPerUser: z.number().int().positive(),
-  /** Largest request body of a user, attachments included. */
+  /** Largest request body of a user, attachments included. Control holds a whole body in memory. */
   maxRequestBytes: z.number().int().positive(),
   /** Mail for invitations and recovery through Resend. Without it, mail waits in the database and nobody can join. */
   email: z.object({ key: z.string().min(1), from: z.string().min(1) }).strict().optional(),
@@ -75,7 +77,8 @@ function composition(config: ControlConfig, secrets: string, initialize: boolean
   const { stateDirectory: state, volumeDirectory, supervisor, login } = config
   const server = (port: number, accessMode: 'local' | 'authenticated') => ({ host: '127.0.0.1', port, accessMode })
   const api = (audience: 'user' | 'admin') => ({ audience, origin: config[audience].origin, publicRateLimitAttempts: login.attemptsPerMinute })
-  const connection = (audience: 'user' | 'admin') => ({ accessMode: 'authenticated', trustedHosts: [new URL(config[audience].origin).host] })
+  const connection = (audience: 'user' | 'admin') => ({ accessMode: 'authenticated', trustedHosts: [new URL(config[audience].origin).host],
+    maxRequestBodyBytes: config.maxRequestBytes })
   return {
     journal: { root: config.authorityDirectory, allowInitialize: initialize, protectedRoots: [state, volumeDirectory] },
     identity: { path: join(state, 'identity', 'identity.sqlite'), privateKeyPath: join(secrets, 'identity.key'), allowInitialize: initialize,
@@ -95,7 +98,7 @@ function composition(config: ControlConfig, secrets: string, initialize: boolean
     historyServer: server(config.historyPort, 'local'),
     adminServer: server(config.admin.port, 'authenticated'), adminApi: api('admin'), adminConnection: connection('admin'),
     userServer: server(config.user.port, 'authenticated'), userApi: api('user'), userConnection: connection('user'),
-    frontend: { distIndex: createRequire(import.meta.url).resolve('@arx-ai/arx-web-frontend/dist/index.html') },
+    frontend: { distIndex: join(dirname(createRequire(import.meta.url).resolve('@arx-ai/arx-web-frontend/package.json')), 'dist', 'index.html') },
   }
 }
 
@@ -121,6 +124,11 @@ export async function startControl(config: ControlConfig, secrets: string, optio
   const file = createRequire(import.meta.url).resolve('@arx-ai/arx-web-auth/control.cordis.yml')
   const ctx = await boot(CONTROL_NAME, file, [], (host) => {
     host.provide('webAuthControl', composition(config, secrets, options.initialize ?? false))
+    // Set directly, because `exporter()` binds it to the root fiber and it would miss the errors of disposal. Level 0 is
+    // errors. An error object can carry a credential or a response in its message, so only its class is written.
+    host.logger.exporters.set(-1, { levels: { default: 0 }, export: ({ name, args }) => {
+      process.stderr.write(`${CONTROL_NAME}: error in ${name}: ${format(...args.map((arg: unknown) => arg instanceof Error ? arg.name : arg))}\n`)
+    } })
   })
   await ctx.credentials.set(credentialRef(SUPERVISOR_CREDENTIAL), config.supervisor.credential)
   return ctx

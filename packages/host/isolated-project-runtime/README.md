@@ -40,7 +40,7 @@ The private worker-history RPC has a closed `list-snapshots` operation. Control 
 
 ## Recovery of a closed adapter
 
-A closed adapter refuses every user request with 503 and every worker history call with 401. It has no reopen operation, because without a quiescent receipt control cannot know whether the cancelled operation still runs.
+A closed adapter refuses every user request with 503 and every worker history call with 401. It has no reopen operation, because without a quiescent receipt control cannot know whether the cancelled operation still runs. `ctx.isolatedProjectRuntime.closed` resolves at that moment. A host that can stop every worker uses it to replace the process, as the [web-auth control program](../../bundle/web-auth/README.md#control) does; otherwise an operator follows these steps.
 
 1. Find the control log line `isolated runtime adapter closed`. It names the operation id, the trigger, the error class and, when there is one, the error code.
 2. Correct the cause in the supervisor. A `TimeoutError` means that the receipt did not arrive within `cancellationTimeoutMs`: compare the real duration of a worker stop with `supervisorStopTimeoutMs`. A `TypeError` means that the cancellation request failed, for instance because the supervisor was unreachable. `RUNTIME_UNAVAILABLE` means that the supervisor credential did not resolve. The other codes, `SyntaxError` and `RangeError` mean that the supervisor sent an invalid receipt.
