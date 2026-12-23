@@ -96,7 +96,9 @@ export interface ChildPort {
    * Start one child agent on the host (the `agent()` hook's start half).
    * @param request - the prompt and validated options.
    * @returns the published child handle; rejects when synchronous start or the
-   *   provider's asynchronous start fails.
+   *   provider's asynchronous start fails. This rejection and that of the
+   *   handle's `result` are Errors whose message is the failure text the host
+   *   rendered, name included.
    */
   startAgent(request: ChildStartRequest): Promise<ChildHandle>
 }
