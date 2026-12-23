@@ -3840,6 +3840,9 @@ importers:
 
   packages/client/web:
     devDependencies:
+      '@arx-ai/arx-client-connection':
+        specifier: workspace:^
+        version: link:../connection
       '@arx-ai/arx-client-modules':
         specifier: workspace:^
         version: link:../modules

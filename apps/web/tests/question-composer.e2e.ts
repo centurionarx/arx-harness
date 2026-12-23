@@ -19,7 +19,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
   launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
+import { connectFreshWorkspace, newEnglishPage, saveFailureShot, newAuthorizedPage } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/question-composer', import.meta.url))
 const FIXTURE = join(SNAPSHOT_DIR, 'session.jsonl')
@@ -284,7 +284,7 @@ describe('web e2e: resident question composer round trip', () => {
   // renders there with the `pt` chrome, and its option's `(Recomendado)`
   // suffix becomes the Portuguese badge.
   it.skipIf(MODE === 'record')('renders the card chrome in Brazilian Portuguese', async () => {
-    const ptPage = await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: 'pt-BR' })
+    const ptPage = await newAuthorizedPage(browser, { viewport: { width: 1680, height: 1000 }, locale: 'pt-BR' })
     onTestFailed(() => saveFailureShot(ptPage, 'web-e2e-question-pt'))
     try {
       const sessionId = answeredSession

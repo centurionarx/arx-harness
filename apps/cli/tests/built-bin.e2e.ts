@@ -357,7 +357,7 @@ describe.skipIf(!existsSync(arxBin))('arx BUILT bin (node lib/bin.js, no tsx)', 
       writeFileSync(serverOnlyOverlay, "- id: webserver\n  config:\n    host: '0.0.0.0'\n    port: 0\n    accessMode: authenticated\n")
       const serverOnly = await runBuiltBin(['web', '--patch', serverOnlyOverlay, '--no-open'], env)
       expect(serverOnly.code).toBe(1)
-      expect(serverOnly.stderr).toContain('client-connection: accessMode local serves /api without authentication and requires a 127.0.0.1 web server bind')
+      expect(serverOnly.stderr).toContain('client-connection: accessMode local has no accounts or TLS and requires a 127.0.0.1 web server bind')
       expect(serverOnly.stdout).not.toContain('arx web: http://')
     } finally {
       rmSync(home, { recursive: true, force: true })
@@ -383,7 +383,7 @@ describe.skipIf(!existsSync(arxBin))('arx BUILT bin (node lib/bin.js, no tsx)', 
       })
       expect(wildcardHost.code).toBe(1)
       expect(wildcardHost.stdout).toBe('')
-      expect(wildcardHost.stderr).toContain('--host 0.0.0.0 is not supported: the web profile authenticates no request, so binding every interface would expose remote code execution to the network; use 127.0.0.1, with an SSH tunnel for remote access (see the access and security guide, docs/user/guide/security.md)')
+      expect(wildcardHost.stderr).toContain('--host 0.0.0.0 is not supported: the web profile has no accounts or TLS, so binding every interface would expose remote code execution to the network; use 127.0.0.1, with an SSH tunnel for remote access (see the access and security guide, docs/user/guide/security.md)')
       expect(wildcardHost.stderr).not.toContain('arx web: http://')
 
       const headlessHelp = await runBuiltBin(['--profile', 'headless', '--help'], {
