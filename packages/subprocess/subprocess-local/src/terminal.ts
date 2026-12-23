@@ -34,15 +34,15 @@ interface PosixPty {
 }
 
 /**
- * Most bytes read after the end was reported. A Linux terminal held at most
- * 16 KiB when measured, but a process can open the terminal again and keep
- * writing, which must not block the event loop.
+ * Reading stops once this many bytes were read after the end was reported. A
+ * Linux terminal held at most 21 KB when measured, but a process can open the
+ * terminal again and keep writing, which must not block the event loop.
  */
-const REMAINING_OUTPUT_MAX_BYTES = 64 * 1024
+const REMAINING_OUTPUT_LIMIT_BYTES = 64 * 1024
 
 /** Read what a terminal still holds, until the kernel reports its end or no data, or the limit is reached. */
 function* remainingOutput(fd: number): Generator<Buffer> {
-  for (let total = 0; total < REMAINING_OUTPUT_MAX_BYTES;) {
+  for (let total = 0; total < REMAINING_OUTPUT_LIMIT_BYTES;) {
     const buffer = Buffer.allocUnsafe(4_096)
     let length = 0
     try {
@@ -67,7 +67,7 @@ function* remainingOutput(fd: number): Generator<Buffer> {
  * @param terminal - POSIX terminal that has not yet returned to the event loop.
  */
 export function deliverOutputBeforeEnd(terminal: IPty): void {
-  // TODO: Remove when the supported Node range starts at libuv 1.52 (Node 24.16); no Node 22 release has it.
+  // TODO: Remove when every supported Node release has libuv 1.52: Node 24.16 and 26 have it, Node 22 and 25 do not.
   const { fd, _socket: socket } = terminal as IPty & PosixPty
   const push = socket.push.bind(socket)
   socket.push = (chunk: unknown, encoding?: BufferEncoding) => {
