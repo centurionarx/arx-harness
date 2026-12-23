@@ -15,10 +15,11 @@ interface BrokerRequest { operation: string; workerId: string; workspaceId: stri
  * Serve the history broker and an OpenAI-compatible model on one Unix socket. The model answers every request with
  * one short text.
  * @param root - Directory that receives the socket and contains the `volume` directory.
- * @returns The listening relay with everything it received; `faults.append` makes it refuse every later history write.
+ * @returns The listening relay with everything it received; `faults.append` makes it refuse every later
+ * history write, and the model answers only after `faults.model`.
  */
 export async function relay(root: string) {
-  const faults = { append: false }
+  const faults = { append: false, model: Promise.resolve(undefined) }
   const capability = randomBytes(32).toString('base64url')
   const sessionId = randomUUID()
   const header = { version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: join(root, 'volume') }
@@ -44,6 +45,7 @@ export async function relay(root: string) {
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: answer(body as BrokerRequest) }))
         return
       }
+      await faults.model
       models.push({ url: request.url!, authorization: request.headers.authorization, body: body as ModelBody })
       const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk',
         created: 1, model: 'small', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`

@@ -20,6 +20,10 @@
       "types": "./lib/types/worker-persistence.d.ts",
       "default": "./lib/types/worker-persistence.js"
     },
+    "./broker-contract": {
+      "types": "./lib/types/broker-contract.d.ts",
+      "default": "./lib/types/broker-contract.js"
+    },
     "./broker-http": {
       "types": "./lib/types/broker-http.d.ts",
       "default": "./lib/types/broker-http.js"

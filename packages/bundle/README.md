@@ -9,6 +9,6 @@ The manifest declaration, not this directory, defines Bundle identity. Domain pa
 | [`base/`](base/README.md) | The shared arx core every profile applies first | — (patch only) |
 | [`web-app/`](web-app/README.md) | Browser surface: web patch layer + runtime glue plugin | mounts rows |
 | [`headless/`](headless/README.md) | Direct one-shot task mode over base, with no Host or Web layer | mounts `headless-runner` |
-| [`web-auth/`](web-auth/README.md) | Isolated project worker of the authenticated Web deployment: one process for one workspace | provides `workerAssignment` |
+| [`web-auth/`](web-auth/README.md) | Isolated project worker of the authenticated Web deployment, one process for one workspace, and its supervisor | provides `workerAssignment` |
 
 In-box bundles resolve from the arx installation; out-of-tree bundles install into a profile through `arx plugin --profile <name> add <package>`.

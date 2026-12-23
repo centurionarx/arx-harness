@@ -29,6 +29,10 @@
       "types": "./lib/types/invariant.d.ts",
       "default": "./lib/invariant.js"
     },
+    "./supervisor": {
+      "types": "./lib/types/supervisor.d.ts",
+      "default": "./lib/types/supervisor.js"
+    },
     "./worker.patch.yml": "./worker.patch.yml",
     "./src/*": "./src/*",
     "./package.json": "./package.json"
@@ -38,6 +42,7 @@
     "lib/invariant.js",
     "lib/bin.js",
     "worker.patch.yml",
+    "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",
@@ -47,6 +52,7 @@
     }
   },
   "dependencies": {
+    "@arx-ai/arx-agent": "workspace:^",
     "@arx-ai/arx-agent-default-model": "workspace:^",
     "@arx-ai/arx-api-gateway": "workspace:^",
     "@arx-ai/arx-app-boot": "workspace:^",
@@ -56,6 +62,7 @@
     "@arx-ai/arx-file-reference-local": "workspace:^",
     "@arx-ai/arx-isolated-project-runtime": "workspace:^",
     "@arx-ai/arx-message-feedback": "workspace:^",
+    "@arx-ai/arx-project-storage": "workspace:^",
     "@arx-ai/arx-session-reference": "workspace:^",
     "@arx-ai/arx-session-stats": "workspace:^",
     "@arx-ai/arx-session-turn-outline": "workspace:^",

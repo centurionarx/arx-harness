@@ -1,0 +1,179 @@
+/**
+ * Runnable keyless web-auth deployment: real control composition, supervisor and worker processes, with a scripted
+ * model server in place of the provider. Accounts, files, ports and processes are disposable.
+ */
+import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { RequestListener, Server } from 'node:http'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { json } from 'node:stream/consumers'
+import { setTimeout as delay } from 'node:timers/promises'
+import { credentialRef } from '@arx-ai/arx-credentials'
+import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
+import type { SessionEvent, SessionId } from '@arx-ai/arx-session'
+import type { RequestAuthority } from '@arx-ai/arx-web-identity'
+import * as BrokerHttp from '../../packages/host/isolated-project-runtime/src/broker-http.ts'
+import { FIXTURE_CREDENTIAL, storageHarness } from '../../packages/identity/project-storage/tests/harness.ts'
+import { createSupervisor, supervisorConfigSchema } from '../../packages/bundle/web-auth/src/supervisor.ts'
+import type { Supervisor } from '../../packages/bundle/web-auth/src/supervisor.ts'
+import { processHost } from './process-host.ts'
+
+interface ModelRequest { messages: { role: string; content: unknown; tool_calls?: unknown }[]; tools?: unknown[] }
+
+async function listen(server: Server, path?: string): Promise<string> {
+  if (path === undefined) server.listen(0, '127.0.0.1')
+  else server.listen(path)
+  await once(server, 'listening')
+  return path ?? `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+}
+async function eventually(what: string, check: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 60_000
+  while (!await check()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for ' + what)
+    await delay(50)
+  }
+}
+function runs(pid: number): boolean {
+  try { process.kill(pid, 0); return true }
+  catch { return false } // The process belongs to this user, so only its absence fails the probe.
+}
+
+/** A user message of the form `run: <command>` makes this model call bash once and then answer. */
+function scriptedModel(credentials: Set<string | undefined>, requests: ModelRequest[]): RequestListener {
+  return (request, response) => {
+    void (async () => {
+      credentials.add(request.headers.authorization)
+      const { messages, tools } = await json(request) as ModelRequest
+      if (tools !== undefined) requests.push({ messages, tools })
+      const asked = messages.findLastIndex(message => JSON.stringify(message.content).includes('run: '))
+      const command = tools === undefined || messages.slice(asked).some(message => message.role === 'tool') ? undefined
+        : /run: (.*?)"/.exec(JSON.stringify(messages[asked]?.content))?.[1]
+      const send = (delta: object, finish: string | null): void => {
+        response.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'small',
+          choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      if (command === undefined) { send({ role: 'assistant', content: 'done' }, null); send({}, 'stop') }
+      else {
+        send({ role: 'assistant', tool_calls: [{ index: 0, id: 'call_' + randomUUID(), type: 'function',
+          function: { name: 'bash', arguments: JSON.stringify({ command: JSON.parse(`"${command}"`) as string, description: 'Run the command' }) } }] }, null)
+        send({}, 'tool_calls')
+      }
+      response.end('data: [DONE]\n\n')
+    })()
+  }
+}
+
+/**
+ * Run two users against isolated workers, then block one of them during a command.
+ * @returns Acceptance lines without ids, paths or credentials.
+ */
+export async function supervisorScenario(): Promise<string> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'arx-sup-')))
+  const servers: Server[] = []
+  const closers: (() => Promise<void>)[] = [() => rm(root, { recursive: true, force: true })]
+  const serve = async (handler: RequestListener, path?: string): Promise<string> => {
+    const server = createServer(handler)
+    servers.push(server)
+    return await listen(server, path)
+  }
+  try {
+    const credentials = new Set<string | undefined>(), requests: ModelRequest[] = []
+    const provider = await serve(scriptedModel(credentials, requests))
+    // Control and the supervisor name each other, so the endpoint exists before the supervisor behind it.
+    const started = Promise.withResolvers<Supervisor>()
+    const endpoint = await serve((request, response) => { void started.promise.then((value) => { value.control(request, response) }) })
+    const control = await storageHarness({ endpoint, http: true,
+      extraPlugins: [{ name: '@arx-ai/arx-isolated-project-runtime/broker-http', plugin: BrokerHttp }] })
+    closers.push(() => control.close())
+    const credential = randomBytes(32).toString('base64url'), key = 'Bearer ' + randomBytes(16).toString('hex')
+    await control.ctx.credentials.set(credentialRef(FIXTURE_CREDENTIAL), credential)
+    const { host, live, stderr } = processHost(root, control.volumeRoot)
+    const relaySocket = join(root, 'relay')
+    const lines: string[] = []
+    const supervisor = await createSupervisor(supervisorConfigSchema.parse({ credential, controlOrigin: control.url, relaySocket,
+      maxWorkers: 2, startTimeoutMs: 60_000, idleWorkerMs: 600_000,
+      models: { providers: { 'company/model': { baseURL: provider, headers: { authorization: key },
+        profile: { api: 'openai-completions', models: [{ id: 'small', contextWindow: 65536, maxTokens: 1024 }] } } },
+      requestsPerHour: 100, concurrentRequests: 4, maxRequestBytes: 4 * 1024 * 1024 },
+      defaultModel: { provider: 'company/model', model: 'small' },
+      history: { requestTimeoutMs: 10_000, maxResponseBytes: 16 * 1024 * 1024, rawPageBytes: 128 * 1024 } }), host,
+    (line) => { lines.push(line) })
+    started.resolve(supervisor)
+    closers.push(() => supervisor.close())
+    await serve(supervisor.relay, relaySocket)
+
+    const runtime = control.ctx.isolatedProjectRuntime
+    const call = async (authority: RequestAuthority, method: string, payload: object): Promise<unknown> => {
+      const answer = await runtime.invoke(authority, undefined, { type: 'client-request', rpcId: RpcId(randomUUID()), method, payload })
+      if (!answer.ok) throw new Error(method + ' failed: ' + JSON.stringify(answer))
+      return answer.value
+    }
+    const open = async (index: number) => {
+      const { authority, userId } = control.users[index] as typeof control.users[number]
+      const project = await control.ctx.projectStorage.createProject(authority, 'Project')
+      const { workspaceId } = await control.ctx.projectStorage.createWorkspace(authority, project.projectId, 'Workspace')
+      const { sessionId } = await call(authority, 'session.create', { workspaceId }) as { sessionId: SessionId }
+      const { volumePath } = await control.ctx.projectStorage.provision(authority, workspaceId)
+      const prompt = (command: string) => call(authority, 'session.prompt',
+        { sessionId, mode: 'queue', content: [{ type: 'text', text: 'run: ' + command }] })
+      /** Run one command through the agent and return what the tool answered, as control stored it. */
+      const turn = async (command: string): Promise<string> => {
+        const events = async () => (await control.ctx.projectStorage.read(authority, sessionId)).content.trim().split('\n')
+          .map(line => JSON.parse(line) as SessionEvent)
+        await prompt(command)
+        await eventually('the turn', async () => (await events()).some(event => event.type === 'turn/end'))
+        const result = (await events()).find(event => event.type === 'tool/result')
+        const [block] = result?.type === 'tool/result' ? result.data.message.content : []
+        const [text] = block?.type === 'tool-result' && Array.isArray(block.content) ? block.content : []
+        return text?.type === 'text' ? text.text.trim().replaceAll('\n', ' ') : 'no text'
+      }
+      return { authority, userId, sessionId, workspaceId, volumePath, prompt, turn }
+    }
+    const a = await open(0), b = await open(1)
+    const secrets = `env | grep -c -e '${credential}' -e '${key.slice('Bearer '.length)}'`
+    const receipt = [
+      `- User A runs a command that writes a file and counts credentials in its environment: ${await a.turn('echo private > note.txt; ' + secrets)}.`,
+      `- The file is in the volume of A: ${(await readFile(join(a.volumePath, 'note.txt'), 'utf8')).trim()}.`,
+      `- User B runs in another process and lists its own volume: ${await b.turn('ls | wc -l')} files, ${String(live.size)} worker processes.`,
+      `- User B opens the session of A: ${await call(b.authority, 'session.history', { sessionId: a.sessionId })
+        .then(() => 'answered', (error: unknown) => 'refused with ' + String((error as { status?: number }).status))}.`,
+      `- The model server saw only the configured credential: ${String(credentials.size === 1 && credentials.has(key))}.`,
+    ]
+
+    // The request after the tool call holds everything that the model saw in the first turn of A.
+    const seen = requests.find(({ messages }) => messages.at(-1)?.role === 'tool') as ModelRequest
+    const tools = seen.tools as { function: { name: string } }[]
+    const transcript = [...seen.messages.map(({ role, content, tool_calls: calls }) =>
+      `[${role}] ${typeof content === 'string' ? content : JSON.stringify(calls)}`), `[tools] ${tools.map(tool => tool.function.name).join(', ')}`]
+      .join('\n\n').replaceAll(a.volumePath, '<volume>').replaceAll(credential, '<supervisor credential>')
+      .replaceAll(key.slice('Bearer '.length), '<provider credential>').replaceAll(/call_[\w-]+/g, '<call>')
+
+    // The second turn of A is still running a command when the administrator blocks A.
+    await a.prompt('echo $$ > pid; sleep 600')
+    let pid = 0
+    await eventually('the command', async () => {
+      pid = Number(await readFile(join(a.volumePath, 'pid'), 'utf8').catch(() => '')) // The command has not written the file yet.
+      return pid > 0
+    })
+    const before = runs(pid)
+    await control.ctx.webIdentity.setStatus(control.master as RequestAuthority, a.userId, 'BLOCKED')
+    receipt.push(
+      `- The administrator blocks A during a command: running before ${String(before)}, after ${String(runs(pid))}; `
+        + `${String(live.size)} worker process left.`,
+      `- User A sends another request: ${await call(a.authority, 'session.history', { sessionId: a.sessionId })
+        .then(() => 'answered', (error: unknown) => 'refused with ' + String((error as { status?: number }).status))}.`,
+      `- User B is still answered: ${JSON.stringify(await call(b.authority, 'session.list', {}).then(() => true))}.`,
+      `- Diagnostics of the supervisor and of the workers: ${JSON.stringify([...lines, ...stderr])}.`,
+    )
+    return '# Isolated web-auth deployment\n\n' + receipt.join('\n')
+      + '\n\n## First turn of user A as the model received it\n\n```text\n' + transcript + '\n```\n'
+  } finally {
+    for (const close of closers.reverse()) await close()
+    for (const server of servers) { server.closeAllConnections(); server.close() }
+  }
+}

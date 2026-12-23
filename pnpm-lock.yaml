@@ -1643,6 +1643,9 @@ importers:
 
   packages/bundle/web-auth:
     dependencies:
+      '@arx-ai/arx-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@arx-ai/arx-agent-default-model':
         specifier: workspace:^
         version: link:../../core/agent-default-model
@@ -1670,6 +1673,9 @@ importers:
       '@arx-ai/arx-message-feedback':
         specifier: workspace:^
         version: link:../../feedback/message-feedback
+      '@arx-ai/arx-project-storage':
+        specifier: workspace:^
+        version: link:../../identity/project-storage
       '@arx-ai/arx-session-reference':
         specifier: workspace:^
         version: link:../../context/session-reference
