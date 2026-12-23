@@ -392,7 +392,7 @@ describe('Node 24 lane ownership', () => {
     const subject = withPnpmEntrypoint(() => gatesForMode('ci-consumers'))
 
     expect(defaultConcurrency('ci-consumers', subject.length, 4)).toEqual({
-      workers: 10,
+      workers: 11,
       source: 'ci-consumers gate count',
     })
     expect(subject.map(item => item.id)).toEqual([
@@ -400,14 +400,16 @@ describe('Node 24 lane ownership', () => {
       'node-compat',
       'publint',
       'built-package-invariants',
+      'graphify-tests',
       'lint-and-duplication',
       'snapshot',
       'web-snapshot',
       'doc-typecheck',
       'node-next-types',
-      'built-bin-smoke',
+      'keyless-e2e',
     ])
     expect(subject.find(item => item.id === 'publint')?.needs).toEqual(['build'])
+    expect(subject.find(item => item.id === 'graphify-tests')?.needs).toEqual(['build'])
     expect(subject.find(item => item.id === 'build')?.env).toEqual({
       ARX_BUILD_CLIENT_PROFILE: 'official',
     })
@@ -421,7 +423,7 @@ describe('Node 24 lane ownership', () => {
       'web-snapshot',
       'doc-typecheck',
       'node-next-types',
-      'built-bin-smoke',
+      'keyless-e2e',
     ]) {
       expect(subject.find(item => item.id === id)?.needs).toEqual(['built-package-invariants'])
     }
@@ -429,12 +431,11 @@ describe('Node 24 lane ownership', () => {
     expect(subject.find(item => item.id === 'doc-typecheck')?.env).toEqual({
       ARX_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1',
     })
-    expect(subject.find(item => item.id === 'built-bin-smoke')?.args).toEqual(
-      expect.arrayContaining([
-        'packages/subagent/subagent-codex/tests/loader-composition.e2e.ts',
-        'packages/subagent/subagent-claude-code/tests/loader-composition.e2e.ts',
-      ]),
-    )
+    // The whole suite, so a new e2e file needs no registration to run in CI.
+    expect(subject.find(item => item.id === 'keyless-e2e')).toMatchObject({
+      displayCommand: 'pnpm run test:e2e',
+      env: { ARX_EXAMPLE_MODE: 'lib', DEEPSEEK_API_KEY: '' },
+    })
     expect(subject.find(item => item.id === 'web-snapshot')).toMatchObject({
       displayCommand: 'ARX_SNAPSHOT=replay pnpm run test:web:built',
       env: { ARX_SNAPSHOT: 'replay' },

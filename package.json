@@ -36,6 +36,7 @@
     "test:coverage": "vitest run --coverage",
     "test:coverage:partitioned": "tsx scripts/run-coverage-partitions.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:graphify": "node --test .arx/integrations/graphify/refresh.test.mjs .arx/integrations/graphify/render-preview.test.mjs .arx/integrations/graphify/publish.test.mjs",
     "test:issue-management": "node .github/issue-management/policy.test.mjs",
     "test:snapshot": "vitest run --config vitest.snapshot.config.ts",
     "test:snapshot:record": "ARX_SNAPSHOT=record vitest run --config vitest.snapshot.config.ts --update",
