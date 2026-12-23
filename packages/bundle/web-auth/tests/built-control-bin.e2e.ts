@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { get } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { createServer } from 'node:net'
@@ -36,7 +36,7 @@ async function freePort(): Promise<number> {
 }
 function start(...args: string[]) {
   const started = spawn(launch.command, [...launch.args, ...args], { stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...launch.env, PATH: process.env.PATH, HOME: root, RUNTIME_DIRECTORY: join(root, 'run') } })
+    env: { ...launch.env, PATH: `${root}:${process.env.PATH}`, HOME: root, RUNTIME_DIRECTORY: join(root, 'run'), NOTIFY_SOCKET: 'recorded' } })
   child = started
   return { child: started, exited: once(started, 'exit'), stderr: text(started.stderr) }
 }
@@ -47,6 +47,7 @@ describe.skipIf(process.platform === 'win32')('arx-web-auth-control process', ()
     for (const name of ['state', 'authority', 'volumes']) await mkdir(join(root, name), { mode: 0o700 })
     const port = await freePort(), path = join(root, 'control.json'), password = join(root, 'password')
     await writeFile(password, 'first-password-1234\n')
+    await writeFile(join(root, 'systemd-notify'), `#!/bin/sh\necho "$*" > '${root}/notified'\n`, { mode: 0o755 })
     await writeFile(path, JSON.stringify({ user: { origin: 'https://arx.example', port }, admin: { origin: 'https://admin.arx.example', port: await freePort() },
       historyPort: await freePort(), stateDirectory: join(root, 'state'), authorityDirectory: join(root, 'authority'), volumeDirectory: join(root, 'volumes'),
       administrator: { username: 'operator', email: 'operator@arx.example' }, identityKey: Buffer.alloc(32, 7).toString('base64'),
@@ -59,10 +60,10 @@ describe.skipIf(process.platform === 'win32')('arx-web-auth-control process', ()
     expect(await start(path, password).exited).toEqual([0, null])
 
     const control = start(path)
-    await vi.waitFor(async () => {
-      const [response] = await once(get({ host: '127.0.0.1', port, path: '/auth/session', headers: { host: 'arx.example' } }), 'response') as [IncomingMessage]
-      expect(await text(response)).toContain('"authenticated":false')
-    }, { timeout: LOADER_SMOKE_TEST_TIMEOUT_MS / 2 })
+    // The program handles SIGTERM from the moment it reports ready.
+    await vi.waitFor(async () => { expect(await readFile(join(root, 'notified'), 'utf8')).toBe('--ready\n') }, { timeout: LOADER_SMOKE_TEST_TIMEOUT_MS / 2 })
+    const [response] = await once(get({ host: '127.0.0.1', port, path: '/auth/session', headers: { host: 'arx.example' } }), 'response') as [IncomingMessage]
+    expect(await text(response)).toContain('"authenticated":false')
     control.child.kill('SIGTERM')
     expect(await control.exited).toEqual([0, null])
     expect(await control.stderr).not.toContain('arx-web-auth-control:')

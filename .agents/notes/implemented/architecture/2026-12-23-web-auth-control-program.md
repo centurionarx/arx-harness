@@ -14,9 +14,13 @@ The [supervisor](2026-12-23-web-auth-supervisor.md) and the [workers](2026-12-22
 
 **The first start is another command.** Only `arx-control-initialize` may create a journal and a database. A normal start with missing data fails. If it could create them, a lost disk would look like a new deployment.
 
-**The unit removes the lock of a killed control.** The journal leaves a lock file behind and refuses to guess whether its owner lives. systemd knows: it starts a unit only after every process of the previous run has ended, and `Conflicts` keeps the first start away from a running control.
+**The unit removes the lock of a killed control.** The journal leaves a lock file behind and refuses to guess whether its owner lives. systemd knows: it starts a unit only after every process of the previous run has ended. The initialization unit refuses to start while control runs. `Conflicts` was not used for this, because it would stop a working deployment on a mistyped command.
 
 **The supervisor follows control.** A new control process does not know the operations of the previous one. A drop-in binds the supervisor to control, so a restart of control ends every worker.
+
+**Control exits when it cannot confirm the end of an operation.** The runtime adapter then refuses all further work, for every user. Only a new control together with a new supervisor has no unknown operation, so the program ends with 1 and systemd replaces both.
+
+**The error log names plugins and error classes, not messages.** A message can hold text of a user or of a provider. A line gives the plugin, the fixed text of the log call and the class of the error.
 
 **The proxy tells clients apart by loopback address.** Control counts login attempts by the peer address of the connection and trusts no header, so that a client cannot choose its own identity. The nginx sample connects from a loopback address that it derives from the client's address.
 
@@ -30,8 +34,8 @@ The [supervisor](2026-12-23-web-auth-supervisor.md) and the [workers](2026-12-22
 
 ## Consequences
 
-- IPv6 clients share one address and therefore one limit of login attempts. Two IPv4 addresses that differ only in the first number share one too.
+- The nginx sample serves IPv4 only. IPv6 clients would share one address, and one of them could then block the login of all others. Two IPv4 addresses that differ only in the first number share one limit.
 - Control and the supervisor run on one machine, because the history server listens on loopback.
 - An open page does not reconnect by itself after a restart of control. It reports that it could not check the session, and a reload continues it.
-- Checked with a real browser in a disposable systemd 255: first password and forced change, invitation by mail, module grants, project, workspace, a command in an isolated worker, a reload during a command, sign-out during a command, a block during a command, refused access to another user's session, a killed control, and a start without the journal.
+- Checked with a real browser in a disposable systemd 255: first password and forced change, invitation by mail, module grants, project, workspace, a command in an isolated worker, a reload during a command, sign-out during a command, a block during a command, refused access to another user's session, a killed control, a killed supervisor, and a start without the journal.
 - CI covers the composition, both programs and the first start. It does not cover the units or a browser.
