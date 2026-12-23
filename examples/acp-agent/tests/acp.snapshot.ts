@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
@@ -117,6 +117,23 @@ writeFileSync(join(ANCESTOR_PROJECT, 'AGENTS.md'), 'Ancestor project snapshot in
 /** Make the cwd marker a symlink to itself, so its probe fails with ELOOP instead of ENOENT. */
 async function prepareUnavailableRootMarkerWorkspace(cwd: string): Promise<void> {
   await symlink('.arx-project', join(cwd, '.arx-project'))
+}
+
+/** Directory above the generated cwd of the skill-root scenario: a git project with its own skill. */
+const ANCESTOR_SKILL_PROJECT = mkdtempSync(join(tmpdir(), 'acp-snap-ancestor-'))
+afterAll(() => {
+  rmSync(ANCESTOR_SKILL_PROJECT, { recursive: true, force: true })
+})
+mkdirSync(join(ANCESTOR_SKILL_PROJECT, '.git'))
+mkdirSync(join(ANCESTOR_SKILL_PROJECT, '.arx', 'skills', 'ancestor-skill'), { recursive: true })
+writeFileSync(
+  join(ANCESTOR_SKILL_PROJECT, '.arx', 'skills', 'ancestor-skill', 'SKILL.md'),
+  '---\nname: ancestor-skill\ndescription: Ancestor project snapshot skill.\n---\n\nAncestor skill body.\n',
+)
+
+/** Make the cwd `.git` a symlink to itself, so its probe fails with ELOOP instead of ENOENT. */
+async function prepareUnavailableGitWorkspace(cwd: string): Promise<void> {
+  await symlink('.git', join(cwd, '.git'))
 }
 
 /**
@@ -389,6 +406,18 @@ const SCENARIOS: Scenario[] = [
     systemPromptSource: 'text-turn',
     toolSchemasSource: 'text-turn',
     prepareWorkspace: prepareEditingCordisSkillWorkspace,
+  },
+  // The cwd `.git` probe fails with ELOOP below a git project that has a skill.
+  // The catalog lists the cwd skill only.
+  {
+    name: 'skill-root-marker-unavailable',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    headerClass: 'skill',
+    prepareWorkspace: prepareUnavailableGitWorkspace,
+    workspaceParent: ANCESTOR_SKILL_PROJECT,
+    posixOnly: true,
   },
   { name: 'lsp-definition', hasModelTurn: true, recorded: false, pinsHeader: true, headerClass: 'lsp', configPath: LSP_CONFIG },
   // web_fetch markdown rendering end to end: the overlay's loopback fixture

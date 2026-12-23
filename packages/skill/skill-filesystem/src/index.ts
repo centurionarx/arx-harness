@@ -239,10 +239,20 @@ export class FileSystemSkillProvider implements SkillProvider {
     return this.disposal
   }
 
+  /**
+   * Resolve the roots to scan. When the project-root search fails, the cwd
+   * stands in for the project root, so a persistent failure cannot withhold
+   * the custom, user, and bundled skills.
+   */
   private async roots(cwd: string | undefined): Promise<SkillRoot[]> {
     const roots: SkillRoot[] = []
     if (this.includeDefaultRoots && cwd !== undefined) {
-      const projectRoot = await findProjectRoot(resolve(cwd), optionalFileSystem(this.ctx))
+      let projectRoot = resolve(cwd)
+      try {
+        projectRoot = await findProjectRoot(projectRoot, optionalFileSystem(this.ctx))
+      } catch (error) {
+        this.ctx.logger.warn(`skill-filesystem: project-root search from ${projectRoot} failed: ${errorMessage(error)}`)
+      }
       roots.push(
         { path: join(projectRoot, '.arx/skills'), source: 'project-arx', rank: PROJECT_ARX_RANK, projectRoot },
         { path: join(projectRoot, '.agents/skills'), source: 'project-agents', rank: PROJECT_AGENTS_RANK, projectRoot },
@@ -1006,6 +1016,11 @@ function findClosingFrontmatter(raw: string, start: number): { start: number; bo
   }
 }
 
+/**
+ * Find the nearest ancestor holding `.git`, or `cwd` without one. A probe that
+ * fails for a reason other than a missing path rejects: the directories above
+ * an unverified marker may belong to a different project.
+ */
 async function findProjectRoot(cwd: string, fs: FileSystem | undefined): Promise<string> {
   let current = cwd
   while (true) {
@@ -1019,35 +1034,13 @@ async function findProjectRoot(cwd: string, fs: FileSystem | undefined): Promise
 }
 
 async function pathExists(path: string, fs: FileSystem | undefined): Promise<boolean> {
-  if (fs !== undefined) {
-    return await pathExistsInFileSystem(path, fs)
-  }
-  return await pathExistsInNode(path)
-}
-
-async function pathExistsInFileSystem(path: string, fs: FileSystem): Promise<boolean> {
-  let target
   try {
-    target = await fs.resolve(path)
-  } catch {
-    // A backend may reject or hide this candidate; continue walking upward.
-    return false
-  }
-  try {
-    return await fs.stat(target) !== undefined
-  } catch {
-    // Transient stat failures make only this git-root candidate unusable.
-    return false
-  }
-}
-
-async function pathExistsInNode(path: string): Promise<boolean> {
-  try {
+    if (fs !== undefined) return await fs.stat(await fs.resolve(path)) !== undefined
     await access(path)
     return true
-  } catch {
-    // Missing host paths are expected while walking toward the filesystem root.
-    return false
+  } catch (error) {
+    if (isAbsentSkillPathError(error)) return false
+    throw error
   }
 }
 

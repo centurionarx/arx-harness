@@ -659,7 +659,7 @@ describe('second review regressions', () => {
     await new Promise(resolve => setTimeout(resolve, 5))
     await fiber.dispose()
     await first
-    await expect(second).rejects.toThrow(/disposed before the queued/)
+    await expect(second).rejects.toThrow(/disposed before it ran the queued/)
   })
 
   it('rejects a write still queued when the registrant disposes', async () => {
