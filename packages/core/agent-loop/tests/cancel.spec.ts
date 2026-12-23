@@ -290,6 +290,62 @@ describe('Agent.cancel()', () => {
     expect(adapter.requests).toHaveLength(1)
   })
 
+  it('stays idle and stops when a message arrives after the program began to stop', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const { agent } = await ctx.agents.create({
+      sessionId: SessionId('late-message'), agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const statuses: string[] = []
+    ctx.on('agent/status', ({ status }) => { statuses.push(status) })
+
+    const stopped = ctx.fiber.dispose()
+    expect(() => { send(agent, 'late') }).toThrow('agent initiator scope is disposed')
+    expect(agent.status).toBe('idle')
+    await stopped
+
+    expect(statuses).toEqual([])
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(0)
+  })
+
+  it('opens no turn for a latched wake whose message was removed', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('must not run')]))
+    const agent = ctx.agentLoop.create(SessionId('removed-latch'), { provider: 'mock', model: 'mock' })
+    const release = Promise.withResolvers<undefined>()
+    const maintenance = agent.runMaintenance(() => release.promise)
+    send(agent, 'removed')
+    agent.inbox.remove(agent.inbox.nextTurn[0]!.id)
+    release.resolve(undefined)
+    await maintenance
+    await agent.whenIdle()
+
+    expect(agent.session.events.some(event => event.type === 'turn/start')).toBe(false)
+  })
+
+  it('stops when a latched wake replays after the program began to stop', async () => {
+    // Each lap begins the stop one microtask later, so that in some laps
+    // maintenance ends between the refusal of wakes and the agent's disposal.
+    for (let lead = 0; lead < 6; lead += 1) {
+      const adapter = new MockAdapter([textResponse('must not run')])
+      const ctx = await harness(adapter)
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('latched-at-stop'), agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      const release = Promise.withResolvers<string>()
+      const maintenance = agent.runMaintenance(() => release.promise)
+      send(agent, 'latched')
+
+      release.resolve('maintained')
+      for (let turn = 0; turn < lead; turn += 1) await Promise.resolve()
+      await ctx.fiber.dispose()
+
+      expect(await maintenance).toBe('maintained')
+      expect(agent.status).toBe('idle')
+      expect(adapter.requests).toHaveLength(0)
+    }
+  })
+
   it.each([
     { name: 'one agent is disposed', stop: async (_ctx: Context, dispose: () => Promise<void>) => { await dispose() } },
     {
