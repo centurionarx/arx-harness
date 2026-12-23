@@ -444,7 +444,7 @@ describe('tool-pwsh-persistent', () => {
   it('handles inferred idle, prompt fallback, shell exit, clipping, and cleanup', async () => {
     const { ctx, owner, stub, fiber } = await setup({
       backendType: 'stub',
-      maxOutputChars: 10,
+      maxOutputChars: 41,
     })
     await call(ctx, owner, 'warm up')
     const session = stub.sessions[0]!
@@ -475,7 +475,8 @@ describe('tool-pwsh-persistent', () => {
     expect(missingStart).toContain('<response clipped>')
 
     session.mode = 'large'
-    expect(text(await call(ctx, owner, 'large'))).toContain('<response clipped>')
+    // 41 characters stay: 21 from the beginning, 20 from the end, and the notice between them.
+    expect(text(await call(ctx, owner, 'large'))).toMatch(/^x{21}<response clipped><NOTE>.*<\/NOTE>\nx{20}$/)
 
     session.mode = 'nonzero'
     expect(text(await call(ctx, owner, 'false'))).toBe('[exit code: 7]')

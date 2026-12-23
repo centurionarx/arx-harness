@@ -204,6 +204,7 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     const large = await execute('large-output', '1..12050 | ForEach-Object { $_ }')
     expect(large.slice(0, 6)).toBe('1\n2\n3\n')
     expect(large).toContain('<response clipped>')
+    expect(large).toMatch(/\n12049\n12050$/)
     expect(large).not.toContain('beginning of this command output was dropped')
 
     const exited = await execute('exit', 'exit')
@@ -234,6 +235,10 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     // Object output is formatted late; the error must still follow it.
     expect(await execute('output-and-error', 'Write-Output first; [pscustomobject]@{ Name = "row" }; throw "boom"'))
       .toMatch(/^first\n[^]*Name[^]*row[^]*boom[^]*\n\[exit code: 1\]$/)
+
+    // Clipping removes the middle of long output, never the error after it.
+    const clipped = await execute('long-output-and-error', '1..5000 | ForEach-Object { "row $_" }; throw "boom"')
+    expect(clipped).toMatch(/^row 1\n[^]*<response clipped>[^]*boom[^]*\n\[exit code: 1\]$/)
 
     // The exit code 0 of an earlier native program does not hide the error.
     expect(await execute('native-then-error', `& '${process.execPath}' -e 0; throw "boom"`))

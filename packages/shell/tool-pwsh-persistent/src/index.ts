@@ -57,11 +57,14 @@ interface PersistentShells {
   reset(owner: Agent, reason: string): Promise<void>
 }
 
+/**
+ * Clip output above the limit in the middle: an error message is at the end of
+ * the output, and the beginning shows what the command did first.
+ */
 function maybeTruncate(content: string, maxOutputChars: number, incomplete = false): string {
-  if (content.length <= maxOutputChars && !incomplete) return content
-  return content.length <= maxOutputChars
-    ? content + TRUNCATED_MESSAGE
-    : content.slice(0, maxOutputChars) + TRUNCATED_MESSAGE
+  if (content.length <= maxOutputChars) return incomplete ? content + TRUNCATED_MESSAGE : content
+  const tail = Math.floor(maxOutputChars / 2)
+  return `${content.slice(0, maxOutputChars - tail)}${TRUNCATED_MESSAGE}\n${content.slice(content.length - tail)}`
 }
 
 function markers(): CommandMarkers {

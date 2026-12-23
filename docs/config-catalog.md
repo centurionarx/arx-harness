@@ -3245,7 +3245,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:487`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:490`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 <a id="arx-aiarx-tool-ralph"></a>
 
