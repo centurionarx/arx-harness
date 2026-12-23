@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
@@ -305,6 +306,18 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([])
     await exit
     expect(errors).toEqual([new Error('confined worker stopped reading its messages')])
+  })
+
+  it('pauses the output after many chunks that cost almost no reading time', async () => {
+    const stdout = new PassThrough()
+    const pause = vi.spyOn(stdout, 'pause')
+    const handle = { stdout, collected: {}, done: new Promise(() => {}), terminate: () => {}, waitForExit: () => Promise.resolve(true) }
+    vi.spyOn(ctx.subprocess, 'spawn').mockReturnValue(handle as unknown as SubprocessHandle)
+    const { worker } = start('')
+    for (let index = 0; index < 100; index += 1) stdout.write('x')
+    await vi.waitFor(() => { expect(pause).toHaveBeenCalled() })
+    await vi.waitFor(() => { expect(stdout.readableLength).toBe(0) })
+    await worker.terminate()
   })
 
   it('leaves the event loop free while a worker floods its output', async () => {

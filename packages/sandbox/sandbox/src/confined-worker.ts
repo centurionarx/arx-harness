@@ -5,7 +5,7 @@
  * its messages stay the same as in a thread of the host.
  *
  * The confined process is not trusted: a program in it can write anything to the shared stdout and stop
- * reading stdin. Output is read as JSON lines with a size limit and at most half of this process's
+ * reading stdin. Output is read as JSON lines with a size limit and in about half of this process's
  * time, unread input has a limit too, and a violation stops the worker with an `error` event. Every message reaches
  * the consumer as `unknown`: the consumer must validate it. The process has the same limits as a
  * confined shell command: the policy governs file writes, not reads, network access, or the start of
@@ -63,6 +63,9 @@ export interface ConfinedWorkerSpec {
 
 /** Reading time after which the host pauses. A pause takes up to 16 ms on Windows, so one after each chunk would slow every message. */
 const READ_SLICE_MS = 4
+
+/** Estimated work of Node for one chunk outside this class, so that a flood of cheap chunks also counts. */
+const CHUNK_MS = 0.05
 
 /** How the relay's lines start; see its `send`. Other lines come from programs that share the child's stdout. */
 const LINE_START = /^arx-relay([+=])(\d{1,4}):/
@@ -162,7 +165,7 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
     stdout?.on('data', (chunk: Buffer) => {
       const begin = performance.now()
       this.read(chunk)
-      readMs += performance.now() - begin
+      readMs += performance.now() - begin + CHUNK_MS
       if (readMs < READ_SLICE_MS) return
       // Wait as long as the reading took: a child that floods its stdout must not occupy this process.
       stdout.pause()
