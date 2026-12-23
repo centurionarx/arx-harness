@@ -9,5 +9,6 @@ Issue relacionada:
 
 - Mudanças:
 - Verificação:
+- Selo do Graphify (se o PR muda código; `refresh.mjs` o imprime):
 
 </details>

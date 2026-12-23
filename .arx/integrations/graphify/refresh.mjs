@@ -13,6 +13,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, wri
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { branchStamp } from './stamp.mjs';
 
 /** Render named-function call edges from scoped live query text, not inferred runtime relationships.
  * @param {Array<{title: string, file: string, text: string}>} queries Live query evidence.
@@ -57,6 +58,17 @@ export function timeoutScale(env = process.env) {
  */
 export function bound(milliseconds, scale) {
   return Math.round(milliseconds * scale);
+}
+
+/** Describe the stamp that the pull request of the current branch needs. A clone that cannot produce one still refreshes.
+ * @param {string} root Repository root.
+ * @returns {string} The line to print after a successful refresh.
+ */
+export function describeStamp(root) {
+  try {
+    const value = branchStamp(root);
+    return value ? 'Graphify stamp for the pull request body: ' + value : 'No Graphify stamp needed: the branch changes no code.';
+  } catch (error) { return 'No Graphify stamp: ' + error.message; }
 }
 
 /** Refresh all artifacts from cwd; publish success only after live counts and required outputs pass.
@@ -135,6 +147,11 @@ export function refresh() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { refresh(); }
+  try {
+    // Read before the extraction, so code committed while it runs is never stamped.
+    const stamp = describeStamp(process.cwd());
+    refresh();
+    console.log(stamp);
+  }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }

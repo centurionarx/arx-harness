@@ -4,7 +4,7 @@ arx Harness is a plugin-based agent harness on vendored Cordis: **everything is 
 
 ## Mandatory Graphify lifecycle
 
-Before every task, read the [Graphify artifacts](docs/cookbook/project-analysis-integrations.md#mandatory-task-lifecycle), including JSON, report, diagrams, and HTML. Before each top-level task’s final response, run `node .arx/integrations/graphify/refresh.mjs`, including read-only tasks; wait for delegates first. Never claim freshness or completion after a failed refresh.
+Before every task, read the [Graphify artifacts](docs/cookbook/project-analysis-integrations.md#mandatory-task-lifecycle), including JSON, report, diagrams, and HTML. Before each top-level task’s final response, run `node .arx/integrations/graphify/refresh.mjs`, including read-only tasks; wait for delegates first. Never claim freshness or completion after a failed refresh. A pull request that changes code carries the stamp the refresh prints.
 
 ## Repository layout
 
