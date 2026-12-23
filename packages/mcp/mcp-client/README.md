@@ -39,8 +39,8 @@ The model sees `mcp__github__create_issue`, `mcp__web__search`, … — the same
 | `args` | stdio | no | Arguments passed to the command |
 | `env` | stdio | no | Extra env vars merged on top of scrubbed ambient env |
 | `cwd` | stdio | no | Working directory for the child process |
-| `maxMessageBytes` | stdio | no | Largest protocol message accepted from the server, in bytes (default 67108864); a larger one closes the connection |
-| `url` | http | yes | MCP server URL; a redirect is followed only within its origin or from `http` to `https` on the default ports |
+| `maxMessageBytes` | stdio | no | Most bytes buffered from the server at once, which bounds one protocol message (default 67108864); exceeding it logs the reason and closes the connection |
+| `url` | http | yes | MCP server URL; name the final address, because a redirect to another origin fails and a 301, 302, or 303 answer to a request that carries a message fails too |
 | `headers` | http | no | Extra headers (e.g. auth tokens) |
 | `toolCallTimeoutMs` | both | no | Timeout per `callTool` invocation (default 60000) |
 | `failOnStartupError` | both | no | Reject plugin activation when initial connection or tool synchronization fails (default `false`) |

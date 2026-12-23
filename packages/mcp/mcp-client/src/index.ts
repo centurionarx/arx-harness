@@ -65,7 +65,10 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
-  /** Largest protocol message accepted from the server, in bytes; a larger one closes the connection. Omission uses 64 MiB. */
+  /**
+   * Most bytes buffered from the server at once, which bounds one protocol
+   * message; exceeding it closes the connection. Omission uses 64 MiB.
+   */
   maxMessageBytes?: number
   /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number

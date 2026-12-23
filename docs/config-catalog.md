@@ -1674,7 +1674,10 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
-  /** Largest protocol message accepted from the server, in bytes; a larger one closes the connection. Omission uses 64 MiB. */
+  /**
+   * Most bytes buffered from the server at once, which bounds one protocol
+   * message; exceeding it closes the connection. Omission uses 64 MiB.
+   */
   maxMessageBytes?: number
   /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number
@@ -1719,7 +1722,7 @@ export interface ReconnectConfig {
 }
 ```
 
-Source: [`packages/mcp/mcp-client/src/index.ts:101`](../packages/mcp/mcp-client/src/index.ts)
+Source: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
 
 <a id="arx-aiarx-message-feedback"></a>
 

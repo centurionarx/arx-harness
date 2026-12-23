@@ -34,6 +34,7 @@ const { mockConnect, mockClose, mockListTools, mockCallTool, mockSetNotification
   })
   class MockClient {
     onclose: (() => void) | undefined
+    onerror: ((error: Error) => void) | undefined
     connect = mockConnect
     close = mockClose
     request = mockRequest
@@ -168,6 +169,18 @@ describe('reconnect supervisor', () => {
     instances[0]!.onclose?.()
     await sleep(30)
     expect(instances).toHaveLength(2)
+  })
+
+  it('logs a stdio transport error of the live generation only', async () => {
+    const { warns } = captureLogs(ctx)
+    await apply(ctx, stdioConfig({ initialDelayMs: 5, maxDelayMs: 40, maxAttempts: 5 }))
+    instances[0]!.onerror?.(new Error('message too large'))
+    expect(warns).toEqual([expect.stringContaining('transport error: message too large')])
+
+    instances[0]!.onclose?.()
+    await vi.waitFor(() => { expect(instances).toHaveLength(2) })
+    instances[0]!.onerror?.(new Error('late error'))
+    expect(warns.some(line => line.includes('late error'))).toBe(false)
   })
 
   it('stops at the failure cap, unregisters the tools, and reports final failure', async () => {

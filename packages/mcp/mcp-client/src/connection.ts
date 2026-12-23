@@ -252,6 +252,14 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       // established generation can transition down directly from this signal.
       if (attemptSettled) generationDown(generation)
     }
+    // The SDK reports why it drops a stdio connection, such as a message above
+    // `maxMessageBytes`, only here. Streamable HTTP recovers its own streams and
+    // reports failures per request, so its routine stream ends stay out of the log.
+    if (config.transport === 'stdio') {
+      generation.onerror = (error) => {
+        if (isCurrent(generation)) ctx.logger.warn(`${label}: transport error: ${error.message}`)
+      }
+    }
     // Registered before connect so a list change during the initial sync is
     // queued behind it rather than dropped.
     generation.setNotificationHandler(

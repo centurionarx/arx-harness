@@ -38,7 +38,7 @@ describe('stdio message limit', () => {
   }
 
   it('accepts by default a message that exceeds the 10 MiB default of the SDK', async () => {
-    expect(await firstEvent(11 * MIB)).toBe('large')
+    expect(await firstEvent(10 * MIB)).toBe('large')
   })
 
   it('rejects a message above the configured limit', async () => {
