@@ -8,7 +8,7 @@ A Settings composition occupies `settings.github.repository` and declares the op
 
 Selecting a workspace or remounting its selected entry reads repository identity and status. Refresh explicitly repeats the read. Prepared and Modified can both contain the same path; each opens its own comparison side. New opens the untracked comparison. Conflicts and submodules have disabled comparison controls. The native HTML dialog opens with showModal: the browser makes the background inert. A dialog-local unmodified Tab handler wraps only the first/last owned controls and directs initial content focus to a control; interior and Ctrl/Meta/Alt-modified navigation remain native. Opening focuses comparison content; Close or Escape cancels its read and restores the source file button, while collapsing or unmounting closes the dialog. Patch text, including newlines, is escaped React text, never HTML or tool-event content. Binary files show a notice. Remote failures remain retryable; non-repositories have their own state.
 
-Workspace changes, modal closure, unmount, reconnect and disposal abort pending requests. Late replies cannot replace the new selection. Reconnect clears stale facts and requires an explicit refresh; there is no polling, watcher, Git write, authentication or clone operation. Slot declaration injection and locale effects follow plugin HMR lifetimes.
+Workspace changes, modal closure, unmount, reconnect and disposal abort pending requests. Late replies cannot replace the new selection. Reconnect clears the facts of the selected workspace and requires an explicit refresh; there is no polling, watcher, Git write, authentication or clone operation. Slot declaration injection and locale effects follow plugin HMR lifetimes.
 
 ## Model Experience
 
