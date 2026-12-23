@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { bound, renderIntegrations, timeoutScale } from './refresh.mjs';
+import { beginExtraction, bound, changedSince, renderIntegrations, timeoutScale } from './refresh.mjs';
 
 const entry = fileURLToPath(new URL('./refresh.mjs', import.meta.url));
 const root = resolve(dirname(entry), '../../..');
@@ -57,6 +57,9 @@ test('extract precedes offline clustering and live smoke, with HTML enabled', ()
   assert(!source.includes('--no-viz'));
   assert(source.indexOf("remove('last-refresh.json')") < extract);
   assert(source.indexOf("writeFileSync(resolve(out, 'last-refresh.json')") > smoke);
+  assert(source.includes("    requireSettledFiles();\n    writeFileSync(resolve(out, 'last-refresh.json')"));
+  const settledAfterExtract = source.indexOf('requireSettledFiles();', extract);
+  assert(settledAfterExtract > extract && settledAfterExtract < cluster);
 });
 
 test('the timeout scale defaults to 1, accepts decimals from 1 to 10, and yields whole-millisecond bounds', () => {
@@ -120,6 +123,63 @@ test('a subprocess spawn error cannot publish success', { skip: process.platform
   const python = resolve(cwd, 'not-executable');
   writeFileSync(python, '', { mode: 0o600 });
   assert.match(launch(cwd, python), /Graphify command failed:.*error=.*EACCES/);
+});
+
+test('files modified since the extraction started are listed, and deleted ones are not', t => {
+  const cwd = temporary(t);
+  const manifest = resolve(cwd, 'manifest.json');
+  writeFileSync(manifest, JSON.stringify({ 'old.ts': {}, 'edited.ts': {}, 'deleted.ts': {} }));
+  for (const [file, seconds] of [['old.ts', 1000], ['edited.ts', 2000]]) {
+    writeFileSync(resolve(cwd, file), '');
+    utimesSync(resolve(cwd, file), seconds, seconds);
+  }
+  assert.deepEqual(changedSince(cwd, manifest, 1_500_000), ['edited.ts']);
+});
+
+test('an extraction reads every existing file again when the previous start is unknown', t => {
+  const cwd = temporary(t);
+  const out = resolve(cwd, '.artifacts/graphify');
+  const manifest = resolve(out, 'manifest.json');
+  const entries = JSON.stringify({ 'old.ts': {}, 'deleted.ts': {} });
+  writeFileSync(resolve(cwd, 'old.ts'), '');
+  utimesSync(resolve(cwd, 'old.ts'), 1000, 1000);
+  writeFileSync(manifest, entries);
+  beginExtraction(cwd, out);
+  assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')), { 'deleted.ts': {} });
+  writeFileSync(manifest, entries);
+  beginExtraction(cwd, out);
+  assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')), JSON.parse(entries));
+});
+
+const python = resolve(root, '.cache/graphify-venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+for (const recorded of [true, false]) test('a function added while an extraction ran appears after the next one, ' + (recorded ? 'with' : 'without') + ' a recorded start', { skip: !existsSync(python) && 'requires the Graphify environment' }, t => {
+  const cwd = temporary(t);
+  const out = resolve(cwd, '.artifacts/graphify');
+  const file = resolve(cwd, 'module.ts');
+  const extract = () => {
+    const result = spawnSync(python, ['-m', 'graphify', 'extract', '.', '--code-only'],
+      { cwd, env: { ...process.env, GRAPHIFY_OUT: out, GRAPHIFY_QUERY_LOG_DISABLE: '1' }, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(result.status, 0, result.stderr);
+    return readFileSync(resolve(out, 'graph.json'), 'utf8');
+  };
+  writeFileSync(file, 'export function before() { return 1 }\n');
+  const startedAt = beginExtraction(cwd, out);
+  assert.match(extract(), /"before\(\)"/);
+
+  // An edit between Graphify's read of a file and its manifest write leaves exactly this state: the new hash is
+  // recorded and the graph has the old content.
+  writeFileSync(file, 'export function before() { return 1 }\nexport function added() { return before() }\n');
+  const graph = readFileSync(resolve(out, 'graph.json'));
+  const cluster = readFileSync(resolve(out, '.graphify_analysis.json'));
+  extract();
+  writeFileSync(resolve(out, 'graph.json'), graph);
+  writeFileSync(resolve(out, '.graphify_analysis.json'), cluster);
+  assert.doesNotMatch(extract(), /"added\(\)"/);
+
+  assert.deepEqual(changedSince(cwd, resolve(out, 'manifest.json'), startedAt), ['module.ts']);
+  if (!recorded) unlinkSync(resolve(out, 'extraction-started'));
+  beginExtraction(cwd, out);
+  assert.match(extract(), /"added\(\)"/);
 });
 
 test('an existing lock refuses writes and retains the other owner lock', t => {
