@@ -21,6 +21,7 @@ export type {
   HostConnectionHandle,
   HostConnectionRpc,
 } from './rpc.ts'
+export type { AccessNotice } from './launch-access.ts'
 export { HostConnectionService } from './rpc-host.ts'
 
 export { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
@@ -63,7 +64,7 @@ export interface ConnectionConfig {
   trustedHosts?: string[]
   /**
    * Native auth routes never dispatch to the shared operator host. Local
-   * mode authenticates no request and therefore requires a `127.0.0.1` web
+   * mode has no accounts and no TLS and therefore requires a `127.0.0.1` web
    * server bind; the plugin load fails on any other bind.
    */
   accessMode?: 'local' | 'authenticated'
@@ -163,14 +164,14 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   const accessMode = config?.accessMode ?? 'local'
   if (accessMode === 'local' && ctx.webServer.host !== '127.0.0.1') {
     throw new Error(
-      'client-connection: accessMode local serves /api without authentication and requires a 127.0.0.1 web server bind, '
+      'client-connection: accessMode local has no accounts or TLS and requires a 127.0.0.1 web server bind, '
       + `but the web server binds ${ctx.webServer.host}; bind 127.0.0.1 or set accessMode: authenticated `
       + '(see the access and security guide, docs/user/guide/security.md)',
     )
   }
   const authenticated = accessMode === 'authenticated' ? new AuthenticatedGateway(ctx) : undefined
-  const access = authenticated === undefined ? launchAccessOf(ctx) : undefined
-  const connection = new HostConnectionService(ctx, trustedHosts, authenticated, access)
+  const access = launchAccessOf(ctx)
+  const connection = new HostConnectionService(ctx, trustedHosts, authenticated ?? access)
   if (authenticated !== undefined) {
     ctx.effect(() => () => authenticated.close(), 'client-connection: authenticated gateway')
   }
@@ -210,7 +211,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
     },
   }
   ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
-  if (access !== undefined) {
+  if (authenticated === undefined) {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path: ACCESS_PATH,
@@ -220,7 +221,9 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
           res.end('forbidden')
           return
         }
-        await bridge(req, res, access, MAX_REDEMPTION_BODY_BYTES)
+        await bridge(req, res, {
+          fetch: request => access.fetch(request, (notice) => { ctx.emit('connection/access', notice) }),
+        }, MAX_REDEMPTION_BODY_BYTES)
       },
     }), `client-connection: ${ACCESS_PATH} route`)
   }
@@ -248,6 +251,10 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
         handler: (req, socket, head) => {
           if (!isTrustedApiRequest(req, trustedHosts)) {
             rejectWebSocketUpgrade(socket)
+            return
+          }
+          if (!access.admits(req.headers)) {
+            rejectWebSocketUpgrade(socket, 401)
             return
           }
           return handle(req, socket, head)

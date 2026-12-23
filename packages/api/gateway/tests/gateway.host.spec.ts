@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { Context, Service, symbols } from '@arx-ai/cordis'
 import { z } from 'zod'
 import { apply as applyConnection, inject as connectionInject } from '@arx-ai/arx-client-connection'
+import { launchAccessOf } from '@arx-ai/arx-client-connection/src/launch-access.ts'
 import type { WebServer, WebRoute } from '@arx-ai/arx-host-webserver'
 import {
   bindTypertRemote,
@@ -1118,11 +1119,17 @@ describe('TypertGatewayService', () => {
     const apiRoute = routes.find(route => route.path === '/api')
     expect(apiRoute).toBeDefined()
     const server = await serveRoute(apiRoute!)
+    const access = launchAccessOf(ctx)
+    const headers = {
+      'content-type': 'application/json',
+      cookie: access.setCookie({ host: new URL(server.origin).host }).split(';')[0]!,
+      'x-arx-access': access.key,
+    }
 
     try {
       const response = await fetch(`${server.origin}/api/goals/create`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers,
         body: JSON.stringify({
           type: 'client-request',
           rpcId: 'rpc-http',
@@ -1142,7 +1149,7 @@ describe('TypertGatewayService', () => {
 
       const invalid = await fetch(`${server.origin}/api/goals/create`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers,
         body: JSON.stringify({
           type: 'client-request',
           rpcId: 'rpc-invalid',
@@ -1166,7 +1173,7 @@ describe('TypertGatewayService', () => {
       strictActive = false
       const withdrawn = await fetch(`${server.origin}/api/goals/create`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers,
         body: JSON.stringify({
           type: 'client-request',
           rpcId: 'rpc-withdrawn',
@@ -1186,7 +1193,7 @@ describe('TypertGatewayService', () => {
       })
       expect(JSON.stringify(withdrawnBody)).toContain('strict definition was withdrawn')
 
-      const unclaimed = await fetch(`${server.origin}/api/legacy/list`, { method: 'POST' })
+      const unclaimed = await fetch(`${server.origin}/api/legacy/list`, { method: 'POST', headers })
       expect(unclaimed.status).toBe(404)
     } finally {
       await server.close()

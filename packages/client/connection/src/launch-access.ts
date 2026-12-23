@@ -8,9 +8,9 @@
  */
 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import type { IncomingHttpHeaders } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http'
 import type { Context } from '@arx-ai/cordis'
-import { ACCESS_HEADER, ACCESS_SUBPROTOCOL } from './api-path.ts'
+import { ACCESS_HEADER, ACCESS_SUBPROTOCOL, type Redemption } from './api-path.ts'
 import { parseAuthority, requestHeader } from './api-request-trust.ts'
 
 /** Largest accepted redemption body; a valid one is under 100 bytes. */
@@ -19,8 +19,22 @@ export const MAX_REDEMPTION_BODY_BYTES = 1024
 /** The process ends the credential; this only keeps it across a browser restart. */
 const COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 
-/** Outcome of presenting one link code. `spent` means this launch issued it and it was already redeemed. */
-export type Redemption = 'granted' | 'spent' | 'unknown'
+/** Shortest time between two links shown on request, so a client without access cannot flood the terminal. */
+const SHOW_LINK_INTERVAL_MS = 10_000
+
+declare module '@arx-ai/cordis' {
+  interface Events {
+    /**
+     * Local browser access changed or was asked for; the surface that owns the operator's terminal reports it.
+     * @param notice - `granted` after a browser redeemed a link code; `link-requested` when a browser without access asks to show the link.
+     * @mode emit
+     */
+    'connection/access'(notice: AccessNotice): void
+  }
+}
+
+/** What happened to local browser access. It never carries the code, the cookie, or the page key. */
+export type AccessNotice = 'granted' | 'link-requested'
 
 /** 256 random bits in an alphabet valid in a URL fragment, a cookie value, and a subprotocol name. */
 function secret(): string {
@@ -66,6 +80,7 @@ export class LaunchAccess {
   private readonly cookie = secret()
   private readonly spent = new Set<string>()
   private live: string | undefined
+  private nextShow = 0
 
   /**
    * Read the link code that has not been redeemed yet, issuing one when none is outstanding.
@@ -105,15 +120,36 @@ export class LaunchAccess {
    * @returns true when the cookie and the page key belong to this launch.
    */
   admits(headers: IncomingHttpHeaders | Headers): boolean {
-    return cookieValues(headers).some(value => matches(value, this.cookie)) && matches(pageKey(headers), this.key)
+    return this.hasCookie(headers) && matches(pageKey(headers), this.key)
+  }
+
+  private hasCookie(headers: IncomingHttpHeaders | Headers): boolean {
+    return cookieValues(headers).some(value => matches(value, this.cookie))
+  }
+
+  /**
+   * Decide one HTTP request before its body is read. A download is an ordinary
+   * link and cannot carry the page key, so GET and HEAD need only the cookie.
+   * They change nothing, a download also names an unguessable session id, and
+   * they are refused when the browser reports that another port started them.
+   * @param request - incoming HTTP request.
+   * @returns a 401 response, or undefined when the request may proceed.
+   */
+  refusal(request: Pick<IncomingMessage, 'method' | 'headers'>): Response | undefined {
+    const { method, headers } = request
+    const admitted = method === 'GET' || method === 'HEAD'
+      ? this.hasCookie(headers) && requestHeader(headers, 'sec-fetch-site') !== 'same-site'
+      : this.admits(headers)
+    return admitted ? undefined : new Response('access required', { status: 401 })
   }
 
   /**
    * Serve the exchange endpoint. Codes and keys never enter an error body.
-   * @param request - POST with `{ code }` to redeem, or GET to check current access.
-   * @returns 200 with the page key and cookie, 204 when access is current, or a refusal.
+   * @param request - POST with `{ code }` to redeem or `{ show: true }` to ask for a link in the terminal, or GET to check current access.
+   * @param notify - reports a grant or an accepted link request.
+   * @returns 200 with the page key and cookie, 202 when the link is shown, 204 when access is current, or a refusal.
    */
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, notify: (notice: AccessNotice) => void): Promise<Response> {
     const headers = { 'cache-control': 'no-store' }
     if (request.method === 'GET') return new Response(null, { status: this.admits(request.headers) ? 204 : 401, headers })
     if (request.method !== 'POST') return new Response(null, { status: 405, headers })
@@ -124,10 +160,18 @@ export class LaunchAccess {
       // Only JSON parsing can reject here: the bridge has already buffered the body.
       return new Response(null, { status: 400, headers })
     }
-    const code = (body as { code?: unknown } | null)?.code
+    const { code, show } = (body ?? {}) as { code?: unknown; show?: unknown }
+    if (show === true) {
+      const now = Date.now()
+      if (now < this.nextShow) return new Response(null, { status: 429, headers })
+      this.nextShow = now + SHOW_LINK_INTERVAL_MS
+      notify('link-requested')
+      return new Response(null, { status: 202, headers })
+    }
     if (typeof code !== 'string') return new Response(null, { status: 400, headers })
     const outcome = this.redeem(code)
     if (outcome !== 'granted') return new Response(null, { status: outcome === 'spent' ? 410 : 401, headers })
+    notify('granted')
     return Response.json({ key: this.key }, { headers: { ...headers, 'set-cookie': this.setCookie(request.headers) } })
   }
 }

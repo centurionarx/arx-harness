@@ -4,14 +4,15 @@ import { Context } from '@arx-ai/cordis'
 import WebSocket from 'ws'
 import type { ApiProxy } from '@arx-ai/arx-host-apiproxy/api'
 import WebServer from '@arx-ai/arx-host-webserver'
-import { afterEach, describe, expect, it } from 'vitest'
-import { ACCESS_HEADER, ACCESS_PATH, ACCESS_SUBPROTOCOL, MUX_EVENTS_PATH } from '../src/api-path.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ACCESS_HEADER, ACCESS_PATH, ACCESS_SUBPROTOCOL, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from '../src/api-path.ts'
 import * as Connection from '../src/index.ts'
 import { LaunchAccess } from '../src/launch-access.ts'
 
 let ctx: Context | undefined
 
 afterEach(async () => {
+  vi.useRealTimers()
   await ctx?.fiber.dispose()
   ctx = undefined
 })
@@ -21,7 +22,7 @@ async function serve(): Promise<{ origin: string; code: () => string; reload: ()
   const root = new Context()
   ctx = root
   await root.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-  // The downlinks open and stay silent: these tests cover only their handshake.
+  // The downlinks open and stay silent: these tests decide only who may open them.
   const idle = async function* (_request: unknown, signal: AbortSignal): AsyncGenerator<never> {
     await once(signal, 'abort')
   }
@@ -75,8 +76,12 @@ describe('launch access endpoint', () => {
     expect(await check({})).toBe(401)
 
     // A second presentation is distinguishable from a code of another launch.
-    expect((await redeem(origin, JSON.stringify({ code: link }))).status).toBe(410)
-    expect((await redeem(origin, JSON.stringify({ code: 'never-issued' }))).status).toBe(401)
+    // Neither answer repeats the presented code.
+    for (const [presented, status] of [[link, 410], ['never-issued', 401]] as const) {
+      const refused = await redeem(origin, JSON.stringify({ code: presented }))
+      expect(refused.status).toBe(status)
+      expect(await refused.text()).toBe('')
+    }
     expect(same(code(), link)).toBe(false)
     expect((await redeem(origin, JSON.stringify({ code: code() }))).status).toBe(200)
   })
@@ -103,13 +108,93 @@ describe('launch access endpoint', () => {
     await reload()
     expect(await check()).toBe(204)
   })
+})
 
-  it('selects the protocol name on a WebSocket handshake, never the key offered behind it', async () => {
-    const { origin } = await serve()
-    const socket = new WebSocket(origin.replace('http', 'ws') + MUX_EVENTS_PATH, [ACCESS_SUBPROTOCOL, 'offered-key'])
+describe('launch access requirement', () => {
+  /** Redeem one code and return the two halves as request headers. */
+  async function grant(origin: string, code: string): Promise<{ cookie: string; key: string }> {
+    const response = await redeem(origin, JSON.stringify({ code }))
+    const { key } = await response.json() as { key: string }
+    return { cookie: response.headers.get('set-cookie')!.split(';')[0]!, key }
+  }
+
+  it('serves shared and dedicated channels only to a request with both halves', async () => {
+    const { origin, code } = await serve()
+    const calls: string[] = []
+    ctx!.connection.rpc.handle('/probe', async (endpoint) => {
+      calls.push(endpoint)
+      return { ok: true, value: null }
+    }, { authority: 'loopback' })
+    ctx!.connection.rpc.intercept('/api', endpoint => endpoint === 'probe/run', async (endpoint) => {
+      calls.push(endpoint)
+      return { ok: true, value: null }
+    }, { authority: 'loopback' })
+    const { cookie, key } = await grant(origin, code())
+    const status = async (path: string, method: string, headers: Record<string, string>): Promise<number> =>
+      (await fetch(origin + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ type: 'client-request', rpcId: 'rpc-1', method, payload: {} }),
+      })).status
+    for (const [path, method] of [['/probe/run', 'run'], ['/api/probe/run', 'probe/run'], ['/api/respond', 'respond']] as const) {
+      for (const headers of [{}, { cookie }, { [ACCESS_HEADER]: key }, { cookie, [ACCESS_HEADER]: 'wrong' }]) {
+        expect(await status(path, method, headers)).toBe(401)
+      }
+    }
+    expect(calls).toEqual([])
+    expect(await status('/probe/run', 'run', { cookie, [ACCESS_HEADER]: key })).toBe(200)
+    expect(await status('/api/probe/run', 'probe/run', { cookie, [ACCESS_HEADER]: key })).toBe(200)
+    expect(calls).toEqual(['run', 'probe/run'])
+  })
+
+  it('lets a download link through with the cookie, unless another port started it', async () => {
+    const { origin, code } = await serve()
+    const { cookie, key } = await grant(origin, code())
+    const get = async (headers: Record<string, string>, method = 'GET'): Promise<number> =>
+      (await fetch(`${origin}/api/session.export`, { method, headers })).status
+    // 400 is the export's own answer to a missing session id, so the request passed.
+    expect(await get({ cookie, 'sec-fetch-site': 'same-origin' })).toBe(400)
+    expect(await get({ cookie, 'sec-fetch-site': 'none' }, 'HEAD')).toBe(400)
+    expect(await get({ cookie, 'sec-fetch-site': 'same-site' })).toBe(401)
+    expect(await get({ [ACCESS_HEADER]: key })).toBe(401)
+    expect(await get({})).toBe(401)
+  })
+
+  it.each([MUX_EVENTS_PATH, HOST_EVENTS_PATH])('opens %s only with both halves and never repeats the key', async (path) => {
+    const { origin, code } = await serve()
+    const { cookie, key } = await grant(origin, code())
+    const url = origin.replace('http', 'ws') + path
+    const refused = async (protocols: string[], headers: Record<string, string>): Promise<number | undefined> => {
+      const socket = new WebSocket(url, protocols, { headers })
+      socket.on('error', () => {})
+      const [, response] = await once(socket, 'unexpected-response') as [unknown, { statusCode?: number }]
+      return response.statusCode
+    }
+    expect(await refused([], {})).toBe(401)
+    expect(await refused([], { cookie })).toBe(401)
+    expect(await refused([ACCESS_SUBPROTOCOL, key], {})).toBe(401)
+
+    const socket = new WebSocket(url, [ACCESS_SUBPROTOCOL, key], { headers: { cookie } })
     await once(socket, 'open')
-    expect(socket.protocol).toBe(ACCESS_SUBPROTOCOL)
+    expect(same(socket.protocol, ACCESS_SUBPROTOCOL)).toBe(true)
     socket.terminate()
+  })
+
+  it('reports grants and link requests without credentials, and limits the requests', async () => {
+    const { origin, code } = await serve()
+    const notices: string[] = []
+    ctx!.on('connection/access', (notice) => { notices.push(notice) })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const show = (): Promise<Response> => redeem(origin, JSON.stringify({ show: true }))
+    const shown = await show()
+    expect([shown.status, await shown.text()]).toEqual([202, ''])
+    expect((await show()).status).toBe(429)
+    vi.setSystemTime(Date.now() + 10_000)
+    expect((await show()).status).toBe(202)
+    await redeem(origin, JSON.stringify({ code: 'never-issued' }))
+    expect(notices).toEqual(['link-requested', 'link-requested'])
+    await redeem(origin, JSON.stringify({ code: code() }))
+    expect(notices).toEqual(['link-requested', 'link-requested', 'granted'])
   })
 })
 

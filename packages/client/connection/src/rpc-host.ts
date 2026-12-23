@@ -1,5 +1,6 @@
 /** Host registry and HTTP adapter for generic Connection RPC channels. */
 
+import type { IncomingMessage } from 'node:http'
 import { Context, Service } from '@arx-ai/cordis'
 import type { WebRoute } from '@arx-ai/arx-host-webserver'
 import {
@@ -14,7 +15,7 @@ import {
 import { bridge, type FetchHandler } from './http-bridge.ts'
 import { isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
-import type { LaunchAccess } from './launch-access.ts'
+import { LaunchAccess } from './launch-access.ts'
 import type {
   ConnectionRpcEndpointMatcher,
   ConnectionRpcHandler,
@@ -48,17 +49,20 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Provide the Host half over the active HTTP server.
    * @param ctx - owning Connection plugin context.
    * @param trustedHosts - deployment authorities accepted by trusted-host channels.
-   * @param authenticated - account carrier replacing every local handler.
-   * @param access - per-launch credential of the local composition.
+   * @param gate - what admits a request: the account carrier replacing every local handler, or the per-launch
+   * credential of the local composition. It is required, so no channel can be served without one.
    */
-  constructor(ctx: Context, private readonly trustedHosts: readonly string[], private readonly authenticated?: FetchHandler,
-    private readonly access?: LaunchAccess) {
+  constructor(ctx: Context, private readonly trustedHosts: readonly string[], private readonly gate: FetchHandler | LaunchAccess) {
     super(ctx, 'connection')
+  }
+
+  private get authenticated(): FetchHandler | undefined {
+    return this.gate instanceof LaunchAccess ? undefined : this.gate
   }
 
   /** @inheritdoc */
   accessCode(): string | undefined {
-    return this.access?.code()
+    return this.gate instanceof LaunchAccess ? this.gate.code() : undefined
   }
 
   /** Generic channel registry scoped to the Context reading this service. */
@@ -81,10 +85,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
     channel: '/api',
     fallback: FetchHandler,
   ): FetchHandler {
-    const authenticated = this.authenticated
-    const acceptRequest = authenticated?.acceptRequest?.bind(authenticated)
     return {
-      ...(acceptRequest === undefined ? {} : { acceptRequest }),
+      acceptRequest: request => this.acceptRequest(request),
       fetch: (request) => {
         if (this.authenticated !== undefined) return this.authenticated.fetch(request)
         const endpoint = endpointFromPath(channel, new URL(request.url).pathname)
@@ -100,6 +102,11 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
   }
 
+  /** Refuse a request before its body is read: by account when authenticated, by launch credential otherwise. */
+  private async acceptRequest(request: IncomingMessage): Promise<Response | undefined> {
+    return this.gate instanceof LaunchAccess ? this.gate.refusal(request) : this.gate.acceptRequest?.(request)
+  }
+
   private register(
     owner: Context,
     channel: string,
@@ -108,7 +115,10 @@ export class HostConnectionService extends Service implements HostConnectionHand
   ): () => Promise<void> {
     assertChannel(channel)
     const trustedHosts = options.authority === 'loopback' ? [] : this.trustedHosts
-    const fetchHandler = rpcFetchHandler(channel, handler)
+    const fetchHandler: FetchHandler = {
+      ...rpcFetchHandler(channel, handler),
+      acceptRequest: request => this.acceptRequest(request),
+    }
     const route: WebRoute = {
       kind: 'prefix',
       path: channel,

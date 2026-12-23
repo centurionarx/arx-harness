@@ -28,3 +28,6 @@ export const ACCESS_HEADER = 'x-arx-access'
  * response never repeats the key.
  */
 export const ACCESS_SUBPROTOCOL = 'arx.access'
+
+/** Outcome of presenting one link code. `spent` means this launch issued it and it was already redeemed. */
+export type Redemption = 'granted' | 'spent' | 'unknown'
