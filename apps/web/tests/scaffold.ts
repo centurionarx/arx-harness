@@ -65,6 +65,7 @@ import JsonlSessionPersistence from '@arx-ai/arx-session-persistence-jsonl'
 import type {} from '@arx-ai/arx-host-webserver'
 import type {} from '@arx-ai/arx-agent'
 import { provideCmdline } from '@arx-ai/arx-cmdline'
+import { normalizeClockDates } from './clock-dates.ts'
 import { REPO_ROOT, requireDist } from './support.ts'
 
 // Host-side web e2e cannot import a browser package: doing so would pull that
@@ -970,6 +971,12 @@ async function persistSeedSession(
 }
 
 /**
+ * When this test file started. Vitest evaluates this module once per test file,
+ * before the file builds any fixture, so no message a test records is older.
+ */
+const FILE_STARTED = new Date()
+
+/**
  * Normalize an aria snapshot: uuid, cwd, workspace-basename, duration,
  * decode-throughput, and path-sensitive compaction estimates collapse to
  * stable tokens.
@@ -984,7 +991,7 @@ function normalizeAria(snapshot: string, workspaceCwd: string): string {
   // The session heading renders the workspace's basename, not the full
   // path, so both spellings must collapse to the token.
   const base = workspaceCwd.split('/').pop()!
-  return snapshot
+  return normalizeClockDates(snapshot
     .split(workspaceCwd).join('{{cwd}}')
     .split(base).join('{{workspace}}')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '{{uuid}}')
@@ -999,11 +1006,11 @@ function normalizeAria(snapshot: string, workspaceCwd: string): string {
     // Seeded compaction prices realized file paths, whose length differs
     // between local worktrees and CI scratch directories.
     .replace(/(Compacted \d+ history items \(~)\d+( tokens\))/g, '$1{{tokens}}$2')
-    // Session summaries and Message IconActions clocks cross calendar
-    // boundaries; collapse every shape so goldens stay stable across them.
+    // Session summaries and Message IconActions clocks; the date a message
+    // clock carries is normalizeClockDates' concern.
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '{{timestamp}}')
     .replace(/(?<!\d)\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*[AP]M)?(?!\d)/gi, '{{clock}}')
-    .replace(/(?<!\d)\d{2}:\d{2}(?!\d)/g, '{{clock}}')
+    .replace(/(?<!\d)\d{2}:\d{2}(?!\d)/g, '{{clock}}'), FILE_STARTED, new Date())
 }
 
 /**
