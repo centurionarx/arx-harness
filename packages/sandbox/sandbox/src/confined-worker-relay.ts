@@ -8,6 +8,7 @@
  * @module @arx-ai/arx-sandbox/confined-worker-relay
  */
 
+import { write } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { Worker } from 'node:worker_threads'
 import type { ResourceLimits } from 'node:worker_threads'
@@ -51,6 +52,8 @@ const MAX_QUEUED_BYTES = 256 * 1024 * 1024
 /** Approximate memory of one queued line besides its bytes, so that many short lines count too. */
 const QUEUED_LINE_BYTES = 256
 
+const STDOUT = 1
+
 /** Lines in order. Those before {@link nextLine} are written: removing each one from a long array takes quadratic time. */
 let lines: Buffer[] = []
 let nextLine = 0
@@ -59,6 +62,20 @@ let writing = false
 /** Set when the worker exceeded {@link MAX_QUEUED_BYTES}; its later frames are dropped. */
 let stopped = false
 
+/**
+ * Write to stdout outside this thread. `process.stdout` blocks the thread on Windows while the host does
+ * not read; the worker's messages would then wait in its port, where {@link MAX_QUEUED_BYTES} misses them.
+ */
+function writeOut(bytes: Buffer): void {
+  write(STDOUT, bytes, (error, written) => {
+    // A program that shares the pipe can make it non-blocking.
+    if (error?.code === 'EAGAIN') setTimeout(writeOut, 1, bytes)
+    else if (error !== null) process.exit(1)
+    else if (written < bytes.length) writeOut(bytes.subarray(written))
+    else writeNext()
+  })
+}
+
 function writeNext(): void {
   const first = nextLine
   let bytes = 0
@@ -66,7 +83,7 @@ function writeNext(): void {
   writing = nextLine > first
   if (writing) {
     queuedBytes -= bytes + (nextLine - first) * QUEUED_LINE_BYTES
-    process.stdout.write(Buffer.concat(lines.slice(first, nextLine)), writeNext)
+    writeOut(Buffer.concat(lines.slice(first, nextLine)))
   } else if (exitCode !== undefined) process.exit(exitCode)
   if (nextLine > lines.length / 2) {
     lines = lines.slice(nextLine)
