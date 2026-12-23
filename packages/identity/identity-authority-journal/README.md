@@ -18,9 +18,10 @@ An append flushes its record to `authority.jsonl` before it publishes the waterm
 2. Confirm that the last line of `authority.jsonl` is a complete record whose `sequence` is one more than the watermark's and whose `previousHash` equals the watermark's `hash`. Any other difference between the two files is an integrity failure, not this case.
 3. Read that record's `kind` and `payload` to learn which change it holds. It can be a background change that no caller saw fail.
 4. Write the record's `sequence` and `hash` into the existing `watermark.json`, which keeps its permissions. Save the file as UTF-8 without a byte order mark; startup refuses a file that has one.
-5. Start the process. A leftover `.watermark-*` file is an unpublished temporary file, and it can be deleted.
+5. While the process is still stopped, delete any leftover `.watermark-*` file, an unpublished temporary file that only POSIX hosts create. Never delete one while the process runs, because every append publishes through such a file.
+6. Start the process.
 
-In both cases that one recorded change, reported as failed, takes effect at the next successful start. Every later operation failed with the same error but was not recorded, so repeat it: for example, a user whose block was refused after the first failure is still active. The start also invalidates every login session, pending invitation, and pending password reset. All users must sign in again, and invitations and resets must be issued again.
+In both cases that one recorded change takes effect at the next successful start. That start appends a `restore` record, so after a restart that needed no repair, the recorded change is in the record before it. Every later operation failed with the same error code but was not recorded, so repeat it: for example, a user whose block was refused after the first failure is still active. The `restore` record also invalidates every login session, pending invitation, and pending password reset. All users must sign in again, and invitations and resets must be issued again.
 
 ## Model Experience
 
