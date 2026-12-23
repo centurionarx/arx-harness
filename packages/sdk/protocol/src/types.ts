@@ -63,7 +63,7 @@ export interface SessionStatusNotification {
   status: 'idle' | 'running'
 }
 
-/** `subagent.started` payload: an in-runtime child session was created. */
+/** `subagent.started` payload: an in-runtime subagent child session was created (ordinary forks are not reported). */
 export interface SubagentStartedNotification {
   /** The delegating session. */
   parentSessionId: string
