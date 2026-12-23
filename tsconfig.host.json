@@ -40,6 +40,7 @@
     "apps/web/tests/archive-background-work.e2e.ts",
     "apps/web/tests/archive-fork-source.e2e.ts",
     "apps/web/tests/navigation-panes.e2e.ts",
+    "apps/web/tests/agent-team-fork.e2e.ts",
     "apps/web/tests/chat-scroll-fixture.ts",
     "apps/web/tests/trajectory-virtualization.e2e.ts",
     "apps/web/tests/lifecycle-chrome.e2e.ts",

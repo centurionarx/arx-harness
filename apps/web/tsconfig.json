@@ -39,6 +39,7 @@
     "tests/archive-background-work.e2e.ts",
     "tests/archive-fork-source.e2e.ts",
     "tests/navigation-panes.e2e.ts",
+    "tests/agent-team-fork.e2e.ts",
     "tests/chat-scroll-fixture.ts",
     "tests/trajectory-virtualization.e2e.ts",
     "tests/lifecycle-chrome.e2e.ts",
