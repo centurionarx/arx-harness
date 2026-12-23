@@ -220,6 +220,8 @@ export class IsolatedProjectRuntime extends Service {
     lease: Lease }>()
   private closing = false
   private unsafe = false
+  /** Whether the last request found no supervisor; the log names this once until a request gets through. */
+  private unreachable = false
   private readonly closure = Promise.withResolvers<void>()
   /**
    * Resolves when a cancellation without a receipt closes the adapter for the rest of the process. The host then
@@ -627,6 +629,7 @@ export class IsolatedProjectRuntime extends Service {
       try {
         response = abortableResponse(await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
           signal: requestSignal }), requestSignal)
+        this.unreachable = false
       } finally { clearTimeout(timer) }
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
@@ -639,7 +642,11 @@ export class IsolatedProjectRuntime extends Service {
       const refused = object(object(error)?.cause)?.code === 'ECONNREFUSED'
       if (lease.cancelling === undefined && (!sent || refused)) {
         this.leases.delete(lease.operationId)
-        if (refused) failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+        if (refused) {
+          if (!this.unreachable) this.ctx.logger.error('isolated runtime: the supervisor refused the connection')
+          this.unreachable = true
+          failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+        }
         throw error
       }
       await this.cancel(lease, 'request-failed')

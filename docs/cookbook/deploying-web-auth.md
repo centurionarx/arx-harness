@@ -89,7 +89,7 @@ Write the first password of the administrator, at least 15 characters, to `/etc/
 systemctl start arx-control-initialize && rm /etc/arx/first-password
 ```
 
-Run this once. It refuses to run while control does. When control later reports `Current identity authority required`, data is missing or older than it was: bring back the current data and do not initialize again.
+Run this once. It refuses to run while control does. When control later reports `Current identity authority required`, data is missing or older than it was: stop control, bring back the current data and do not initialize again.
 
 **Verify:** the command ends without an error, the password file is gone, and `/var/lib/arx-control/identity/identity.sqlite` exists.
 
@@ -116,5 +116,6 @@ systemctl reload nginx
 - **Backup** — stop the deployment, back up `/var/lib/arx-control` and `/var/lib/private/arx-worker`, and start it again. The second directory holds the files of the users; `/var/lib/arx-worker` has only links to it. Store the identity key in another place than this backup. Keep `/var/lib/arx-authority` out of it and on storage with its own redundancy, such as a mirrored disk. It records removed accounts and grants, so an older copy would bring them back, and control refuses to start with one. If it is lost, the accounts cannot be recovered.
 - **Stop** — run `systemctl stop arx-control arx-supervisor arx-relay.socket`. With the relay socket open, a connection starts the supervisor again.
 - **Disk** — put `/var/lib/private/arx-worker` on a file system of its own, because one workspace can fill it. After a user deletes a workspace, its files remain: remove the directory with its name there, the link in `/var/lib/arx-worker`, and the empty directory in `/var/lib/arx/volumes`.
+- **Monitoring** — systemd restarts a failing service without a limit, so `systemctl --failed` does not list it. Watch that both services are `active` and that `systemctl show -p NRestarts arx-control arx-supervisor` does not grow.
 - **Logs** — `journalctl -u arx-control -u arx-supervisor -u 'arx-worker@*' -u arx-squid`. A refused site shows a certificate error to the command and a `TCP_DENIED` line in the log of Squid.
 - **A person leaves** — block or delete the account on the administrator's site. This ends the login and stops the workers of that user.

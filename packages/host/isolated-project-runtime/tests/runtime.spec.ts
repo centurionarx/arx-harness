@@ -207,10 +207,14 @@ describe('isolated project runtime through Loader and HTTP', () => {
     expect(await page).toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
     // Without a lease there is nothing to cancel at the supervisor that is not there.
     await f.runtime.quiesce()
+    const refusals = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    expect(refusals()).toEqual([['isolated runtime: the supervisor refused the connection']])
     await listenAgain()
     await expect(f.runtime.invoke(f.authority, undefined, prompt)).resolves.toMatchObject({ ok: true })
     expect(f.supervisor.cancelled).toEqual([])
-    expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error')).toEqual([])
+    resources.push({ close: await f.supervisor.refuseConnections() })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503 })
+    expect(refusals()).toHaveLength(2)
   })
   it('stays open without the operator credential while nothing runs, and closes when a running operation cannot be cancelled', async () => {
     const f = await setup()
