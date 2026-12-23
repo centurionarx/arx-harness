@@ -54,8 +54,9 @@ describe('CI workflow', () => {
     const inHouse = ['LINUX', 'WINDOWS'].map(os => `vars.ARX_CI_FAILOVER_${os} == 'selfhosted' && ${sameRepository}`)
     const hosted = "vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' "
       + '|| github.event.pull_request.head.repo.full_name != github.repository'
-    // The whole expression is one selector, or one selector that picks between two literals.
-    const choice = /^ && (?:'[^']*'|fromJSON\('[^']*'\)) \|\| '[^']*' \}\}$/
+    // The whole expression is one selector, or one selector that picks between two literals. The other choice of a
+    // pool is a standard GitHub-hosted label: a job whose label no runner has stays queued.
+    const choice = /^ && (?:'[^']*' \|\| '[^']*'|fromJSON\('[^']*'\) \|\| '(?:ubuntu|windows)-(?:latest|[\d.]+)') \}\}$/
     for (const expression of expressions) {
       const valid = expression === hosted || inHouse.some(selector => (
         expression === selector || (expression.startsWith(`\${{ ${selector}`) && choice.test(expression.slice(4 + selector.length)))

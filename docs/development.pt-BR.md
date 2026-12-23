@@ -98,7 +98,7 @@ DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` é opcional e assume a API pública como padrão. Nunca commite credenciais reais. Os suites e2e de API real se pulam sozinhos quando `DEEPSEEK_API_KEY` não está definida.
+`DEEPSEEK_BASE_URL` é opcional: alguns testes de API real a leem e usam a API pública sem ela. As composições distribuídas não a leem, exceto o runtime Python empacotado; elas definem o endpoint no `baseURL` da rota. Nunca commite credenciais reais. Os suites e2e de API real se pulam sozinhos quando `DEEPSEEK_API_KEY` não está definida.
 
 ### Integrações Git
 
