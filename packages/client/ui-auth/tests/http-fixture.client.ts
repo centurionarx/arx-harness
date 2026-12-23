@@ -13,7 +13,8 @@ declare module 'vitest' {
   }
 }
 // Each step of these specs waits for a real server, whose answers can take longer than Testing Library's fixed one-second
-// limit on a loaded machine. The wait follows the case's own budget and ends before it, so a failure still prints the page.
+// limit on a loaded machine. The wait takes 80% of the case's own budget, so a wait that starts in its first fifth still
+// fails with the rendered page.
 beforeEach(({ task }) => { configure({ asyncUtilTimeout: task.timeout * 0.8 }) })
 
 /** Load the real Node fixture at runtime while its provider remains outside the Client type program. */
