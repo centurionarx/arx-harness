@@ -31,9 +31,12 @@ function requireAgent(exec: ToolExecution): Agent {
   return exec.agent
 }
 
+/** Prompt order after the workflow tool's section at 115; equal orders would follow plugin load order. */
+const CORDIS_SECTION_ORDER = 115.5
+
 /** Register the Cordis tools and explicit `@pluginId` context injection. */
 export function apply(ctx: Context): void {
-  ctx.systemPrompt.section({ name: 'tool:cordis', order: 115, text: CORDIS_SYSTEM_PROMPT })
+  ctx.systemPrompt.section({ name: 'tool:cordis', order: CORDIS_SECTION_ORDER, text: CORDIS_SYSTEM_PROMPT })
   for (const provider of hostInspectProviders(ctx)) {
     ctx.effect(() => ctx.cordisInspect.register(provider), `tool-cordis: inspect ${provider.manifest.id}`)
   }

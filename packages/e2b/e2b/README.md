@@ -24,6 +24,8 @@ Shared lifecycle owner for one E2B sandbox. The filesystem and subprocess adapte
 
 Construction starts one sandbox creation. Before resolving `getSandbox()`, the service creates `cwd` and the private `cwd/.arx-e2b` adapter-state directory, verifies that the reserved path is a real directory rather than a symlink or another file type, then sets it to mode `0700`. Each adapter-internal E2B command shell receives a fresh randomized root-level `HOME`, so the SDK's fixed login shell does not resolve profile files from the mutable user home before the control command.
 
+This service passes sandbox creation and deletion, and the adapters pass every `files.read` and `files.write` call, to `settleE2BRequest`, which rejects when the caller aborts or the SDK's request timeout elapses even if the SDK no longer observes either. A sandbox whose creation completes after that is deleted ([rationale](../../../.agents/notes/implemented/bug-fix/2026-12-22-response-bodies-hold-the-caller-signal.md)).
+
 Disposal first prevents new handle acquisition, then awaits setup and deletes the sandbox. A `SandboxNotFoundError` means expiry or another owner already deleted it and is accepted as quiescence. Initial directory setup failure makes one deletion attempt; the configured E2B timeout bounds a second failure. Provider plugins must load after this owner and dispose before it.
 
 ## Model Experience
