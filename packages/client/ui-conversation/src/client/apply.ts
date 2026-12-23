@@ -195,6 +195,8 @@ export function apply(ctx: Context): void {
   // The send that last refused a Workspace switch: a second pick during the same
   // send goes through, so a send that never settles cannot hold the user.
   let refusedSwitchAttempt: SubmitAttempt | undefined
+  // Connections can complete out of order; only the latest pick may act.
+  let latestPick = 0
 
   // Resident current-session-optional shell. It owns the stable Hero/composer
   // frame while strict session slots fill only their session-bound regions.
@@ -219,14 +221,16 @@ export function apply(ctx: Context): void {
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       hooks: { composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId) },
       selectWorkspace: async (workspaceId) => {
+        const pick = ++latestPick
         const nextId = await workspaces.connectWorkspace(workspaceId)
+        if (pick !== latestPick) return
         if (sessionId !== undefined && nextId !== sessionId) {
           // Read after the connection: Enter can start a send while it is pending.
           const from = inputHub.shell(sessionId)
           const { attempt, snapshot: { draft, imageIds } } = from
           if (attempt !== undefined && attempt !== refusedSwitchAttempt) {
             refusedSwitchAttempt = attempt
-            from.notify('error', t('workspace.sendInFlight'))
+            from.notifyDuringAttempt(t('workspace.sendInFlight'))
             throw new Error('ui-conversation: workspace not switched, a send is in flight')
           }
           const next = inputHub.shell(nextId)
@@ -277,7 +281,7 @@ export function apply(ctx: Context): void {
         cancelRevealTurn: () => { revealGeneration += 1 },
         views,
         releaseSessionImages: (id) => { conversation.releaseSessionImages(id) },
-        bindDraftMirror: write => inputHub.shell(sessionId).bindMirror(write),
+        bindDraftMirror: (write) => { inputHub.shell(sessionId).bindMirror(write) },
       }
     },
   }, ConversationSession)

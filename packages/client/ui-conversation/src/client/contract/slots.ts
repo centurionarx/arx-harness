@@ -489,9 +489,10 @@ export interface ConversationInjected {
    * Connect the selected Workspace and open its reusable/new blank session.
    * When a blank session is already current, carry its draft and images to the
    * target; if the target holds a draft or images, both sessions keep their own.
-   * Rejects, after a composer notice, on the first pick during a send from the
-   * current session. A second pick during that send opens the target and leaves
-   * the content in the sending session.
+   * Rejects, after a composer notice, on the first pick that meets a send in
+   * flight from the current session. A later pick during that send opens the
+   * target and leaves the content in the sending session. A pick superseded by
+   * a later one before its connection completes does nothing.
    */
   selectWorkspace: (workspaceId: WorkspaceId) => Promise<void>
   /**
@@ -516,8 +517,8 @@ export interface ConversationSessionInjected {
   }
   /** Release historical image URLs when this rendered session scope unmounts. */
   releaseSessionImages: (sessionId: SessionId) => void
-  /** Bind the input machine's draft persistence mirror to the session store. */
-  bindDraftMirror: (write: (text: string) => void) => () => void
+  /** Bind the input machine's draft persistence mirror to the session store; it stays bound after the view unmounts. */
+  bindDraftMirror: (write: (text: string) => void) => void
 }
 
 /** Business callbacks injected into the strict session header seat. */

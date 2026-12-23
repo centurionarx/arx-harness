@@ -183,10 +183,9 @@ describe('conversation slot inject API', () => {
     expect(b.inputApi(ROOT).state).toBe(state)
     // The draft mirror rides the conversation inject face.
     const mirrored: string[] = []
-    const unbind = injected.bindDraftMirror(text => mirrored.push(text))
+    injected.bindDraftMirror(text => mirrored.push(text))
     actions.setDraft('mirrored text')
-    expect(mirrored).toEqual(['mirrored text'])
-    unbind()
+    expect(mirrored).toEqual(['typed during flight', 'mirrored text'])
     // Stop failure is swallowed (promptError owns the display).
     b.sessionFake.cancel.mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'x', details: {} } })
     b.composerApi(ROOT).stop!()
@@ -366,7 +365,7 @@ describe('conversation slot inject API', () => {
       await expect(pick()).rejects.toThrow('a send is in flight')
       expect(opened()).toBe(0)
       expect(composer.hooks.notices.getSnapshot()).toMatchObject({
-        level: 'error', text: 'The workspace did not change because your message is still being sent.',
+        level: 'error', text: 'The workspace did not change because your last submission is still in progress.',
       })
       expect(input(ROOT)).toMatchObject({ draft: 'look at this', imageIds })
       expect(input(OTHER)).toMatchObject({ draft: '', imageIds: [] })
@@ -374,6 +373,7 @@ describe('conversation slot inject API', () => {
       // A send that succeeds releases the switch, and nothing is left to move.
       answer.resolve({ ok: true, value: { accepted: true } })
       await vi.waitFor(() => { expect(input(ROOT).phase).toBe('plain') })
+      expect(composer.hooks.notices.getSnapshot()).toBeNull()
       await pick()
       expect(opened()).toBe(1)
       expect(input(OTHER)).toMatchObject({ draft: '', imageIds: [] })
@@ -417,6 +417,39 @@ describe('conversation slot inject API', () => {
       await b.runtime.dispose()
     })
 
+    it('clears the stored draft of a send that succeeds after the user left', async () => {
+      const { b, input, answer, pick, opened } = await sendingBench()
+      const { instance, injected } = b.conversationApi(ROOT)
+      injected.bindDraftMirror(instance.actions.setDraft)
+      expect(instance.store.getSnapshot().draft).toBe('look at this')
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      await pick()
+      expect(opened()).toBe(1)
+      answer.resolve({ ok: true, value: { accepted: true } })
+      await vi.waitFor(() => { expect(input(ROOT).phase).toBe('plain') })
+      expect(instance.store.getSnapshot().draft).toBe('')
+      await b.runtime.dispose()
+    })
+
+    it('refuses a pick whose connection was pending when the send started, and drops superseded picks', async () => {
+      const b = await bench()
+      const FIRST = 'first-target' as SessionId
+      for (const id of [FIRST, OTHER]) await b.runtime.sessions.add({ id }, { current: false })
+      const first = Promise.withResolvers<SessionId>(), second = Promise.withResolvers<SessionId>()
+      b.runtime.workspaces.stub('connectWorkspace', id => id === 'workspace-8' ? first.promise : second.promise)
+      const resident = b.residentApi(ROOT)
+      const picks = [resident.selectWorkspace('workspace-8' as never), resident.selectWorkspace('workspace-9' as never)]
+      b.inputApi(ROOT).actions.setDraft('look at this')
+      b.sessionFake.prompt.mockImplementationOnce(() => new Promise(() => {}))
+      b.inputApi(ROOT).actions.submit()
+      second.resolve(OTHER)
+      await expect(picks[1]).rejects.toThrow('a send is in flight')
+      first.resolve(FIRST)
+      await picks[0]
+      expect(b.runtime.sessions.calls.filter(c => c.method === 'open')).toEqual([])
+      await b.runtime.dispose()
+    })
+
     it('guards a claimed command until it settles', async () => {
       const b = await bench()
       await b.runtime.sessions.add({ id: OTHER }, { current: false })
@@ -440,6 +473,19 @@ describe('conversation slot inject API', () => {
       expect((b.inputApi(OTHER).state.getSnapshot() as InputState).draft).toBe('/goal ship it')
       await b.runtime.dispose()
     })
+  })
+
+  it('stores a moved draft when the target view first binds its mirror', async () => {
+    const b = await bench()
+    const OTHER = 'unmounted-target' as SessionId
+    await b.runtime.sessions.add({ id: OTHER }, { current: false })
+    b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+    b.inputApi(ROOT).actions.setDraft('moved text')
+    await b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+    const { instance, injected } = b.conversationApi(OTHER)
+    injected.bindDraftMirror(instance.actions.setDraft)
+    expect(instance.store.getSnapshot().draft).toBe('moved text')
+    await b.runtime.dispose()
   })
 
   it.each(['text', 'image', 'stored text'])('selectWorkspace keeps both drafts when the target already holds %s', async (kind) => {

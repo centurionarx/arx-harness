@@ -99,6 +99,8 @@ export class SessionInputShell implements SessionInput {
   private readonly core = new InputMachine({ now: () => Date.now() })
   private noticeSeq = 0
   private lastMirroredDraft = ''
+  /** The notice to withdraw when the attempt in flight ends. */
+  private attemptNotice: InputNotice | null = null
   private imageIds: readonly DraftAttachmentId[] = []
   private disposed = false
   /** Draft persistence mirror (chat store write; receives the clipboard projection, never display-only ranges). */
@@ -359,6 +361,16 @@ export class SessionInputShell implements SessionInput {
 
   // ---- wiring-layer extras (not on the frozen SessionInput face) ----
 
+  /**
+   * Surface an error that holds only while the current attempt is in flight;
+   * it is withdrawn when the attempt ends, so a later mount cannot show it.
+   * @param text - notice body.
+   */
+  notifyDuringAttempt(text: string): void {
+    this.notify('error', text)
+    this.attemptNotice = this.notices.getSnapshot()
+  }
+
   /** Teardown: abort any in-flight attempt and stop accepting async settlements. */
   dispose(): void {
     this.disposed = true
@@ -376,18 +388,16 @@ export class SessionInputShell implements SessionInput {
   }
 
   /**
-   * Bind the draft persistence mirror (chat store write). Adopt-on-bind: the
-   * store draft may hold a persisted value from a previous mount; the caller
-   * seeds it via setDraft BEFORE binding, and afterwards every machine-adopted
-   * draft mirrors out.
-   * @param write - store draft write.
-   * @returns the unbind disposer.
+   * Bind the draft persistence mirror (chat store write). The store may hold a
+   * draft from an earlier page; the caller seeds it via setDraft BEFORE
+   * binding. Binding writes the current draft, which can predate the first
+   * mount, and every later draft follows. The binding outlives the view, so a
+   * send that settles after the user leaves also clears the stored draft.
+   * @param write - store draft write; a later bind replaces it.
    */
-  bindMirror(write: (text: string) => void): () => void {
+  bindMirror(write: (text: string) => void): void {
     this.mirrorFn = write
-    return () => {
-      if (this.mirrorFn === write) this.mirrorFn = undefined
-    }
+    write(this.lastMirroredDraft)
   }
 
   // ---- effect executor ----
@@ -569,6 +579,10 @@ export class SessionInputShell implements SessionInput {
   }
 
   private publish(): void {
+    if (this.attemptNotice !== null && this.attempt === undefined) {
+      if (this.notices.getSnapshot() === this.attemptNotice) this.notices.set(null)
+      this.attemptNotice = null
+    }
     const next = this.compose()
     this.state.set(next)
     const mirroredDraft = projectClipboard(next)

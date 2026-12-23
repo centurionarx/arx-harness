@@ -3,7 +3,9 @@
 // still being created; the browser holds both requests and then aborts the
 // prompt, so nothing reaches a model. The switch is refused with a notice and
 // the content stays in the sending session. A switch to a session that holds
-// its own draft leaves both drafts in place.
+// its own draft leaves both drafts in place, and a moved draft survives a
+// reload. A second pick leaves a command that is still running, and its text
+// does not come back once the command succeeds.
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +29,7 @@ describe.skipIf(MODE === 'record')('web e2e: switching workspace during a send',
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({})
-    for (const name of ['alpha', 'beta', 'gamma']) {
+    for (const name of ['alpha', 'beta', 'gamma', 'delta', 'epsilon']) {
       const root = join(scaffold.workspaceCwd, name)
       await mkdir(root, { recursive: true })
       await scaffold.ctx.workspaceRegistry.create(root, name)
@@ -112,6 +114,35 @@ describe.skipIf(MODE === 'record')('web e2e: switching workspace during a send',
     await record('Switch to the occupied session')
     await openBlank('gamma')
     await record('Back in the session that was left')
+
+    await pick('delta')
+    await expect.poll(openWorkspace, { timeout: 10_000 }).toBe('delta')
+    await expect.poll(() => input.inputValue(), { timeout: 10_000 }).toBe('Gamma text')
+    await page.reload({ waitUntil: 'load' })
+    await expect.poll(openWorkspace, { timeout: 30_000 }).toBe('delta')
+    await expect.poll(() => input.inputValue(), { timeout: 10_000 }).toBe('Gamma text')
+    await record('Moved draft after a reload')
+
+    const execute = await holdNextApiRequest(page, 'commands/execute')
+    await input.fill('/goal ship it')
+    await input.press('Enter')
+    await execute.held
+    await pick('epsilon')
+    await alert.filter({ hasText: 'The workspace did not change' }).waitFor({ timeout: 10_000 })
+    await pick('epsilon')
+    await expect.poll(openWorkspace, { timeout: 10_000 }).toBe('epsilon')
+    await expect.poll(() => input.inputValue(), { timeout: 10_000 }).toBe('')
+    await record('Second pick during the same command')
+    const executed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/commands/execute')
+    execute.release()
+    expect((await executed).ok()).toBe(true)
+    // The sidebar lists the session under its workspace once the command makes it non-blank.
+    const deltaRows = page.getByRole('treeitem').filter({ hasText: 'delta' })
+    await expect.poll(() => deltaRows.count(), { timeout: 10_000 }).toBe(2)
+    await deltaRows.last().click()
+    await expect.poll(openWorkspace, { timeout: 10_000 }).toBe('delta')
+    await page.locator('[data-goal-bar]').waitFor({ timeout: 10_000 })
+    await record('Back after the command succeeded')
     await compareOrRefreshGolden(COMPOSERS_EXPECTED, rows.join('\n'), MODE)
     expect(tripwire.pageErrors).toEqual([])
   }, 120_000)
