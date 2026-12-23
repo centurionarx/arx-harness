@@ -9,7 +9,7 @@ When a workflow script failed, `arx-workflow-worker-thread` returned the thrown 
 ## Decision
 
 - `renderFailure` in `src/realm.ts` renders a thrown value for the workflow's caller: its name and message, then only the stack lines located in the script, whose vm filename is `workflow:<meta.name>` with whitespace runs collapsed to one space, so a line break in the name cannot split a frame. The engine uses it for `WorkflowResult.error`, for the child failures it reports to the script, and for a throwing read of a script value.
-- `renderThrown` keeps the complete stack and is used only for the host log. The worker sends the complete stack beside the result as `diagnostic`, and the host logs it when that result settles the run. The host also logs child start failures, child result failures, and worker errors with their stacks. These records use `error`: they are the only copy of the stack, and the log service drops `warn` unless an exporter raises its level.
+- `renderThrown` keeps the complete stack and is used only for the host log. The worker sends the complete stack beside the result as `diagnostic`, and the host logs it, cut at 16,384 characters, when that result settles the run. The host also logs child start failures, child result failures, and worker errors with their stacks. These records use `error`: they are the only copy of the stack, and the log service drops `warn` unless an exporter raises its level.
 - The source-mode bundle ends with a `sourceURL` comment, so V8 names its frames `arx-workflow-worker.bundle.mjs` instead of the `data:` URL.
 
 ## Alternatives considered
