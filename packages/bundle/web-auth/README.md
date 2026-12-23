@@ -1,8 +1,8 @@
 # `@arx-ai/arx-web-auth`
 
-The isolated project worker of the authenticated Web deployment, and the supervisor that starts it. One worker process serves one workspace of one user: it receives its assignment once from the supervisor, boots the arx composition with [`worker.patch.yml`](worker.patch.yml) over [`arx-base`](../base/README.md), and answers the [isolated runtime protocol](../../host/isolated-project-runtime/README.md) on the same socket. The supervisor (`@arx-ai/arx-web-auth/supervisor`) is a library: the program and the service manager units that run it are not part of the package yet. The [runnable example](../../../examples/web-auth-supervisor/README.md) composes control, the supervisor and worker processes without isolation.
+The isolated project worker of the authenticated Web deployment, and the supervisor that starts it. One worker process serves one workspace of one user: it receives its assignment once from the supervisor, boots the arx composition with [`worker.patch.yml`](worker.patch.yml) over [`arx-base`](../base/README.md), and answers the [isolated runtime protocol](../../host/isolated-project-runtime/README.md) on the same socket. The supervisor is the program `arx-web-auth-supervisor` with systemd units in [`systemd/`](systemd), and a library (`@arx-ai/arx-web-auth/supervisor`) for other hosts. The [runnable example](../../../examples/web-auth-supervisor/README.md) composes control, the supervisor and worker processes without isolation.
 
-The package isolates nothing. The service manager must give the process its own system user, mounts, private network namespace and resource limits, and must bind the workspace volume at the same absolute path that control records as the session cwd. The agent's commands run as the same system user as the worker. Unless the service manager restricts process tracing or the command sandbox hides the worker, they can read its memory; see [Trust](#trust).
+The program isolates nothing itself; the [units](#systemd-units) do. Any other service manager must give the process its own system user, mounts, private network namespace and resource limits, and must bind the workspace volume at the same absolute path that control records as the session cwd. The agent's commands run as the same system user as the worker. Unless the service manager restricts process tracing or the command sandbox hides the worker, they can read its memory; see [Trust](#trust).
 
 ## Process interface
 
@@ -43,6 +43,39 @@ The deadlines depend on each other. `startTimeoutMs` bounds the start of a proce
 
 The configuration contains the provider credentials and control's credential. Only the supervisor's own system user may read it.
 
+## systemd units
+
+[`systemd/`](systemd) holds the units and the polkit rule of a Linux deployment with systemd 255 or later and cgroup v2. They are files to copy, not an installer, and nothing in the package enables them.
+
+| Unit | Purpose |
+| --- | --- |
+| `arx-supervisor.service` | The supervisor. It alone reads the configuration, through `LoadCredential`. A missed watchdog or a failure restarts it, and systemd stops every worker first. |
+| `arx-worker@<volume>.socket`, `.service` | One worker for one workspace volume. The supervisor starts the socket; the first connection starts the service. |
+| `arx-relay.socket` | The supervisor's relay socket, open to the group `arx-relay` alone. |
+| `arx-relay@<volume>.socket`, `.service` | One forwarder per worker with at most 64 connections, so a worker can use up only its own. |
+| `arxworkers.slice` | Contains the workers and nothing else. |
+| `50-arx-supervisor.rules` | Lets the user `arx-supervisor` start and stop worker instances and no other unit. |
+
+A worker has a dynamic system user, no capabilities, a private network namespace without a route, its own volume at `/var/lib/arx/volumes/<volume>`, and no view of other volumes, of `/etc/arx` or of other users' processes. The volume lives in `/var/lib/arx-worker/<volume>` on the machine. Its home is private and new for every process. Memory, processes and CPU are limited; change the values with a drop-in.
+
+The host confirms a stop only when the kernel reports the worker's control group empty, because a unit can be stopped while a process of it remains.
+
+The units expect these paths and accounts:
+
+- `/opt/arx/node/bin/node` and `/opt/arx/current/node_modules/@arx-ai/arx-web-auth` — Node and the installed package.
+- `/opt/arx/node/libexec/worker-node` — a copy of the same Node binary with mode 0711. The kernel then hides the worker's memory and environment from commands that run as the same user.
+- `/etc/arx/supervisor.json` — the configuration, readable by root alone.
+- the system user `arx-supervisor` and the system group `arx-relay`.
+
+The configuration is one JSON object:
+
+- `listen` — `host` and `port` for control.
+- `tls` — `cert` and `key` of that address as PEM text.
+- `systemd` — `socketDirectory` is `/run/arx-worker`, `controlGroup` is `/sys/fs/cgroup/arxworkers.slice`, and `commandTimeoutMs` must exceed twice the `TimeoutStopSec` of the worker unit.
+- `supervisor` — [`supervisorConfigSchema`](src/supervisor.ts); `relaySocket` is `/run/arx-relay.sock`, the path inside a worker.
+
+An invalid configuration ends the program before it starts or stops anything, and the message names the field without its value. To stop the deployment, stop `arx-supervisor.service` and `arx-relay.socket` together: a connection to the open relay socket starts the supervisor again.
+
 ## Trust
 
 Treat everything the worker sends as written by the agent. Commands share its loopback port and its system user, so they may obtain the relay token and the current history capability while the worker runs. With them they can send model requests, which the relay bounds per user, and read every session of this workspace, append events and create forks; stored events cannot be changed or deleted. They gain no access to another workspace, because control checks each capability against its scope. The relay token is absent from the environment of commands, and descriptor 3 is not inherited; both only make this harder.
@@ -71,7 +104,8 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 
 ## Known Limitations and Deferred Work
 
-- **No service manager host yet** — the only `WorkerHost` in the repository starts plain processes of the calling user for the example and the tests. It isolates nothing.
+- **The units are not exercised in CI** — tests cover the program, its `systemctl` calls and the polkit rule. The isolation itself needs a machine with systemd and is checked by hand.
+- **Volumes have no size limit** — one workspace can fill the file system that holds `/var/lib/arx-worker`. The operator sets a quota there.
 - **Model limits are not a spending limit** — they count requests, not tokens or money, and restart from zero with the supervisor. Do not open a deployment to unknown users until each of them has a spending limit.
 - **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.
 - **An idle stop ends background jobs** — a job that outlives its turn does not make an agent busy, so it ends with the worker after `idleWorkerMs` or when another workspace needs the place.

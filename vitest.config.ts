@@ -199,6 +199,7 @@ export default defineConfig({
       exclude: [
         'packages/*/*/src/types.ts',
         'packages/*/*/src/bin.ts',
+        'packages/bundle/web-auth/src/supervisor-bin.ts',
         'packages/*/*/src/worker.ts',
         // Dynamic Host/Client composition is covered by its focused lifecycle
         // tests and assembled application checks rather than per-file coverage.

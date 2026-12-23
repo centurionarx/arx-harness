@@ -14,6 +14,7 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "bin": {
+    "arx-web-auth-supervisor": "lib/types/supervisor-bin.js",
     "arx-web-auth-worker": "lib/bin.js"
   },
   "exports": {
@@ -42,6 +43,7 @@
     "lib/invariant.js",
     "lib/bin.js",
     "worker.patch.yml",
+    "systemd",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],
