@@ -194,7 +194,7 @@ describe('isolated carrier limits and private broker admission', () => {
     expect((await broker(WORKER_BROKER_PATH, 'GET')).status).toBe(404)
     expect((await broker('/unknown', 'POST')).status).toBe(404)
     expect((await broker(WORKER_BROKER_PATH, 'POST')).status).toBe(415)
-    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', { 'content-type': 'application/json' })).status).toBe(403)
+    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', { 'content-type': 'application/json' })).status).toBe(401)
     expect((await fetch(f.h.url! + WORKER_BROKER_PATH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(1025) })).status).toBe(413)
     f.supervisor.hold(true)
     const accepted = f.supervisor.acceptedSignal()
@@ -210,7 +210,7 @@ describe('isolated carrier limits and private broker admission', () => {
     const exiting = once(operation.child!, 'close')
     await f.runtime.quiesce(f.authority.principal.userId); await exiting
     expect(await pending).toBe('cancelled')
-    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', headers)).status).toBe(403)
+    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', headers)).status).toBe(401)
   })
   it('preserves canonical RPC errors, rejects mismatched correlation and refuses empty/malformed peer bodies', async () => {
     const f = await setup()
