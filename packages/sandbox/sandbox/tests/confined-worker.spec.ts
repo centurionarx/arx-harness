@@ -282,13 +282,13 @@ describe('ConfinedWorker', () => {
 
   it('ends a worker that sends messages faster than they are read', async () => {
     const { messages, errors, exit } = start(`
-      const message = ' arx-relay='.repeat(700_000)
-      for (let index = 0; index < 80; index += 1) parentPort.postMessage(message)
+      const message = ' arx-relay='.repeat(70_000)
+      for (let index = 0; index < 400; index += 1) parentPort.postMessage(message)
       parentPort.on('message', () => {})
     `)
     expect(await exit).toBe(1)
     expect(errors.map(String)).toEqual(['Error: the worker sends messages faster than they are read'])
-    expect(new Set(messages.map(message => (message as string).length))).toEqual(new Set([7_700_000]))
+    expect(new Set(messages.map(message => (message as string).length))).toEqual(new Set([770_000]))
   })
 
   it('stops a worker that no longer reads its messages', async () => {

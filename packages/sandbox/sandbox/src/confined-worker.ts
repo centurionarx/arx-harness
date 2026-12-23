@@ -61,6 +61,9 @@ export interface ConfinedWorkerSpec {
   busyReportMs: number | undefined
 }
 
+/** Reading time after which the host pauses. A pause takes up to 16 ms on Windows, so one after each chunk would slow every message. */
+const READ_SLICE_MS = 4
+
 /** How the relay's lines start; see its `send`. Other lines come from programs that share the child's stdout. */
 const LINE_START = /^arx-relay([+=])(\d{1,4}):/
 
@@ -155,12 +158,16 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
     this.child.stdin?.on('error', () => { /* The child closed its input; `done` reports the exit. */ })
     const { stdout } = this.child
     stdout?.on('error', () => { /* The pipe broke; `done` reports the exit. */ })
+    let readMs = 0
     stdout?.on('data', (chunk: Buffer) => {
-      // Wait as long as the chunk took: a child that floods its stdout must not occupy this process.
       const begin = performance.now()
-      stdout.pause()
       this.read(chunk)
-      setTimeout(() => { stdout.resume() }, performance.now() - begin)
+      readMs += performance.now() - begin
+      if (readMs < READ_SLICE_MS) return
+      // Wait as long as the reading took: a child that floods its stdout must not occupy this process.
+      stdout.pause()
+      setTimeout(() => { stdout.resume() }, readMs)
+      readMs = 0
     })
     this.child.done.then(
       ({ exitCode, signal }) => { this.finish(exitCode ?? 1, `exit code ${exitCode ?? signal}`) },
