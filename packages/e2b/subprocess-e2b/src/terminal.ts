@@ -10,6 +10,7 @@ import {
   FileNotFoundError,
   SandboxNotFoundError,
   quoteE2BShellArg,
+  settleE2BRequest,
 } from '@arx-ai/arx-e2b'
 import type { CommandHandle, CommandResult, Sandbox } from '@arx-ai/arx-e2b'
 import type {
@@ -487,12 +488,12 @@ export async function spawnE2BTerminal(
       `chmod 700 -- ${quoteE2BShellArg(stateDir)}`,
       commandOpts(controlEnvs, spec.signal),
     )
-    await sandbox.files.write([
+    await settleE2BRequest(sandbox.files.write([
       { path: paths.runner, data: TERMINAL_RUNNER_SOURCE },
       { path: paths.environment, data: environment },
       { path: paths.argv, data: argv },
       { path: paths.outputMarker, data: outputMarker.toString('utf8') },
-    ], signalOpts(spec.signal))
+    ], signalOpts(spec.signal)), spec.signal)
     await sandbox.commands.run(
       `chmod 600 -- ${quoteE2BShellArg(paths.runner)} ${quoteE2BShellArg(paths.environment)} ${quoteE2BShellArg(paths.argv)} ${quoteE2BShellArg(paths.outputMarker)}`,
       commandOpts(controlEnvs, spec.signal),

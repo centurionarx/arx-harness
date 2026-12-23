@@ -9,6 +9,7 @@ import {
   FileNotFoundError,
   SandboxNotFoundError,
   quoteE2BShellArg,
+  settleE2BRequest,
 } from '@arx-ai/arx-e2b'
 import type { CommandHandle, CommandResult, Sandbox } from '@arx-ai/arx-e2b'
 import type {
@@ -413,7 +414,7 @@ export class E2BSubprocessHandle implements SubprocessHandle {
       ...(hasSpill(this.spec.stdio.stdout) ? [{ path: this.paths.stdout, data: '' }] : []),
       ...(hasSpill(this.spec.stdio.stderr) ? [{ path: this.paths.stderr, data: '' }] : []),
     ]
-    await sandbox.files.write(files, { signal })
+    await settleE2BRequest(sandbox.files.write(files, { signal }), signal)
     await sandbox.commands.run(
       `chmod 600 -- ${files.map(file => quoteE2BShellArg(file.path)).join(' ')}`,
       commandOpts(this.controlEnvs, signal),
@@ -489,7 +490,7 @@ export class E2BSubprocessHandle implements SubprocessHandle {
     while (true) {
       // TODO(e2b-publication-cancel): Join cancellation to the existing
       // termination transaction before aborting an in-flight SDK file read.
-      const raw = await sandbox.files.read(this.paths.pid)
+      const raw = await settleE2BRequest(sandbox.files.read(this.paths.pid), undefined)
       const value = raw.trim()
       if (value.length > 0) {
         const pid = Number(value)
@@ -520,7 +521,7 @@ export class E2BSubprocessHandle implements SubprocessHandle {
     const hasPipeOutput = this.spec.stdio.stdout === 'pipe' || this.spec.stdio.stderr === 'pipe'
     let completed = hasPipeOutput ? await settlement : undefined
     while (true) {
-      const rawStatus = (await sandbox.files.read(this.paths.status)).trim()
+      const rawStatus = (await settleE2BRequest(sandbox.files.read(this.paths.status), undefined)).trim()
       if (rawStatus.length > 0) {
         const exitCode = Number(rawStatus)
         if (!/^(?:0|[1-9][0-9]*)$/.test(rawStatus) || !Number.isSafeInteger(exitCode) || exitCode > 255) {

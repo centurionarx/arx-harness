@@ -12,7 +12,7 @@
  * the same artifact safe.
  *
  * The registry limits how many packages one account creates in a window and
- * answers `E429` past it. The run then waits `--rate-limit-wait-minutes` before
+ * answers `E429` past it, to a write or to a read. The run then waits `--rate-limit-wait-minutes` before
  * each retry while the wait ends within `--rate-limit-deadline-minutes` of the
  * run's start, and fails with the count published so far once it would not
  * ([rationale](../../.agents/notes/implemented/bug-fix/2026-12-11-release-publish-waits-out-the-registry-rate-limit.md)).
@@ -36,7 +36,7 @@ import { packedIdentity, readPublishOrder } from './tarball.ts'
  */
 const TRANSIENT_PUBLISH_CODES = ['E409', 'E500', 'E502', 'E503', 'E504', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'] as const
 
-/** The registry's answer to an account that exceeded its write rate. */
+/** The registry's answer to a client that exceeded its request rate. */
 const RATE_LIMIT_CODE = 'E429'
 
 /** How a failed `npm publish` is handled. */
@@ -44,7 +44,7 @@ export type PublishFailure = 'rate-limited' | 'transient' | 'rejected'
 
 /** How long the run waits out registry rate limiting. */
 export interface RateLimitPolicy {
-  /** Wait before each retry of a rate-limited write. */
+  /** Wait before each retry of a rate-limited command. */
   readonly waitMs: number
   /** Time after the run's start by which every rate-limit wait must end. */
   readonly deadlineMs: number
@@ -140,17 +140,49 @@ function integrityOf(tarball: string): string {
 }
 
 /**
- * Ask the registry whether a version exists, and with what integrity.
+ * Wait before retrying one rate-limited npm command.
+ * @param command - the npm command and the package version it names.
+ * @param output - combined npm output, for the failure message.
+ * @param deadline - the run's rate-limit deadline.
+ * @param progress - how many packages the run has published, for the failure message.
+ * @returns Resolves after the wait; rejects without waiting when the wait would pass the deadline.
+ */
+async function waitOutRateLimit(command: string, output: string, deadline: RateLimitDeadline, progress: string): Promise<void> {
+  const wait = deadline.nextWait(Date.now())
+  if (wait === undefined) {
+    throw new Error(
+      `${command} is still rate limited at the run's deadline; ${progress}.`
+      + ' Dispatch the workflow again later: published versions are skipped.'
+      + `\n${output}`,
+    )
+  }
+  console.log(`release publish: ${command} is rate limited by the registry, retrying in ${String(wait / 60_000)} min`)
+  await sleep(wait)
+}
+
+/**
+ * Ask the registry whether a version exists, and with what integrity. A
+ * rate-limited read is retried while the wait ends before the run's deadline.
  * @param name - package name.
  * @param version - package version.
+ * @param deadline - the run's rate-limit deadline.
+ * @param progress - how many packages the run has published, for the failure message.
  * @returns The registry state for that version.
  */
-function registryState(name: string, version: string): RegistryState {
-  const result = attempt('npm', ['view', `${name}@${version}`, 'dist.integrity', '--json'])
-  if (result.status !== 0) {
+async function registryState(
+  name: string,
+  version: string,
+  deadline: RateLimitDeadline,
+  progress: string,
+): Promise<RegistryState> {
+  const command = `npm view ${name}@${version}`
+  let result = attempt('npm', ['view', `${name}@${version}`, 'dist.integrity', '--json'])
+  while (result.status !== 0) {
     const output = `${result.stdout}${result.stderr}`
     if (output.includes('E404') || output.includes('404 Not Found')) return { kind: 'absent' }
-    throw new Error(`npm view ${name}@${version} failed:\n${output}`)
+    if (classifyPublishFailure(output) !== 'rate-limited') throw new Error(`${command} failed:\n${output}`)
+    await waitOutRateLimit(command, output, deadline, progress)
+    result = attempt('npm', ['view', `${name}@${version}`, 'dist.integrity', '--json'])
   }
   const parsed: unknown = JSON.parse(result.stdout)
   if (typeof parsed !== 'string' || parsed === '') {
@@ -193,23 +225,14 @@ export async function publishTarball(
     const output = `${result.stdout}${result.stderr}`
     if (result.status === 0) return
 
-    const settled = registryState(name, version)
+    const settled = await registryState(name, version, deadline, progress)
     if (settled.kind === 'present' && settled.integrity === integrityOf(tarball)) {
       console.log(`release publish: ${name}@${version} landed despite a reported failure, continuing`)
       return
     }
     const failure = classifyPublishFailure(output)
     if (failure === 'rate-limited') {
-      const wait = deadline.nextWait(Date.now())
-      if (wait === undefined) {
-        throw new Error(
-          `npm publish ${name}@${version} is still rate limited at the run's deadline; ${progress}.`
-          + ' Dispatch the workflow again later: published versions are skipped.'
-          + `\n${output}`,
-        )
-      }
-      console.log(`release publish: ${name}@${version} is rate limited by the registry, retrying in ${String(wait / 60_000)} min`)
-      await sleep(wait)
+      await waitOutRateLimit(`npm publish ${name}@${version}`, output, deadline, progress)
       continue
     }
     if (tries === PUBLISH_ATTEMPTS || failure === 'rejected') {
@@ -259,7 +282,8 @@ async function main(): Promise<void> {
     const progress = `[${String(index + 1)}/${total}]`
     const tarball = join(directory, filename)
     const { name, version } = packedIdentity(tarball)
-    const state = registryState(name, version)
+    const settledSoFar = `${String(published)} published and ${String(skipped)} already present before it`
+    const state = await registryState(name, version, deadline, settledSoFar)
     if (state.kind === 'present') {
       const local = integrityOf(tarball)
       if (state.integrity !== local) {
@@ -276,7 +300,7 @@ async function main(): Promise<void> {
     // Space out the writes: the gap belongs between publishes, so a run that
     // only skips does not wait at all.
     if (published > 0) await sleep(PUBLISH_SPACING_MS)
-    await publishTarball(tarball, name, version, deadline, `${String(published)} published and ${String(skipped)} already present before it`)
+    await publishTarball(tarball, name, version, deadline, settledSoFar)
     console.log(`release publish: ${progress} ${name}@${version} published`)
     published += 1
   }
