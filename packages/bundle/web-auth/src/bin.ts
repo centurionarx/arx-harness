@@ -17,5 +17,10 @@ const worker = serveWorker(server, (error) => {
   process.exit(1)
 })
 installFailLoud(WORKER_NAME, process, () => worker.close())
-process.once('SIGTERM', () => { void worker.close().finally(() => process.exit(0)) })
+process.once('SIGTERM', () => {
+  worker.close().then(() => process.exit(0), (error: unknown) => {
+    process.stderr.write(`${WORKER_NAME}: stop failed: ${String(error)}\n`)
+    process.exit(1)
+  })
+})
 server.listen({ fd: LISTEN_FD })

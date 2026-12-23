@@ -15,9 +15,10 @@ interface BrokerRequest { operation: string; workerId: string; workspaceId: stri
  * Serve the history broker and an OpenAI-compatible model on one Unix socket. The model answers every request with
  * one short text.
  * @param root - Directory that receives the socket and contains the `volume` directory.
- * @returns The listening relay with everything it received.
+ * @returns The listening relay with everything it received; `faults.append` makes it refuse every later history write.
  */
 export async function relay(root: string) {
+  const faults = { append: false }
   const capability = randomBytes(32).toString('base64url')
   const sessionId = randomUUID()
   const header = { version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: join(root, 'volume') }
@@ -39,6 +40,7 @@ export async function relay(root: string) {
       if (request.url === '/_arx/worker-history') {
         if (request.headers['x-arx-worker-capability'] !== capability) { response.writeHead(403).end('{"error":"refused"}'); return }
         broker.push(body as BrokerRequest)
+        if (faults.append && (body as BrokerRequest).operation === 'append') { response.writeHead(500).end('{"error":"private cause"}'); return }
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: answer(body as BrokerRequest) }))
         return
       }
@@ -51,7 +53,7 @@ export async function relay(root: string) {
   })
   const socket = join(root, 'relay.sock')
   server.listen(socket); await once(server, 'listening')
-  return { server, socket, capability, sessionId, broker, models, events }
+  return { server, socket, capability, sessionId, broker, models, events, faults }
 }
 
 /**

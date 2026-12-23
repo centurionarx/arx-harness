@@ -52,7 +52,6 @@
     "@arx-ai/arx-app-boot": "workspace:^",
     "@arx-ai/arx-base": "workspace:^",
     "@arx-ai/arx-client-connection": "workspace:^",
-    "@arx-ai/arx-code-runtime-worker-thread": "workspace:^",
     "@arx-ai/arx-file-preview": "workspace:^",
     "@arx-ai/arx-file-reference-local": "workspace:^",
     "@arx-ai/arx-isolated-project-runtime": "workspace:^",

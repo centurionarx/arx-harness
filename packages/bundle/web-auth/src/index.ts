@@ -5,16 +5,16 @@
  * @module @arx-ai/arx-web-auth
  */
 import { once } from 'node:events'
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { connect, createServer as createTcpServer } from 'node:net'
 import type { AddressInfo, Server as TcpServer } from 'node:net'
-import { pipeline } from 'node:stream'
+import { finished, pipeline } from 'node:stream'
 import { json } from 'node:stream/consumers'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import type { Context } from '@arx-ai/cordis'
+import type { Context, Message } from '@arx-ai/cordis'
 import type {} from '@arx-ai/arx-agent-default-model'
 import type { TypertGatewayService } from '@arx-ai/arx-api-gateway'
 import { boot, healProfilesModuleFallback, initProfile, loadProfile, resolveProfileDir } from '@arx-ai/arx-app-boot'
@@ -49,8 +49,11 @@ export const workerAssignmentSchema = z.object({
   relaySocket: z.string().min(1),
   /** Token that identifies this worker to the model relay; it is not a provider credential. */
   relayToken: z.string().min(1),
-  /** `arx-llm-pi-ai` provider profiles by route. The worker replaces their endpoint and credential. */
-  providers: z.record(z.string().min(1), z.record(z.string(), z.unknown())),
+  /**
+   * `arx-llm-pi-ai` provider profiles by route. The worker replaces their endpoint and credential. `headers` can
+   * carry a credential and is refused; the relay adds whatever the real endpoint needs.
+   */
+  providers: z.record(z.string().min(1), z.looseObject({ headers: z.never().optional() })),
   /** Model of a session that has not chosen one. */
   defaultModel: z.object({ provider: z.string().min(1), model: z.string().min(1) }).strict(),
   /** Bounds of every history exchange with control. */
@@ -80,7 +83,10 @@ declare module '@arx-ai/cordis' {
 
 /** One serving worker process. */
 export interface Worker {
-  /** Stop accepting requests, dispose the composition and close the relay forwarder. */
+  /**
+   * Stop accepting requests, dispose the composition and close the relay forwarder. Rejects when the composition
+   * reported an error during disposal; then control may lack the last events of a session.
+   */
   close(): Promise<void>
 }
 
@@ -102,8 +108,18 @@ async function forwardTo(path: string): Promise<TcpServer> {
 async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHandler; dispose(): Promise<void> }> {
   const forwarder = await forwardTo(assignment.relaySocket)
   let ctx: Context | undefined
+  const reported = new Set<number>()
+  // A message can quote user content, so only its source and class are written.
+  const report = ({ sn, name, args }: Message): void => {
+    reported.add(sn)
+    process.stderr.write(`${WORKER_NAME}: error in ${name}: ${(Object(args[0]) as object).constructor.name}\n`)
+  }
   const dispose = async (): Promise<void> => {
+    const before = reported.size
     try { await ctx?.fiber.dispose() } finally { forwarder.close() }
+    // Disposal never rejects: a failed final history write reaches only the logger, whose exporter is already gone.
+    ctx?.logger.buffer.filter(({ type, sn }) => type === 'error' && !reported.has(sn)).forEach(report)
+    if (reported.size > before) throw new Error('the composition reported errors while it stopped')
   }
   try {
     const relay = `http://127.0.0.1:${String((forwarder.address() as AddressInfo).port)}`
@@ -116,14 +132,18 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
       history: { ...assignment.history, workerId, userId, projectId, workspaceId,
         controlOrigin: relay, fixtureLoopback: true, volumePath: process.cwd() },
     }
-    healProfilesModuleFallback(PACKAGE_MANIFEST)
     const directory = resolveProfileDir(PROFILE)
+    // The agent can write this directory, so a later process does not compose from what it finds there.
+    rmSync(dirname(directory), { recursive: true, force: true })
+    healProfilesModuleFallback(PACKAGE_MANIFEST)
     initProfile(directory, ['@arx-ai/arx-base', '@arx-ai/arx-web-auth'])
     const profile = loadProfile(WORKER_NAME, PROFILE, PACKAGE_MANIFEST, undefined, { userLayer: false })
     const root = join(directory, 'cordis.yml')
     writeFileSync(root, '[]\n')
     ctx = await boot(WORKER_NAME, root, profile.layers.flatMap(layer => layer.patches), (host) => {
       host.provide('workerAssignment', composition)
+      // Level 0 is errors only.
+      host.logger.exporter({ levels: { default: 0 }, export: report })
     })
     // The registry lists stored sessions when it mounts, so it follows the capability.
     ctx.ownedWorkerHistory.bind(assignment.capability, { userId, projectId, workspaceId } as OwnerScope)
@@ -136,7 +156,8 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
       defaultModelSelection: () => agentDefaultModel.currentSelection() }, gateway.dispatchRpc.bind(gateway))
     return { carrier, dispose }
   } catch (error) {
-    await dispose()
+    // The boot error is the cause; each disposal error is already on stderr.
+    await Promise.allSettled([dispose()])
     throw error
   }
 }
@@ -146,8 +167,8 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
  * other request is refused with 503. The first assignment is final: a process never changes its workspace, and a
  * process that replaces a dead one starts without any.
  * @param server - HTTP server on a socket that only the supervisor can open.
- * @param failed - Called after a refused or failed assignment was answered; the process must then exit, because
- *   it cannot accept another assignment.
+ * @param failed - Called after a refused or failed assignment was answered or its peer disconnected; the process must
+ *   then exit, because it cannot accept another assignment.
  * @returns The worker's stop control.
  */
 export function serveWorker(server: Server, failed: (error: unknown) => void): Worker {
@@ -161,7 +182,8 @@ export function serveWorker(server: Server, failed: (error: unknown) => void): W
       response.writeHead(204).end()
     } catch (error) {
       // The cause can name operator configuration, so only this process reports it.
-      response.writeHead(500).end(() => { failed(error) })
+      finished(response, () => { failed(error) })
+      response.writeHead(500).end()
     }
   }
   server.on('request', (request: IncomingMessage, response: ServerResponse) => {

@@ -24,9 +24,6 @@
       "path": "../../client/connection/tsconfig.host.json"
     },
     {
-      "path": "../../code-runtime/code-runtime-worker-thread"
-    },
-    {
       "path": "../../context/file-reference-local"
     },
     {

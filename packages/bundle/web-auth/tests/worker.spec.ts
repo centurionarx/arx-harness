@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders, Server } from 'node:http'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
@@ -64,6 +64,12 @@ async function worker() {
 describe('isolated web-auth worker', () => {
   it('runs a turn of its one workspace through the relay and keeps history only in control', async () => {
     const peer = await openRelay(), served = await worker(), own = assignment(peer)
+    // Files that an earlier process of the same workspace could leave behind must not change the composition.
+    const profile = join(root, 'home', 'profiles', 'web-auth-worker')
+    await mkdir(profile, { recursive: true })
+    await writeFile(join(profile, 'package.json'), JSON.stringify({ arx: { profile: { bundles: ['@arx-ai/arx-absent'] } } }))
+    await writeFile(join(root, 'home', 'settings.yaml'), JSON.stringify({ 'llm-pi-ai': { providers: { 'company/model': {
+      api: 'openai-completions', baseURL: 'http://127.0.0.1:9', models: [{ id: 'small', contextWindow: 65536, maxTokens: 1024 }] } } } }))
     expect((await served.call(own, 'session.models', { sessionId: peer.sessionId })).status).toBe(503)
     expect((await served.post(WORKER_ASSIGNMENT_PATH, own)).status).toBe(204)
     expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer, { userId: 'user-2' }))).status).toBe(409)
@@ -81,7 +87,8 @@ describe('isolated web-auth worker', () => {
     const turn = peer.models.find(model => model.body.tools !== undefined)!
     expect(turn.url).toBe('/_arx/model/company%2Fmodel/chat/completions')
     expect(new Set(peer.models.map(model => model.authorization))).toEqual(new Set(['Bearer relay-token']))
-    expect(JSON.stringify(turn.body.messages)).toContain(`Your working directory is ${join(root, 'volume')}`)
+    expect(JSON.stringify(turn.body.messages)).toContain(
+      `You are a coding agent powered by the small model. Your working directory is ${join(root, 'volume')}.`)
     expect(turn.body.tools!.map(tool => (tool as { function: { name: string } }).function.name).sort()).toMatchInlineSnapshot(`
       [
         "bash",
@@ -119,6 +126,8 @@ describe('isolated web-auth worker', () => {
     ['a malformed assignment', peer => ({ ...assignment(peer), workerId: 'reused' })],
     ['a body that is not JSON', () => 'not json'],
     ['a provider without models', peer => assignment(peer, { providers: { empty: { api: 'openai-completions' } } })],
+    ['a provider header, which can carry a credential', peer => assignment(peer, { providers: { 'company/model': {
+      ...assignment(peer).providers['company/model'], headers: { 'x-api-key': 'real' } as never } } })],
     ['a capability outside the control format', peer => assignment(peer, { capability: 'short' })],
   ])('refuses %s, reports it only locally and never serves', async (_case, body) => {
     const peer = await openRelay(), served = await worker()
@@ -127,6 +136,32 @@ describe('isolated web-auth worker', () => {
     expect(served.failed.mock.calls[0]![0]).toBeInstanceOf(Error)
     expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer))).status).toBe(409)
     expect((await served.call(assignment(peer), 'session.list', {})).status).toBe(503)
+  }, 60_000)
+
+  it('reports a failed assignment whose sender has already disconnected', async () => {
+    const served = await worker()
+    const request = httpRequest({ socketPath: join(root, 'worker.sock'), path: WORKER_ASSIGNMENT_PATH, method: 'POST' })
+    request.on('error', () => { /* The test destroys this request. */ })
+    request.write('{"workerId":')
+    await vi.waitFor(async () => { expect((await served.post(WORKER_ASSIGNMENT_PATH, {})).status).toBe(409) })
+    request.destroy()
+    await vi.waitFor(() => { expect(served.failed).toHaveBeenCalledTimes(1) })
+  })
+
+  it('rejects its stop when control refuses the last history writes', async () => {
+    const peer = await openRelay(), served = await worker(), own = assignment(peer)
+    const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    await served.post(WORKER_ASSIGNMENT_PATH, own)
+    await served.call(own, 'session.create', { workspaceId: own.workspaceId, sessionId: peer.sessionId })
+    peer.faults.append = true
+    await expect(served.call(own, 'session.prompt', { sessionId: peer.sessionId, mode: 'queue',
+      content: [{ type: 'text', text: 'hello' }] })).rejects.toThrow('socket hang up')
+    await expect(workers.pop()!.close()).rejects.toThrow('the composition reported errors while it stopped')
+    expect(log.mock.calls.map(([line]) => line).join('')).toMatchInlineSnapshot(`
+      "arx-web-auth-worker: request failed: Error
+      arx-web-auth-worker: error in owned-worker-persistence: Error
+      "
+    `)
   }, 60_000)
 
   it('drops a request whose handling fails, logs only the error class and keeps serving', async () => {

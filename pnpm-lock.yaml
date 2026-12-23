@@ -1658,9 +1658,6 @@ importers:
       '@arx-ai/arx-client-connection':
         specifier: workspace:^
         version: link:../../client/connection
-      '@arx-ai/arx-code-runtime-worker-thread':
-        specifier: workspace:^
-        version: link:../../code-runtime/code-runtime-worker-thread
       '@arx-ai/arx-file-preview':
         specifier: workspace:^
         version: link:../../fs/file-preview

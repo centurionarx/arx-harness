@@ -24,6 +24,11 @@
 - id: session-telemetry-otel
   disabled: true
 
+# The supervisor's assignment is the only configuration. The agent can write
+# `$ARX_HOME/settings.yaml`, whose sections would override it in a later process.
+- id: settings
+  disabled: true
+
 # The worker has no network.
 - id: tool-web
   disabled: true
@@ -39,9 +44,6 @@
     - id: worker-history
       name: '@arx-ai/arx-isolated-project-runtime/worker'
       config: !!js ctx.workerAssignment.history
-
-    - id: code-runtime
-      name: '@arx-ai/arx-code-runtime-worker-thread'
 
     - id: storage
       name: '@arx-ai/arx-storage'
