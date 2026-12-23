@@ -20,7 +20,7 @@ beforeEach(async () => {
   servers = []; workers = []
   await mkdir(join(root, 'volume'))
   vi.stubEnv('ARX_HOME', join(root, 'home'))
-  vi.stubEnv('ARX_WEB_AUTH_RELAY_TOKEN', '')
+  for (const name of ['ARX_WEB_AUTH_RELAY_TOKEN', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy']) vi.stubEnv(name, undefined)
   vi.spyOn(process, 'cwd').mockReturnValue(join(root, 'volume'))
 })
 afterEach(async () => {
@@ -79,6 +79,7 @@ describe('isolated web-auth worker', () => {
     expect(await idle()).toBe(503)
     expect((await served.post(WORKER_ASSIGNMENT_PATH, own)).status).toBe(200)
     expect(await idle()).toBe(204)
+    expect(process.env.HTTPS_PROXY).toBeUndefined()
     const model = Promise.withResolvers<undefined>()
     peer.faults.model = model.promise
     expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer, { userId: 'user-2' }))).status).toBe(409)
@@ -170,6 +171,20 @@ describe('isolated web-auth worker', () => {
     await vi.waitFor(async () => { expect((await served.post(WORKER_ASSIGNMENT_PATH, {})).status).toBe(409) })
     request.destroy()
     await vi.waitFor(() => { expect(served.failed).toHaveBeenCalledTimes(1) })
+  })
+
+  it('gives commands the proxy of the assignment, and none without it', async () => {
+    const peer = await openRelay(), socket = join(root, 'egress.sock'), asked: string[] = []
+    const proxy = createServer().on('connect', (request: IncomingMessage, client) => {
+      asked.push(request.url!); client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+    }).listen(socket)
+    servers.push(proxy); await once(proxy, 'listening')
+    const served = await worker()
+    expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer, { egressSocket: socket }))).status).toBe(200)
+    expect([process.env.https_proxy, process.env.NO_PROXY]).toEqual([process.env.HTTPS_PROXY, 'localhost,127.0.0.1,::1'])
+    const request = httpRequest(process.env.HTTPS_PROXY!, { method: 'CONNECT', path: 'registry.invalid:443' }).end()
+    const [response] = await once(request, 'connect') as [IncomingMessage]
+    expect([response.statusCode, asked]).toEqual([403, ['registry.invalid:443']])
   })
 
   it('confirms that a closed request has ended, and refuses the operation afterwards', async () => {

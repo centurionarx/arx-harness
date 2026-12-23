@@ -5,6 +5,7 @@
 - User B runs in another process and lists its own volume: 0 files, 2 worker processes.
 - User B opens the session of A: refused with 403.
 - The model server saw only the configured credential: true.
+- A command of B asks the internet proxy for a listed site: HTTP/1.1 200 OK, for another one: HTTP/1.1 403 Forbidden.
 - User B leaves a page that loads the history during a command: request abandoned, command still running true, its answer: finished.
 - User B reloads the open page again and again during a turn: 12 of 12 commands answered, turn completed, same worker true.
 - The worker of B is killed during a command, and the same session continues: resumed.

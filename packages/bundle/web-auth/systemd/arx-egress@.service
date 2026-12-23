@@ -1,0 +1,16 @@
+# One forwarder per worker, so one worker can use up only its own connections. Its only address is the local proxy.
+[Unit]
+Description=arx web-auth internet forwarder of worker %i
+BindsTo=arx-worker@%i.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=64 127.0.0.1:3128
+DynamicUser=yes
+User=e%i
+IPAddressAllow=127.0.0.1
+IPAddressDeny=any
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=

@@ -161,7 +161,7 @@ describe('supervisor configuration', () => {
 
 describe('request routing', () => {
   it('stops leftovers first, starts one worker for concurrent requests and never shows it the control credential', async () => {
-    const f = await setup()
+    const f = await setup({ egressSocket: '/run/egress.sock' })
     expect(f.log).toEqual(['stop all'])
     const first = f.send('/api/session.history', { workspace: 'a', body: 'one' })
     const second = f.send('/api/session.history', { workspace: 'a', body: 'two' })
@@ -171,7 +171,7 @@ describe('request routing', () => {
     expect((await second.response).status).toBe(200)
     expect(f.log).toEqual(['stop all', 'start ' + f.volume('a')])
     const { assignment, seen } = f.worker('a')!
-    expect(assignment).toMatchObject({ userId: 'u', projectId: 'p', workspaceId: 'a', relaySocket: '/run/relay.sock',
+    expect(assignment).toMatchObject({ userId: 'u', projectId: 'p', workspaceId: 'a', relaySocket: '/run/relay.sock', egressSocket: '/run/egress.sock',
       providers: { main: { api: 'openai-completions', models: [{ id: 'small' }] } } })
     expect(['capability-' + first.id, 'capability-' + second.id]).toContain(assignment!.capability)
     expect(JSON.stringify([assignment, seen])).not.toMatch(/fixture-credential|Bearer real|model\.invalid/)

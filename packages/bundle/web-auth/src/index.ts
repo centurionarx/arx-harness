@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import { rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { connect, createServer as createTcpServer } from 'node:net'
-import type { AddressInfo, Server as TcpServer } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { finished, pipeline } from 'node:stream'
 import { json } from 'node:stream/consumers'
 import { join } from 'node:path'
@@ -55,6 +55,8 @@ export const workerAssignmentSchema = z.object({
   capability: z.string().min(1),
   /** Unix socket of the supervisor's relay for history and model requests. */
   relaySocket: z.string().min(1),
+  /** Unix socket of the HTTPS proxy that commands may use. Without it, commands have no network. */
+  egressSocket: z.string().min(1).optional(),
   /** Token that identifies this worker to the model relay; it is not a provider credential. */
   relayToken: z.string().min(1),
   /**
@@ -100,16 +102,16 @@ export interface Worker {
 
 /**
  * Listen on a loopback port and forward every connection to a Unix socket. The worker has a private network
- * namespace, so only its own processes reach the port. Provider SDKs and `fetch` need a TCP address.
+ * namespace, so only its own processes reach the port. Provider SDKs, `fetch`, npm and git need a TCP address.
  */
-async function forwardTo(path: string): Promise<TcpServer> {
+async function forwardTo(path: string): Promise<{ url: string; close(): void }> {
   const forwarder = createTcpServer((client) => {
     // A failure of either side destroys both; the HTTP client on this side reports it.
     pipeline(client, connect(path), client, () => {})
   })
   forwarder.listen(0, '127.0.0.1')
   await once(forwarder, 'listening')
-  return forwarder
+  return { url: `http://127.0.0.1:${String((forwarder.address() as AddressInfo).port)}`, close: () => { forwarder.close() } }
 }
 
 /** Boot the worker composition for `assignment`; the current directory is the assigned workspace volume. */
@@ -117,17 +119,22 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
   // The default home belongs to a person, and this program replaces a profile in the home it uses.
   if (!process.env.ARX_HOME) throw new Error('ARX_HOME must name a directory of this worker alone')
   const forwarder = await forwardTo(assignment.relaySocket)
+  const egress = assignment.egressSocket === undefined ? undefined : await forwardTo(assignment.egressSocket)
   let ctx: Context | undefined
   let errors = 0
   const dispose = async (): Promise<void> => {
     const before = errors
-    try { await ctx?.fiber.dispose() } finally { forwarder.close() }
+    try { await ctx?.fiber.dispose() } finally { forwarder.close(); egress?.close() }
     // Disposal never rejects: a failed final history write reaches only the logger.
     if (errors > before) throw new Error('the composition reported errors while it stopped')
   }
   try {
-    const relay = `http://127.0.0.1:${String((forwarder.address() as AddressInfo).port)}`
+    const relay = forwarder.url
     process.env[RELAY_TOKEN_ENV] = assignment.relayToken
+    // Commands inherit these. Tools differ in the case that they read.
+    const local = 'localhost,127.0.0.1,::1'
+    Object.assign(process.env, egress === undefined ? {}
+      : { HTTPS_PROXY: egress.url, https_proxy: egress.url, NO_PROXY: local, no_proxy: local })
     const { workerId, userId, projectId, workspaceId } = assignment
     const composition: WorkerComposition = {
       providers: Object.fromEntries(Object.entries(assignment.providers).map(([route, profile]) => [route,

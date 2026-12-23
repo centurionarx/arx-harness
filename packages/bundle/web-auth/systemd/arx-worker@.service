@@ -2,8 +2,8 @@
 # product. It has its own system user, its own network namespace without a route, and no view of other volumes.
 [Unit]
 Description=arx isolated worker %i
-BindsTo=arx-supervisor.service arx-relay@%i.socket
-After=arx-supervisor.service arx-relay@%i.socket
+BindsTo=arx-supervisor.service arx-relay@%i.socket arx-egress@%i.socket
+After=arx-supervisor.service arx-relay@%i.socket arx-egress@%i.socket
 CollectMode=inactive-or-failed
 
 [Service]
@@ -18,7 +18,7 @@ StateDirectoryMode=0700
 TemporaryFileSystem=/run:ro /var/lib/arx:ro /dev/shm:mode=1777
 BindPaths=/var/lib/arx-worker/%i:/var/lib/arx/volumes/%i
 WorkingDirectory=/var/lib/arx/volumes/%i
-BindPaths=/run/arx-relay/%i.sock:/run/arx-relay.sock
+BindPaths=/run/arx-relay/%i.sock:/run/arx-relay.sock /run/arx-egress/%i.sock:/run/arx-egress.sock
 # PrivateTmp gives each process a new home: content that an earlier process left cannot stop or change this one.
 Environment=HOME=/tmp/home ARX_HOME=/tmp/home/.arx PATH=/opt/arx/node/bin:/usr/bin:/bin
 InaccessiblePaths=-/etc/arx -/var/lib/arx-worker -/var/lib/private/arx-worker
