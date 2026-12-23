@@ -10,6 +10,7 @@
 
 import { write } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { inspect } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import type { ResourceLimits } from 'node:worker_threads'
 
@@ -149,8 +150,12 @@ function start({ entry, workerData, resourceLimits, captureOutput, busyReportMs 
   }
   worker.on('message', (message: unknown) => { forward(worker, { message }) })
   worker.on('error', (thrown: unknown) => {
-    const { message, name, stack } = thrown instanceof Error ? thrown : new Error(String(thrown))
-    forward(worker, { error: message, name, stack: stack ?? message })
+    // The program chooses these values, so none of them has to be text.
+    const { message, name, stack }: Record<'message' | 'name' | 'stack', unknown> = thrown instanceof Error
+      ? { message: thrown.message, name: thrown.name, stack: thrown.stack }
+      : { message: thrown, name: 'Error', stack: undefined }
+    const error = typeof message === 'string' ? message : inspect(message)
+    forward(worker, { error, name: typeof name === 'string' ? name : 'Error', stack: typeof stack === 'string' ? stack : error })
   })
   worker.on('exit', (code) => {
     exitCode = code

@@ -5059,6 +5059,12 @@ importers:
       '@arx-ai/arx-llm':
         specifier: workspace:^
         version: link:../../llm/llm
+      '@arx-ai/arx-sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
+      '@arx-ai/arx-sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
       '@arx-ai/arx-scope':
         specifier: workspace:^
         version: link:../../core/scope
@@ -5071,6 +5077,9 @@ importers:
       '@arx-ai/arx-tools':
         specifier: workspace:^
         version: link:../../core/tools
+      '@arx-ai/arx-user-approval':
+        specifier: workspace:^
+        version: link:../../interaction/user-approval
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis

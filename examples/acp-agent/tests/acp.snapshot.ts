@@ -648,6 +648,15 @@ const SCENARIOS: Scenario[] = [
     headerClass: 'advanced',
     configPath: ADVANCED_CONFIG,
   },
+  // Host code cannot run under a file policy, so a confined session asks for full access first.
+  {
+    name: 'cordis-host-code-rejected',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'advanced',
+    configPath: ADVANCED_CONFIG,
+    env: { ARX_PERMISSION_MODE: 'workspace-write' },
+  },
   {
     name: 'cordis-inspect-jsdoc',
     hasModelTurn: true,

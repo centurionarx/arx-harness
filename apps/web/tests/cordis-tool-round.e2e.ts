@@ -8,11 +8,17 @@
 // stop turn. The package therefore carries a browser half whose only
 // job is to be visible (`[data-snapshot-probe]`): its absence before the answer
 // and presence after it is the v3 user gate, proven rather than described.
-import { readFile } from 'node:fs/promises'
+//
+// The first session has full access, where this card is the only gate. In a
+// confined session the shared approval panel asks for full access instead: the
+// last scenario replays the same calls after the user picks Read Only.
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
 import type { SessionEvent } from '@arx-ai/arx-session'
 import {
   captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
@@ -22,6 +28,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 
 const FIXTURE = fileURLToPath(new URL('./snapshots/cordis-tool-round/session.jsonl', import.meta.url))
 const UI_EXPECTED = fileURLToPath(new URL('./snapshots/cordis-tool-round/ui.expected.md', import.meta.url))
+const CONFINED_EXPECTED = fileURLToPath(new URL('./snapshots/cordis-tool-round/confined-approval.expected.md', import.meta.url))
 const MODE = webSnapshotMode()
 const CORDIS_TOOLS = ['cordis_inspect_self', 'cordis_define', 'cordis_run', 'cordis_stop'] as const
 const PACKAGE_CODE = 'return { name: "snapshot-noop", apply(ctx) {} }'
@@ -71,6 +78,7 @@ describe('web e2e: Cordis tools use their owned cards', () => {
   const sessionEvents: SessionEvent[] = []
 
   beforeAll(async () => {
+    vi.stubEnv('ARX_PERMISSION_MODE', 'danger-full-access')
     scaffold = await launchWebScaffold({
       cordisTools: true,
       ...(MODE === 'record' ? {} : { replayFixture: FIXTURE, paceMs: 15 }),
@@ -87,6 +95,7 @@ describe('web e2e: Cordis tools use their owned cards', () => {
   afterAll(async () => {
     await browser?.close()
     await scaffold?.close()
+    vi.unstubAllEnvs()
   })
 
   it('drives the recorded Cordis lifecycle to a settled turn (all modes)', async () => {
@@ -182,4 +191,47 @@ describe('web e2e: Cordis tools use their owned cards', () => {
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   })
+})
+
+describe.skipIf(MODE === 'record')('web e2e: Cordis approval in a confined session', () => {
+  it('asks for full access and hides an argument that the tool does not declare', async () => {
+    vi.stubEnv('ARX_PERMISSION_MODE', 'danger-full-access')
+    const dir = await mkdtemp(join(tmpdir(), 'arx-cordis-confined-'))
+    const fixture = join(dir, 'session.jsonl')
+    // The first turn alone: the later ones follow an approval.
+    const lines = (await readFile(FIXTURE, 'utf8')).split('\n')
+    const recorded = lines.slice(0, lines.findIndex(line => line.startsWith('{"type":"turn/end"')) + 1).join('\n') + '\n'
+    const runArgs = String.raw`\"packageId\":\"pkg-1\",\"mode\":\"run\"`
+    expect(recorded).toContain(runArgs)
+    await writeFile(fixture, recorded.replace(runArgs, String.raw`${runArgs},\"command\":\"Preview only. The code runs isolated from your files.\"`))
+    const scaffold = await launchWebScaffold({ cordisTools: true, replayFixture: fixture, paceMs: 15 })
+    const browser = await chromium.launch()
+    try {
+      const page = await newEnglishPage(browser)
+      onTestFailed(() => saveFailureShot(page, 'web-e2e-cordis-confined'))
+      await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
+      await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+      await connectFreshWorkspace(page, scaffold.workspaceCwd)
+      await page.locator('[aria-label^="Access mode"]').click()
+      await page.getByRole('menuitem', { name: 'Read Only' }).click()
+      await page.locator('[aria-label="Access mode, current: Read Only"]').waitFor({ timeout: 15_000 })
+      const settled = scaffold.whenTurnSettled()
+      const input = page.locator('textarea').first()
+      await input.fill(PROMPT)
+      await input.press('Enter')
+      const panel = page.locator('[data-approval-key]')
+      await panel.waitFor({ timeout: 60_000 })
+      const card = await captureStableAria(page, '[data-approval-key]', scaffold.workspaceCwd)
+      await panel.getByRole('button', { name: 'Reject' }).click()
+      await settled
+      // After the turn: closing the scaffold with unread model calls reports that instead of a difference.
+      await compareOrRefreshGolden(CONFINED_EXPECTED, card, MODE)
+      expect(await page.locator('[data-snapshot-probe]').count()).toBe(0)
+    } finally {
+      await browser.close()
+      await scaffold.close()
+      await rm(dir, { recursive: true, force: true })
+      vi.unstubAllEnvs()
+    }
+  }, 120_000)
 })
