@@ -17,7 +17,7 @@ import * as SubagentSpawn from '@arx-ai/arx-subagent-spawn-in-process'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import TeamService, { foldTeam, TeamId, TeamMessageId } from '../src/index.ts'
 import type { TeamMemberSnapshot, TeamMessageSnapshot, TeamTaskSnapshot } from '../src/index.ts'
-import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
+import { laneTimeoutAtLeast } from '../../../../scripts/coverage-partitions.ts'
 
 const SIGNAL = new AbortController().signal
 /**
@@ -30,11 +30,10 @@ const SIGNAL = new AbortController().signal
  * slowest Windows runner observed spent about 0.6 s per fsync, which projects
  * about 28 s for the busiest case. The floor is about twice that projection. An
  * idle host settles every case in under a second. An invalid
- * `ARX_COVERAGE_TEST_TIMEOUT_MS` makes `coverageTestTimeoutOptions` throw, so
+ * `ARX_COVERAGE_TEST_TIMEOUT_MS` makes `laneTimeoutAtLeast` throw, so
  * the spec fails on import instead of falling back to the floor.
  */
-const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
-const PERSISTENCE_TEST_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 60_000)
+const PERSISTENCE_TEST_TIMEOUT_MS = laneTimeoutAtLeast(60_000)
 /** Time kept before the case budget ends so a failing `settled` reports its assertion diff. */
 const ASSERTION_REPORT_MARGIN_MS = PERSISTENCE_TEST_TIMEOUT_MS / 10
 const roots: string[] = []

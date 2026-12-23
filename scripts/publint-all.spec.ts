@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from './coverage-partitions.ts'
+import { laneTimeoutAtLeast } from './coverage-partitions.ts'
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 /**
@@ -13,8 +13,7 @@ const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
  * contended lane takes the larger of that floor and its own budget, which
  * `--testTimeout` cannot reach inside a synchronous spawn.
  */
-const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
-const RUNNER_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 5_000)
+const RUNNER_TIMEOUT_MS = laneTimeoutAtLeast(5_000)
 const runner = fileURLToPath(new URL('./publint-all.ts', import.meta.url))
 const roots: string[] = []
 

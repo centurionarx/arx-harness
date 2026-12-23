@@ -100,9 +100,11 @@ async undefine(agent: Agent, pluginId: CordisDynamicPluginId): Promise<DynamicCo
  * @param packageId - Immutable Package version to activate.
  * @param mode - Whether to run the current version or switch versions.
  * @param signal - Tool-call cancellation signal while the activation request is being created.
+ * @param approve - Asked once the activation is known to be possible, with the Package's name. It resolves to whether the
+ * user approved this activation, so that its Client code needs no second approval, and rejects to refuse the activation.
  * @returns The successful activation identity or an actionable refusal.
  */
-async run( agent: Agent, pluginId: CordisDynamicPluginId, packageId: CordisDynamicPackageId, mode: CordisDynamicRunMode, signal?: AbortSignal, ): Promise<DynamicCordisRunResponse>
+async run( agent: Agent, pluginId: CordisDynamicPluginId, packageId: CordisDynamicPackageId, mode: CordisDynamicRunMode, signal?: AbortSignal, approve?: (packageName: string) => Promise<boolean>, ): Promise<DynamicCordisRunResponse>
 
 /**
  * Start Host code for an approved request or a direct panel gesture.

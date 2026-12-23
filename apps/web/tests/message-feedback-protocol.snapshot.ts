@@ -65,7 +65,7 @@ describe('message feedback Host Remote protocol', () => {
       const payload = { args: { request } }
       const response = await fetch(`${scaffold.baseUrl}/api/${endpoint}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...scaffold.accessHeaders },
         body: JSON.stringify({
           type: 'client-request',
           rpcId,

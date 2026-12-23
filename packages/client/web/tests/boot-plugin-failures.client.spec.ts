@@ -5,7 +5,7 @@ import type {
   ClientBundleRegistration, ClientModuleCreateOptions, ClientModuleLoaderTarget, ClientModuleSystem, ArxWindow,
   WebBootEntry,
 } from '@arx-ai/arx-client-modules/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Loader from '@arx-ai/cordis-plugin-loader'
 import { BootPage } from '../src/boot-page.ts'
 import { AppWebEntry } from '../src/boot.ts'
@@ -15,8 +15,12 @@ const win = globalThis as ArxWindow
 const moduleFace = modulesClient as unknown as Record<string, unknown>
 type Factory = ClientBundleRegistration['factory']
 
+// The browser already holds access; access-gate.client.spec.ts covers a browser without it.
+beforeEach(() => { vi.stubGlobal('fetch', async () => new Response(null, { status: 204 })) })
+
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   delete win.__ARX_BOOT__
   delete win.__ModuleLoader__
   delete (globalThis as { __ARX_TRANSPORT__?: unknown }).__ARX_TRANSPORT__
@@ -231,7 +235,7 @@ describe('supersession during boot', () => {
     const container = document.createElement('div')
     const entry = new AppWebEntry(container)
     const running = entry.run()
-    await Promise.resolve()
+    await vi.waitFor(() => { expect(prefetch).toHaveBeenCalledOnce() })
     await entry.dispose()
     release()
     await running
@@ -335,7 +339,7 @@ describe('supersession during boot', () => {
     const container = document.createElement('div')
     const entry = new AppWebEntry(container)
     const running = entry.run()
-    await Promise.resolve()
+    await vi.waitFor(() => { expect(fail).toBeDefined() })
     await entry.dispose()
     fail(new Error('late'))
     await running

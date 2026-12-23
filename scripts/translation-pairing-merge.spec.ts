@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { laneTimeoutAtLeast } from './coverage-partitions.ts'
 import { gitBlobHash, storeGitBlob } from './translation-pairing-git.ts'
 import {
   mergeTranslationPairingRecords as mergeTranslationPairingRecordsWithScope,
@@ -272,10 +273,7 @@ function expectMergedPair(fixture: Fixture): void {
   )
 }
 
-// Matches ARX_COVERAGE_TEST_TIMEOUT_MS in .github/workflows/ci.yml: a describe
-// value overrides the lane's --testTimeout, so a smaller one caps these cases
-// below what the contended coverage lane already grants them.
-describe('translation pairing merge composition', { timeout: 30_000 }, () => {
+describe('translation pairing merge composition', { timeout: laneTimeoutAtLeast(30_000) }, () => {
   it('rejects a pairing-record path outside the repository', () => {
     const fixture = createFixture(false)
 
