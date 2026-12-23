@@ -30,13 +30,14 @@ export const modelRelaySchema = z.object({
     }),
     /** Real endpoint, without the protocol's own path. Plain HTTP is for a loopback model server. */
     baseURL: z.url({ protocol: /^https?$/ }).refine((value) => {
-      const { protocol, hostname } = new URL(value)
-      return protocol === 'https:' || ['127.0.0.1', '[::1]', 'localhost'].includes(hostname)
-    }, 'an endpoint outside loopback must use HTTPS'),
-    /** Headers with the real credential. They never reach a worker. */
-    headers: z.record(z.string(), z.string()),
+      const { protocol, hostname, username, password, search, hash } = new URL(value)
+      return username + password + search + hash === ''
+        && (protocol === 'https:' || ['127.0.0.1', '[::1]', 'localhost'].includes(hostname))
+    }, 'an endpoint must use HTTPS outside loopback and have no user info, query or fragment'),
+    /** Headers with the real credential. They never reach a worker and replace a header of the same name. */
+    headers: z.record(z.string().toLowerCase(), z.string().min(1)),
   }).strict()),
-  /** Inference requests that one user may start within an hour, over all of the user's workers. */
+  /** Inference requests that one user may start in one window of an hour, over all workers. A refused one counts too. */
   requestsPerHour: z.number().int().positive(),
   /** Inference requests of one user that may run at the same time. */
   concurrentRequests: z.number().int().positive(),
@@ -46,16 +47,56 @@ export const modelRelaySchema = z.object({
 /** Parsed model access. */
 export type ModelRelayConfig = z.infer<typeof modelRelaySchema>
 
-/** The part of an inference request that the relay checks. */
-const inferenceSchema = z.looseObject({
-  model: z.string(),
-  // A tool with another type runs at the provider, for example a Web search, and would bypass the site list.
-  tools: z.array(z.looseObject({ type: z.enum(['function', 'custom']).optional() })).optional(),
-  mcp_servers: z.never().optional(),
-  web_search_options: z.never().optional(),
-  plugins: z.never().optional(),
-  background: z.literal(false).optional(),
-})
+const fields = (...names: string[]): Record<string, z.ZodOptional<z.ZodUnknown>> =>
+  Object.fromEntries(names.map(name => [name, z.unknown().optional()]))
+/**
+ * Every field that an inference request may have. Other fields can select another model, load stored data or run
+ * something at the provider. A tool of another type runs at the provider, for example a Web search, and would bypass the
+ * site list. The relay sends the parsed value, so a provider that reads JSON differently sees the same request.
+ */
+const INFERENCE_SCHEMAS = {
+  'openai-completions': z.strictObject({ model: z.string(),
+    tools: z.array(z.strictObject({ type: z.literal('function'), ...fields('function', 'cache_control') })).optional(),
+    ...fields('messages', 'stream', 'stream_options', 'store', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stop', 'seed',
+      'tool_choice', 'parallel_tool_calls', 'tool_stream', 'reasoning', 'reasoning_effort', 'thinking', 'enable_thinking',
+      'chat_template_kwargs', 'response_format', 'prompt_cache_key', 'prompt_cache_retention') }),
+  'openai-responses': z.strictObject({ model: z.string(),
+    tools: z.array(z.strictObject({ type: z.enum(['function', 'custom']),
+      ...fields('name', 'description', 'parameters', 'strict', 'format', 'defer_loading') })).optional(),
+    ...fields('input', 'instructions', 'stream', 'store', 'max_output_tokens', 'temperature', 'top_p', 'tool_choice', 'parallel_tool_calls',
+      'reasoning', 'include', 'text', 'prompt_cache_key', 'prompt_cache_options', 'prompt_cache_retention') }),
+  'anthropic-messages': z.strictObject({ model: z.string(),
+    tools: z.array(z.strictObject({ type: z.literal('custom').optional(), ...fields('name', 'description', 'input_schema', 'cache_control',
+      'strict', 'eager_input_streaming', 'defer_loading', 'input_examples') })).optional(),
+    ...fields('messages', 'system', 'stream', 'max_tokens', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'tool_choice', 'thinking',
+      'output_config', 'metadata', 'cache_control') }),
+}
+
+/** Content that the model adapters send. Any other type can make the provider load an address or a stored file, or run a tool. */
+const CONTENT_TYPES = new Set(['text', 'image', 'base64', 'image_url', 'ephemeral', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result',
+  'tool_reference', 'tool_addition', 'tool_removal', 'function', 'custom', 'grammar', 'message', 'input_text', 'output_text', 'input_image',
+  'refusal', 'reasoning', 'reasoning_text', 'summary_text', 'reasoning.text', 'reasoning.summary', 'reasoning.encrypted', 'function_call',
+  'function_call_output', 'custom_tool_call', 'custom_tool_call_output', 'additional_tools', 'tool_search_call', 'tool_search_output'])
+/** Tool arguments and their schemas. They are data for the model, with any field names. */
+const FREE_FORM = new Set(['arguments', 'input', 'input_schema', 'parameters'])
+
+/** Whether the provider can answer from the conversation alone. Names are compared without case, as some providers do. */
+function isSelfContained(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return true
+  if (Array.isArray(value)) return value.every(isSelfContained)
+  return Object.entries(value).every(([name, item]: [string, unknown]) => {
+    const key = name.toLowerCase()
+    if (FREE_FORM.has(key)) return true
+    if (key === 'type') return CONTENT_TYPES.has(String(item))
+    if (key === 'file_id' || key === 'file_url') return false
+    if ((key === 'url' || key === 'image_url') && typeof item === 'string') return item.startsWith('data:')
+    return isSelfContained(item)
+  })
+}
+
+function refuse(response: ServerResponse, status: number, message: string): void {
+  response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message } }))
+}
 
 async function readBody(request: IncomingMessage, maxBytes: number): Promise<Buffer | undefined> {
   const chunks: Buffer[] = []
@@ -68,11 +109,12 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<Buf
   return Buffer.concat(chunks)
 }
 
-function parseInference(body: Buffer): z.infer<typeof inferenceSchema> | undefined {
+function parseInference(api: keyof typeof INFERENCE_SCHEMAS, body: Buffer): { model: string } | undefined {
   let value: unknown
   try { value = JSON.parse(body.toString()) }
   catch { return undefined } // Only JSON syntax can fail here, and the caller answers it like any other refused body.
-  return inferenceSchema.safeParse(value).data
+  const inference: Record<string, unknown> & { model: string } | undefined = INFERENCE_SCHEMAS[api].safeParse(value).data
+  return [inference?.messages, inference?.input, inference?.system].every(isSelfContained) ? inference : undefined
 }
 
 /**
@@ -89,12 +131,15 @@ export function createRelay(controlOrigin: string, config: ModelRelayConfig, use
   // resets the counts. Upgrade path: account usage in control, together with a spending limit.
   const usage = new Map<string, { since: number; started: number; running: number }>()
 
-  /** Send one request and stream its answer. `refusals: false` answers 502 instead of passing a 401 or 403 on. */
-  const forward = async (response: ServerResponse, url: string, init: RequestInit, refusals: boolean): Promise<number> => {
+  /**
+   * Send one request and stream its answer. With `secrets`, an error answer loses every occurrence of them, and a refused
+   * credential becomes a 502, because a provider can quote the credential in whole or in part.
+   */
+  const forward = async (response: ServerResponse, url: string, init: RequestInit, secrets: string[]): Promise<number> => {
     const controller = new AbortController()
     response.once('close', () => { controller.abort() })
     const result = await fetch(url, { ...init, method: 'POST', redirect: 'error', signal: controller.signal })
-    if (!refusals && (result.status === 401 || result.status === 403)) {
+    if (secrets.length > 0 && (result.status === 401 || result.status === 403)) {
       await result.body?.cancel()
       response.writeHead(502).end()
       return result.status
@@ -104,7 +149,9 @@ export function createRelay(controlOrigin: string, config: ModelRelayConfig, use
       return value === null ? [] : [[name, value] as const]
     })
     response.writeHead(result.status, Object.fromEntries(headers))
-    if (result.body === null) response.end()
+    if (secrets.length > 0 && !result.ok) {
+      response.end(secrets.reduce((text, secret) => text.replaceAll(secret, '[redacted]'), await result.text()))
+    } else if (result.body === null) response.end()
     else await pipeline(Readable.fromWeb(result.body as Parameters<typeof Readable.fromWeb>[0]), response)
     return result.status
   }
@@ -115,7 +162,7 @@ export function createRelay(controlOrigin: string, config: ModelRelayConfig, use
       headers: { 'content-type': 'application/json',
         [WORKER_CAPABILITY_HEADER]: String(request.headers[WORKER_CAPABILITY_HEADER] ?? '') },
       body: Readable.toWeb(request) as unknown as ReadableStream, duplex: 'half',
-    } as RequestInit, true)
+    } as RequestInit, [])
   }
 
   const model = async (request: IncomingMessage, response: ServerResponse, path: string, search: string): Promise<void> => {
@@ -126,41 +173,44 @@ export function createRelay(controlOrigin: string, config: ModelRelayConfig, use
     const [route, provider] = Object.entries(config.providers).find(([name, { profile }]) =>
       path === MODEL_RELAY_PATH + encodeURIComponent(name) + INFERENCE_PATHS[profile.api]) ?? []
     if (route === undefined || provider === undefined) { response.writeHead(404).end(); return }
-    const body = await readBody(request, config.maxRequestBytes)
-    if (body === undefined) { response.writeHead(413).end(); return }
-    const inference = parseInference(body)
-    if (inference === undefined || !provider.profile.models.some(({ id }) => id === inference.model)) {
-      response.writeHead(403).end(); return
-    }
     const now = Date.now()
     let used = usage.get(user)
     if (used === undefined) usage.set(user, used = { since: now, started: 0, running: 0 })
     if (now - used.since >= HOUR_MS) { used.since = now; used.started = 0 }
     if (used.started >= config.requestsPerHour || used.running >= config.concurrentRequests) {
-      response.writeHead(429, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ error: { message: 'The model usage limit of this account was reached' } }))
+      refuse(response, 429, 'The model usage limit of this account was reached')
       return
     }
-    used.started += 1
+    // Counted before the body is read, so unfinished bodies are bounded as well.
     used.running += 1
+    used.started += 1
     try {
+      const body = await readBody(request, config.maxRequestBytes)
+      if (body === undefined) { response.writeHead(413).end(); return }
+      const inference = parseInference(provider.profile.api, body)
+      if (inference === undefined || !provider.profile.models.some(({ id }) => id === inference.model)) {
+        refuse(response, 403, 'The request has a model, field or tool that this deployment does not allow')
+        return
+      }
       const headers: Record<string, string> = { 'content-type': 'application/json' }
       for (const name of ['accept', 'anthropic-version', 'anthropic-beta']) {
         const value = request.headers[name]
         if (value !== undefined) headers[name] = String(value)
       }
-      // A provider can quote part of the credential when it refuses it, so the worker does not see that answer.
+      // The whole header value first, then the credential without its scheme, such as `Bearer`.
+      const secrets = Object.values(provider.headers).flatMap(value => [value, value.replace(/^\S+ /, '')])
       const status = await forward(response, provider.baseURL.replace(/\/$/, '') + INFERENCE_PATHS[provider.profile.api] + search,
-        { headers: { ...headers, ...provider.headers }, body: new Uint8Array(body) }, false)
+        { headers: { ...headers, ...provider.headers }, body: JSON.stringify(inference) }, secrets)
       if (status === 401 || status === 403) log(`provider ${route} refused the configured credential (${String(status)})`)
     } finally { used.running -= 1 }
   }
 
   return (request, response) => {
-    const [path, query] = (request.url as string).split('?', 2) as [string, string?]
+    // The Anthropic SDK adds this query. Any other one could override what the relay checked, and matches no path.
+    const [path, search] = /^(.*?)((?:\?beta=true)?)$/.exec(request.url as string)?.slice(1) as [string, string]
     const task = request.method !== 'POST' ? undefined
       : path === WORKER_BROKER_PATH ? history(request, response)
-        : path.startsWith(MODEL_RELAY_PATH) ? model(request, response, path, query === undefined ? '' : `?${query}`) : undefined
+        : path.startsWith(MODEL_RELAY_PATH) ? model(request, response, path, search) : undefined
     if (task === undefined) { response.writeHead(404).end(); return }
     task.catch((error: unknown) => {
       // The worker left, or `pipeline` ended an answer that had already begun.

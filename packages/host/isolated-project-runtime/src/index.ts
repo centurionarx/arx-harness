@@ -100,6 +100,12 @@ const METHODS: ReadonlyMap<string, 'passive' | 'active' | 'new-session'> = new M
  * @returns Whether isolated USER dispatch admits the method.
  */
 export function isIsolatedProjectMethod(method: string): boolean { return METHODS.has(method) }
+/**
+ * Tell a supervisor which requests leave no work behind once their handler has ended.
+ * @param method - Existing ApiProxy wire method.
+ * @returns Whether the method only reads.
+ */
+export function isPassiveProjectMethod(method: string): boolean { return METHODS.get(method) === 'passive' }
 
 interface Lease {
   readonly capability: string

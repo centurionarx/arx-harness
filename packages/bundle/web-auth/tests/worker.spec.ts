@@ -2,13 +2,13 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
-import type { IncomingHttpHeaders, Server } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, Server } from 'node:http'
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { serveWorker, WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH } from '../src/index.ts'
+import { serveWorker, WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH, WORKER_SETTLED_PATH } from '../src/index.ts'
 import type { Worker, WorkerAssignment } from '../src/index.ts'
 import { assignment, relay } from './relay.ts'
 
@@ -170,6 +170,29 @@ describe('isolated web-auth worker', () => {
     await vi.waitFor(async () => { expect((await served.post(WORKER_ASSIGNMENT_PATH, {})).status).toBe(409) })
     request.destroy()
     await vi.waitFor(() => { expect(served.failed).toHaveBeenCalledTimes(1) })
+  })
+
+  it('confirms that a closed request has ended, and refuses the operation afterwards', async () => {
+    const peer = await openRelay(), served = await worker(), own = assignment(peer)
+    await served.post(WORKER_ASSIGNMENT_PATH, own)
+    const call = (id: string, path: string) => {
+      const request = httpRequest({ socketPath: join(root, 'worker.sock'), path, headers: { accept: 'text/event-stream',
+        'x-arx-operation-id': id, 'x-arx-user-id': own.userId, 'x-arx-project-id': own.projectId, 'x-arx-workspace-id': own.workspaceId,
+        'x-arx-worker-capability': own.capability } })
+      request.on('error', () => { /* The test destroys this request. */ })
+      const response = once(request, 'response') as Promise<[IncomingMessage]>
+      request.end()
+      return { request, status: async () => (await response)[0].resume().statusCode }
+    }
+    const stream = call('stream', '/api/events.host')
+    expect(await stream.status()).toBe(200)
+    const settled = call('probe', WORKER_SETTLED_PATH + 'stream').status()
+    const early = await Promise.race([settled, new Promise((resolve) => { setTimeout(resolve, 50, 'waiting') })])
+    expect(early).toBe('waiting')
+    stream.request.destroy()
+    expect(await settled).toBe(204)
+    expect(await call('stream', '/api/events.host').status()).toBe(403)
+    expect(await call('probe', WORKER_SETTLED_PATH + 'unknown').status()).toBe(204)
   })
 
   it('rejects its stop when control refuses the last history writes', async () => {

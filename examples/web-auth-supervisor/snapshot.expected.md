@@ -5,10 +5,12 @@
 - User B runs in another process and lists its own volume: 0 files, 2 worker processes.
 - User B opens the session of A: refused with 403.
 - The model server saw only the configured credential: true.
+- User B leaves a page that loads the history during a command: request abandoned, command still running true, its answer: finished.
+- The worker of B is killed during a command, and the same session continues: resumed.
 - The administrator blocks A during a command: running before true, after false; 1 worker process left.
 - User A sends another request: refused with 401.
 - User B is still answered: true.
-- Diagnostics of the supervisor and of the workers: [].
+- Diagnostics of the supervisor and of the workers: ["worker <volume of B> ended by itself"].
 
 ## First turn of user A as the model received it
 

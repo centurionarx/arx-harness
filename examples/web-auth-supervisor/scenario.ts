@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { RequestListener, Server } from 'node:http'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,9 +85,13 @@ export async function supervisorScenario(): Promise<string> {
     const credentials = new Set<string | undefined>(), requests: ModelRequest[] = []
     const provider = await serve(scriptedModel(credentials, requests))
     // Control and the supervisor name each other, so the endpoint exists before the supervisor behind it.
-    const started = Promise.withResolvers<Supervisor>()
-    const endpoint = await serve((request, response) => { void started.promise.then((value) => { value.control(request, response) }) })
+    const started = Promise.withResolvers<Supervisor>(), received: string[] = []
+    const endpoint = await serve((request, response) => {
+      void started.promise.then((value) => { value.control(request, response); received.push(request.url as string) })
+    })
     const control = await storageHarness({ endpoint, http: true,
+      // A request may wait for the start of its worker, which boots from source here.
+      runtimeConfig: { requestTimeoutMs: 60_000, cancellationTimeoutMs: 30_000 },
       extraPlugins: [{ name: '@arx-ai/arx-isolated-project-runtime/broker-http', plugin: BrokerHttp }] })
     closers.push(() => control.close())
     const credential = randomBytes(32).toString('base64url'), key = 'Bearer ' + randomBytes(16).toString('hex')
@@ -96,7 +100,7 @@ export async function supervisorScenario(): Promise<string> {
     const relaySocket = join(root, 'relay')
     const lines: string[] = []
     const supervisor = await createSupervisor(supervisorConfigSchema.parse({ credential, controlOrigin: control.url, relaySocket,
-      maxWorkers: 2, startTimeoutMs: 60_000, idleWorkerMs: 600_000,
+      maxWorkers: 2, startTimeoutMs: 50_000, probeTimeoutMs: 10_000, idleWorkerMs: 600_000,
       models: { providers: { 'company/model': { baseURL: provider, headers: { authorization: key },
         profile: { api: 'openai-completions', models: [{ id: 'small', contextWindow: 65536, maxTokens: 1024 }] } } },
       requestsPerHour: 100, concurrentRequests: 4, maxRequestBytes: 4 * 1024 * 1024 },
@@ -108,8 +112,8 @@ export async function supervisorScenario(): Promise<string> {
     await serve(supervisor.relay, relaySocket)
 
     const runtime = control.ctx.isolatedProjectRuntime
-    const call = async (authority: RequestAuthority, method: string, payload: object): Promise<unknown> => {
-      const answer = await runtime.invoke(authority, undefined, { type: 'client-request', rpcId: RpcId(randomUUID()), method, payload })
+    const call = async (authority: RequestAuthority, method: string, payload: object, signal?: AbortSignal): Promise<unknown> => {
+      const answer = await runtime.invoke(authority, undefined, { type: 'client-request', rpcId: RpcId(randomUUID()), method, payload }, signal)
       if (!answer.ok) throw new Error(method + ' failed: ' + JSON.stringify(answer))
       return answer.value
     }
@@ -119,20 +123,36 @@ export async function supervisorScenario(): Promise<string> {
       const { workspaceId } = await control.ctx.projectStorage.createWorkspace(authority, project.projectId, 'Workspace')
       const { sessionId } = await call(authority, 'session.create', { workspaceId }) as { sessionId: SessionId }
       const { volumePath } = await control.ctx.projectStorage.provision(authority, workspaceId)
-      const prompt = (command: string) => call(authority, 'session.prompt',
-        { sessionId, mode: 'queue', content: [{ type: 'text', text: 'run: ' + command }] })
-      /** Run one command through the agent and return what the tool answered, as control stored it. */
-      const turn = async (command: string): Promise<string> => {
-        const events = async () => (await control.ctx.projectStorage.read(authority, sessionId)).content.trim().split('\n')
-          .map(line => JSON.parse(line) as SessionEvent)
-        await prompt(command)
-        await eventually('the turn', async () => (await events()).some(event => event.type === 'turn/end'))
-        const result = (await events()).find(event => event.type === 'tool/result')
+      const events = async () => (await control.ctx.projectStorage.read(authority, sessionId)).content.trim().split('\n')
+        .map(line => JSON.parse(line) as SessionEvent)
+      const turns = async () => (await events()).filter(event => event.type === 'turn/start').length
+      let earlier = 0
+      const prompt = async (command: string): Promise<void> => {
+        earlier = await turns()
+        await call(authority, 'session.prompt', { sessionId, mode: 'queue', content: [{ type: 'text', text: 'run: ' + command }] })
+      }
+      /** Wait for the end of the prompted turn, and return what its tool answered, as control stored it. */
+      const answer = async (): Promise<string> => {
+        await eventually('the turn', async () => await turns() > earlier
+          && (await events()).findLast(event => event.type === 'turn/start' || event.type === 'turn/end')?.type === 'turn/end')
+        const result = (await events()).findLast(event => event.type === 'tool/result')
         const [block] = result?.type === 'tool/result' ? result.data.message.content : []
         const [text] = block?.type === 'tool-result' && Array.isArray(block.content) ? block.content : []
         return text?.type === 'text' ? text.text.trim().replaceAll('\n', ' ') : 'no text'
       }
-      return { authority, userId, sessionId, workspaceId, volumePath, prompt, turn }
+      const turn = async (command: string): Promise<string> => { await prompt(command); return await answer() }
+      /** Start a command that writes its process id, and wait until it runs. */
+      const running = async (command: string): Promise<number> => {
+        await prompt('echo $$ > pid; ' + command)
+        let pid = 0
+        await eventually('the command', async () => {
+          pid = Number(await readFile(join(volumePath, 'pid'), 'utf8').catch(() => '')) // The command has not written the file yet.
+          return pid > 0
+        })
+        await rm(join(volumePath, 'pid'))
+        return pid
+      }
+      return { authority, userId, sessionId, workspaceId, volumePath, turn, running, answer }
     }
     const a = await open(0), b = await open(1)
     const secrets = `env | grep -c -e '${credential}' -e '${key.slice('Bearer '.length)}'`
@@ -153,13 +173,28 @@ export async function supervisorScenario(): Promise<string> {
       .join('\n\n').replaceAll(a.volumePath, '<volume>').replaceAll(credential, '<supervisor credential>')
       .replaceAll(key.slice('Bearer '.length), '<provider credential>').replaceAll(/call_[\w-]+/g, '<call>')
 
+    // B leaves a page while it loads the history. The worker is paused, so the request is certainly unanswered then.
+    const kept = await b.running('while [ ! -e go ]; do sleep 0.1; done; echo finished')
+    const [volume, worker] = [...live].find(([name]) => b.volumePath.endsWith(name)) as [string, { child: { pid?: number } }]
+    const page = new AbortController(), count = received.length
+    process.kill(worker.child.pid as number, 'SIGSTOP')
+    const history = call(b.authority, 'session.history', { sessionId: b.sessionId }, page.signal).then(() => 'answered', () => 'abandoned')
+    await eventually('the history request', () => Promise.resolve(received.slice(count).includes('/api/session.history')))
+    page.abort()
+    process.kill(worker.child.pid as number, 'SIGCONT')
+    const left = await history, survived = runs(kept)
+    await writeFile(join(b.volumePath, 'go'), '')
+    receipt.push(`- User B leaves a page that loads the history during a command: request ${left}, command still running ${String(survived)}, `
+      + `its answer: ${await b.answer()}.`)
+    // The worker of B dies during a command, and the session continues in the next one.
+    const lost = await b.running('sleep 600')
+    process.kill(-(worker.child.pid as number), 'SIGKILL')
+    await eventually('the stop of the dead worker', () => Promise.resolve(!live.has(volume)))
+    process.kill(-lost, 'SIGKILL') // Only the production host ends the commands of a worker that was killed.
+    receipt.push(`- The worker of B is killed during a command, and the same session continues: ${await b.turn('echo resumed')}.`)
+
     // The second turn of A is still running a command when the administrator blocks A.
-    await a.prompt('echo $$ > pid; sleep 600')
-    let pid = 0
-    await eventually('the command', async () => {
-      pid = Number(await readFile(join(a.volumePath, 'pid'), 'utf8').catch(() => '')) // The command has not written the file yet.
-      return pid > 0
-    })
+    const pid = await a.running('sleep 600')
     const before = runs(pid)
     await control.ctx.webIdentity.setStatus(control.master as RequestAuthority, a.userId, 'BLOCKED')
     receipt.push(
@@ -168,7 +203,7 @@ export async function supervisorScenario(): Promise<string> {
       `- User A sends another request: ${await call(a.authority, 'session.history', { sessionId: a.sessionId })
         .then(() => 'answered', (error: unknown) => 'refused with ' + String((error as { status?: number }).status))}.`,
       `- User B is still answered: ${JSON.stringify(await call(b.authority, 'session.list', {}).then(() => true))}.`,
-      `- Diagnostics of the supervisor and of the workers: ${JSON.stringify([...lines, ...stderr])}.`,
+      `- Diagnostics of the supervisor and of the workers: ${JSON.stringify([...lines, ...stderr]).replaceAll(volume, '<volume of B>')}.`,
     )
     return '# Isolated web-auth deployment\n\n' + receipt.join('\n')
       + '\n\n## First turn of user A as the model received it\n\n```text\n' + transcript + '\n```\n'

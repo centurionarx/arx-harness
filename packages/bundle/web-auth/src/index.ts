@@ -31,6 +31,11 @@ export const WORKER_NAME = 'arx-web-auth-worker'
 export const WORKER_ASSIGNMENT_PATH = '/_arx/assign'
 /** Path that answers 204 when no agent of the worker is busy, and 409 otherwise. */
 export const WORKER_IDLE_PATH = '/_arx/idle'
+/**
+ * Path prefix, followed by an operation id: answers 204 once the request of that operation has ended in this process,
+ * and refuses the id from then on. The caller closes that request first.
+ */
+export const WORKER_SETTLED_PATH = '/_arx/settled/'
 /** Relay path prefix for model requests, followed by the encoded provider route and the provider's own path. */
 export const MODEL_RELAY_PATH = '/_arx/model/'
 /** Environment variable that carries the relay token to the model adapter inside this process. */
@@ -179,6 +184,8 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
 export function serveWorker(server: Server, failed: (error: unknown) => void): Worker {
   let running: ReturnType<typeof start> | undefined
   let serving: Awaited<ReturnType<typeof start>> | undefined
+  const requests = new Map<string, Promise<void>>()
+  const settled = new Set<string>()
   const assign = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     if (running !== undefined) { response.writeHead(409).end(); return }
     running = json(request).then(body => start(workerAssignmentSchema.parse(body)))
@@ -196,11 +203,20 @@ export function serveWorker(server: Server, failed: (error: unknown) => void): W
     if (request.url === WORKER_ASSIGNMENT_PATH) { void assign(request, response); return }
     if (serving === undefined) { response.writeHead(503).end(); return }
     if (request.url === WORKER_IDLE_PATH) { response.writeHead(serving.idle() ? 204 : 409).end(); return }
-    bridge(request, response, serving.carrier).catch((error: unknown) => {
+    if (request.url?.startsWith(WORKER_SETTLED_PATH) === true) {
+      const target = request.url.slice(WORKER_SETTLED_PATH.length)
+      // The closed request can still be unread in its own connection.
+      settled.add(target)
+      void Promise.resolve(requests.get(target)).then(() => { response.writeHead(204).end() })
+      return
+    }
+    const id = String(request.headers['x-arx-operation-id'])
+    if (settled.has(id)) { response.writeHead(403).end(); return }
+    requests.set(id, bridge(request, response, serving.carrier).catch((error: unknown) => {
       // The message can quote user content, so only the class is reported.
       process.stderr.write(`${WORKER_NAME}: request failed: ${(error as Error).name}\n`)
       response.destroy()
-    })
+    }).finally(() => { requests.delete(id) }))
   })
   return {
     async close() {

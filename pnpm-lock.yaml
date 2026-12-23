@@ -1716,6 +1716,9 @@ importers:
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@earendil-works/pi-ai':
+        specifier: ^0.87.1
+        version: 0.87.1(@modelcontextprotocol/sdk@1.29.0(supports-color@9.4.0)(zod@4.4.3))(supports-color@9.4.0)(ws@8.21.0)(zod@4.4.3)
 
   packages/client/connection:
     dependencies:

@@ -1,23 +1,28 @@
 /** Supervisor behavior against scripted worker processes: plain HTTP servers on Unix sockets. */
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { json } from 'node:stream/consumers'
+import { json, text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createModels, createProvider } from '@earendil-works/pi-ai'
+import type { Api, Context, Model } from '@earendil-works/pi-ai'
+import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
+import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { workspaceVolumeName } from '@arx-ai/arx-project-storage'
-import { WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH } from '../src/index.ts'
+import { WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH, WORKER_SETTLED_PATH } from '../src/index.ts'
 import type { WorkerAssignment } from '../src/index.ts'
 import { createSupervisor, supervisorConfigSchema } from '../src/supervisor.ts'
 import type { Supervisor, WorkerHost } from '../src/supervisor.ts'
 
 const CREDENTIAL = 'fixture-credential-'.padEnd(40, 'x')
 const settings = (changes: Record<string, unknown> = {}) => ({ credential: CREDENTIAL, controlOrigin: 'http://127.0.0.1:9',
-  relaySocket: '/run/relay.sock', maxWorkers: 2, startTimeoutMs: 2000, idleWorkerMs: 60_000,
+  relaySocket: '/run/relay.sock', maxWorkers: 2, startTimeoutMs: 2000, probeTimeoutMs: 200, idleWorkerMs: 60_000,
   models: { providers: { main: { profile: { api: 'openai-completions', models: [{ id: 'small' }] },
     baseURL: 'https://model.invalid/v1', headers: { authorization: 'Bearer real' } } },
   requestsPerHour: 5, concurrentRequests: 2, maxRequestBytes: 4096 },
@@ -39,11 +44,12 @@ function workerHost() {
   const live = new Map<string, FakeWorker>()
   const log: string[] = []
   const script = { assignment: 'accept' as AssignmentAnswer, stop: undefined as Promise<void> | undefined,
-    idleAnswer: true, failStops: 0 }
+    start: undefined as Promise<void> | undefined, idleAnswer: true, settledAnswer: true, failStops: 0 }
   let starts = 0
   const serve = async (worker: FakeWorker, request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const path = request.url!
     if (path === WORKER_IDLE_PATH) { if (script.idleAnswer) response.writeHead(worker.idle ? 204 : 409).end(); return }
+    if (path.startsWith(WORKER_SETTLED_PATH)) { if (script.settledAnswer) response.writeHead(204).end(); return }
     const chunks: Buffer[] = []
     for await (const chunk of request as AsyncIterable<Buffer>) chunks.push(chunk)
     const body = Buffer.concat(chunks).toString()
@@ -59,7 +65,7 @@ function workerHost() {
     if (path.startsWith('/api/events.')) {
       response.writeHead(200, { 'content-type': 'text/event-stream' }).write('data: open\n\n'); return
     }
-    if (path === '/api/hold') return
+    if (path === '/api/hold' || path === '/api/session.search') return
     response.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'worker=1',
       ...(path === '/api/session.prompt' ? {} : { 'x-arx-quiescent': 'true' }) }).end(`{"echo":${JSON.stringify(body)}}`)
   }
@@ -75,6 +81,7 @@ function workerHost() {
       starts += 1
       log.push('start ' + volume)
       if (live.has(volume)) throw new Error('fixture worker started twice')
+      await script.start
       const server = createServer((request, response) => { void serve(worker, request, response) })
       const worker: FakeWorker = { server, idle: true, seen: [] }
       const socket = join(root, `${String(starts)}.sock`)
@@ -137,7 +144,8 @@ describe('supervisor configuration', () => {
     const withProvider = (change: object) => settings({ models: { ...settings().models, providers: { main: { ...provider, ...change } } } })
     for (const value of [settings({ defaultModel: { provider: 'main', model: 'other' } }),
       settings({ defaultModel: { provider: 'toString', model: 'x' } }),
-      withProvider({ baseURL: 'http://model.invalid' }), withProvider({ profile: { ...provider.profile, api: 'bedrock-converse-stream' } }),
+      withProvider({ baseURL: 'http://model.invalid' }), withProvider({ baseURL: 'https://model.invalid/v1?key=x' }),
+      withProvider({ baseURL: 'https://name:secret@model.invalid' }), withProvider({ profile: { ...provider.profile, api: 'bedrock-converse-stream' } }),
       withProvider({ profile: { ...provider.profile, headers: { authorization: 'leak' } } })]) {
       expect(supervisorConfigSchema.safeParse(value).success).toBe(false)
     }
@@ -227,6 +235,69 @@ describe('cancellation receipts', () => {
     expect(f.live.size).toBe(1)
     expect(await f.cancel(second.id)).toEqual(receipt(second.id))
     expect(f.live.size).toBe(0)
+  })
+
+  it('ends an abandoned read without the worker that runs a turn, unless the worker does not confirm its end', async () => {
+    const f = await setup()
+    await (await f.send('/api/session.prompt', { workspace: 'a' }).response).text()
+    const read = async () => {
+      const search = f.send('/api/session.search', { workspace: 'a' }), before = f.worker('a')!.seen.length
+      await vi.waitFor(() => { expect(f.worker('a')!.seen).toHaveLength(before + 1) })
+      return search
+    }
+    const first = await read()
+    expect(await f.cancel(first.id)).toEqual(receipt(first.id))
+    expect((await first.response).status).toBe(503)
+    expect(f.log).toEqual(['stop all', 'start ' + f.volume('a')])
+    f.script.settledAnswer = false
+    const second = await read()
+    expect(await f.cancel(second.id)).toEqual(receipt(second.id))
+    expect(f.live.size).toBe(0)
+  })
+
+  it('keeps the next worker when a cancellation still waits for the stopped one', async () => {
+    const f = await setup({ probeTimeoutMs: 2000 })
+    const prompt = f.send('/api/session.prompt', { workspace: 'a' })
+    await (await prompt.response).text()
+    const search = f.send('/api/session.search', { workspace: 'a' })
+    await vi.waitFor(() => { expect(f.worker('a')!.seen).toHaveLength(2) })
+    f.script.settledAnswer = false
+    const waiting = f.cancel(search.id)
+    expect((await search.response).status).toBe(503)
+    const stopped = f.cancel(prompt.id), next = f.send('/api/session.prompt', { workspace: 'a' }).response
+    expect(await stopped).toEqual(receipt(prompt.id))
+    expect((await next).status).toBe(200)
+    expect(await waiting).toEqual(receipt(search.id))
+    expect(f.log.filter(line => line.startsWith('stop '))).toEqual(['stop all', 'stop ' + f.volume('a')])
+    expect(f.live.size).toBe(1)
+  })
+
+  it('confirms a cancellation only after the pending start of the process has settled and its stop has finished', async () => {
+    const f = await setup(), gate = Promise.withResolvers<undefined>()
+    f.script.start = gate.promise
+    const prompt = f.send('/api/session.prompt', { workspace: 'a' })
+    await vi.waitFor(() => { expect(f.starts()).toBe(1) })
+    let confirmed = false
+    const cancelled = f.cancel(prompt.id).then((value) => { confirmed = true; return value })
+    expect((await prompt.response).status).toBe(503)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect([confirmed, f.log.at(-1)]).toEqual([false, 'start ' + f.volume('a')])
+    gate.resolve(undefined)
+    expect(await cancelled).toEqual(receipt(prompt.id))
+    expect([f.live.size, f.log.at(-1)]).toEqual([0, 'stop ' + f.volume('a')])
+  })
+
+  it('remembers a cancelled id for an hour from its cancellation', async () => {
+    const f = await setup()
+    const now = vi.spyOn(Date, 'now'), start = Date.now()
+    try {
+      const prompt = f.send('/api/session.prompt', { workspace: 'a' })
+      await (await prompt.response).text()
+      now.mockReturnValue(start + 3_700_000)
+      expect(await f.cancel(prompt.id)).toEqual(receipt(prompt.id))
+      await (await f.send('/api/session.history', { workspace: 'a' }).response).text()
+      expect((await f.send('/api/session.prompt', { workspace: 'a', id: prompt.id }).response).status).toBe(403)
+    } finally { now.mockRestore() }
   })
 
   it('confirms unknown and finished ids without a stop, and refuses the id of another user', async () => {
@@ -323,6 +394,56 @@ describe('worker life', () => {
     expect((await f.send('/api/session.history', { workspace: 'a' }).response).status).toBe(200)
   })
 
+  it('answers 503 at the deadline of a process start that hangs, and stops the process once it settles', async () => {
+    const f = await setup({ startTimeoutMs: 100 }), gate = Promise.withResolvers<undefined>()
+    f.script.start = gate.promise
+    expect((await f.send('/api/session.history', { workspace: 'a' }).response).status).toBe(503)
+    gate.resolve(undefined)
+    await vi.waitFor(() => { expect(f.log.at(-1)).toBe('stop ' + f.volume('a')) })
+    await vi.waitFor(() => { expect(f.live.size).toBe(0) })
+  })
+
+  it('answers 503 when the process cannot start, removes its remainder and starts again for the next request', async () => {
+    const f = await setup(), gate = Promise.withResolvers<undefined>()
+    f.script.start = gate.promise
+    const first = f.send('/api/session.history', { workspace: 'a' })
+    await vi.waitFor(() => { expect(f.starts()).toBe(1) })
+    gate.reject(new Error('fixture start failed'))
+    expect((await first.response).status).toBe(503)
+    await vi.waitFor(() => { expect(f.log.at(-1)).toBe('stop ' + f.volume('a')) })
+    f.script.start = undefined
+    expect((await f.send('/api/session.history', { workspace: 'a' }).response).status).toBe(200)
+  })
+
+  it('stops a process whose start is pending when the supervisor closes', async () => {
+    const f = await setup(), gate = Promise.withResolvers<undefined>()
+    f.script.start = gate.promise
+    const pending = f.send('/api/session.history', { workspace: 'a' })
+    await vi.waitFor(() => { expect(f.starts()).toBe(1) })
+    const closed = f.supervisor.close()
+    expect((await pending.response).status).toBe(503)
+    gate.resolve(undefined)
+    await closed
+    expect([f.live.size, f.log.at(-1)]).toEqual([0, 'stop all'])
+  })
+
+  it('gives the place of a worker whose stop failed or is under way to the next workspace', async () => {
+    const f = await setup({ maxWorkers: 1 }), gate = Promise.withResolvers<undefined>()
+    const prompt = f.send('/api/session.prompt', { workspace: 'a' })
+    await (await prompt.response).text()
+    f.script.failStops = 1
+    expect(await f.cancel(prompt.id)).toEqual([503, undefined])
+    const next = f.send('/api/session.prompt', { workspace: 'b' })
+    expect((await next.response).status).toBe(200)
+    f.script.stop = gate.promise
+    const cancelled = f.cancel(next.id)
+    await vi.waitFor(() => { expect(f.log.at(-1)).toBe('stop ' + f.volume('b')) })
+    const last = f.send('/api/session.history', { workspace: 'c' })
+    gate.resolve(undefined)
+    expect((await last.response).status).toBe(200)
+    expect(await cancelled).toEqual(receipt(next.id))
+  })
+
   it('cleans up after a worker that died and gives its successor a new id', async () => {
     const f = await setup()
     const stream = await f.send('/api/events.host', { workspace: 'a' }).response
@@ -396,7 +517,7 @@ describe('worker life', () => {
 describe('worker relay', () => {
   async function relay(changes: Record<string, unknown> = {}, api = 'openai-completions') {
     interface Received { url: string; headers: IncomingMessage['headers']; body: unknown }
-    const control: Received[] = [], provider: Received[] = []
+    const control: Received[] = [], provider: Received[] = [], raw: string[] = []
     const script = { status: 200, hold: false, waiting: [] as ServerResponse[] }
     const listen = async (handler: (request: IncomingMessage, response: ServerResponse) => Promise<void>) => {
       const server = createServer((request, response) => { void handler(request, response) }).listen(0, '127.0.0.1')
@@ -409,14 +530,16 @@ describe('worker relay', () => {
       response.writeHead(control.length === 1 ? 200 : 403, { 'content-type': 'application/json' }).end('{"value":"stored"}')
     })
     const baseURL = await listen(async (request, response) => {
-      provider.push({ url: request.url!, headers: request.headers, body: await json(request) })
+      const body = await text(request)
+      raw.push(body)
+      provider.push({ url: request.url!, headers: request.headers, body: JSON.parse(body) })
       if (script.hold) { script.waiting.push(response); return }
       if (script.status === 0) { response.writeHead(200).write('data: partial'); setTimeout(() => { response.destroy() }, 20); return }
       if (script.status === 204) { response.writeHead(204).end(); return }
       response.writeHead(script.status, { 'content-type': 'text/event-stream', 'x-provider': 'private' }).end('data: Bearer real\n\n')
     })
     const f = await setup({ controlOrigin, models: { ...settings().models, ...changes, providers: { 'company/main': {
-      profile: { api, models: [{ id: 'small' }] }, baseURL: baseURL + '/v1/', headers: { authorization: 'Bearer real' } } } },
+      profile: { api, models: [{ id: 'small' }] }, baseURL: baseURL + '/v1/', headers: { Authorization: 'Bearer real' } } } },
     defaultModel: { provider: 'company/main', model: 'small' } })
     const server = createServer(f.supervisor.relay).listen(0, '127.0.0.1')
     await once(server, 'listening')
@@ -430,7 +553,7 @@ describe('worker relay', () => {
         body: typeof body === 'string' ? body : JSON.stringify(body),
         headers: { authorization: `Bearer ${options.token ?? token}`, ...options.headers },
         ...(options.signal === undefined ? {} : { signal: options.signal }) })
-    return { ...f, origin, token, model, control, provider, script, server }
+    return { ...f, origin, token, model, control, provider, raw, script, server }
   }
   const valid = { model: 'small', messages: [], tools: [{ type: 'function', function: { name: 'x' } }] }
 
@@ -455,14 +578,16 @@ describe('worker relay', () => {
   })
 
   it('refuses unknown tokens, other provider paths, other models and tools that run at the provider', async () => {
-    const f = await relay()
+    const f = await relay({ requestsPerHour: 50 })
     const status = async (...args: Parameters<typeof f.model>) => (await f.model(...args)).status
     expect(await status(valid, { token: 'guess' })).toBe(401)
     for (const path of ['/_arx/model/company%2Fmain/files', '/_arx/model/company%2Fmain/chat/completions/../../files',
+      '/_arx/model/company%2Fmain/chat/completions?model=expensive', '/_arx/model/company%2Fmain/chat/completions?beta=true&x=1',
       '/_arx/model/other/chat/completions', '/other', '//']) expect(await status(valid, { path })).toBe(404)
     expect((await fetch(f.origin + '/_arx/worker-history')).status).toBe(404)
     for (const body of ['{', '[]', { ...valid, model: 'expensive' }, { ...valid, tools: [{ type: 'web_search_20250305', name: 'web' }] },
-      { ...valid, mcp_servers: [] }, { ...valid, web_search_options: {} }, { ...valid, plugins: [] }, { ...valid, background: true }]) {
+      { ...valid, mcp_servers: [] }, { ...valid, web_search_options: {} }, { ...valid, plugins: [] }, { ...valid, Model: 'expensive' },
+      { ...valid, models: ['expensive'] }, { ...valid, service_tier: 'priority' }]) {
       expect(await status(body)).toBe(403)
     }
     expect(await status({ ...valid, pad: 'x'.repeat(5000) })).toBe(413)
@@ -470,6 +595,76 @@ describe('worker relay', () => {
     await f.send('/api/session.prompt', { workspace: 'a', id: 'last' }).response
     await f.cancel('last')
     expect(await status(valid)).toBe(401)
+  })
+
+  it('refuses content that the provider would load from an address or a stored file', async () => {
+    const f = await relay({ requestsPerHour: 50 })
+    const status = async (content: unknown) => (await f.model({ ...valid, messages: [{ role: 'user', content }] })).status
+    for (const content of [[{ type: 'image_url', image_url: { url: 'https://leak.invalid/?secret' } }],
+      [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA', URL: 'https://leak.invalid' } }],
+      [{ type: 'input_image', image_url: 'https://leak.invalid' }], [{ type: 'input_image', file_id: 'f' }],
+      [{ type: 'image', source: { type: 'url', url: 'https://leak.invalid' } }], [{ type: 'input_file', file_url: 'https://leak.invalid' }],
+      [{ type: 'image', source: { type: 'base64', Type: 'url' } }],
+      [{ type: 'tool_result', content: [{ type: 'image', source: { type: 'url' } }] }],
+      [{ type: 'additional_tools', tools: [{ type: 'web_search' }] }]]) expect(await status(content)).toBe(403)
+    expect(f.provider).toEqual([])
+    for (const content of ['https://text.invalid', null, [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }],
+      [{ type: 'tool_use', input: { type: 'any', url: 'https://argument.invalid' } }]]) expect(await status(content)).toBe(200)
+  })
+
+  it.each([['openai-completions', openAICompletionsApi], ['openai-responses', openAIResponsesApi],
+    ['anthropic-messages', anthropicMessagesApi]] as const)('admits everything that the %s adapter sends', async (api, streams) => {
+    const f = await relay({ maxRequestBytes: 65_536 }, api)
+    const model: Model<Api> = { id: 'small', name: 'small', api, provider: 'main', baseUrl: `${f.origin}/_arx/model/company%2Fmain`, reasoning: true,
+      input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200_000, maxTokens: 32_000 }
+    const image = { type: 'image', data: 'AA==', mimeType: 'image/png' } as const, text = { type: 'text', text: 'see' } as const
+    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { ...model.cost, total: 0 } }
+    const context: Context = { systemPrompt: 'Be brief.',
+      tools: [{ name: 'fetch', description: 'Fetch', parameters: { type: 'object', properties: { url: { type: 'string' } } } }],
+      messages: [{ role: 'user', content: [text, image], timestamp: 1 },
+        { role: 'assistant', api, provider: 'main', model: 'small', usage, stopReason: 'toolUse', timestamp: 2, content: [
+          { type: 'thinking', thinking: 'Use the tool.', thinkingSignature: api === 'openai-responses' ? '{"type":"reasoning","id":"r","summary":[]}' : 'signature' },
+          { type: 'toolCall', id: 'call_1', name: 'fetch', arguments: { type: 'page', url: 'https://argument.invalid' } }] },
+        { role: 'toolResult', toolCallId: 'call_1', toolName: 'fetch', content: [text, image], isError: false, timestamp: 3 },
+        { role: 'system', content: 'Another tool exists.', timestamp: 4,
+          toolsAdded: [{ name: 'late', description: 'Late', parameters: { type: 'object', properties: {} } }] },
+        { role: 'user', content: 'Continue.', timestamp: 5 }] }
+    const models = createModels()
+    models.setProvider(createProvider({ id: 'main', models: [model], api: streams(),
+      auth: { apiKey: { name: 'main', resolve: () => Promise.resolve({ auth: {}, source: 'fixture' }) } } }))
+    for (const reasoning of [undefined, 'high'] as const) {
+      const sent = f.provider.length
+      await models.streamSimple(model, context, { apiKey: f.token, sessionId: 'session', maxTokens: 1000, maxRetries: 0,
+        ...(reasoning === undefined ? { temperature: 0 } : { reasoning }) }).result()
+      expect(f.provider).toHaveLength(sent + 1)
+      const body = JSON.stringify(f.provider[sent]!.body)
+      for (const part of ['Be brief.', 'https://argument.invalid', 'image/png', '"late"', 'Continue.']) expect(body).toContain(part)
+    }
+  })
+
+  it('sends the request that it checked, not the bytes that it received', async () => {
+    const f = await relay()
+    expect((await f.model('{"model":"expensive","messages":[],"model":"small"}')).status).toBe(200)
+    expect(f.raw).toEqual(['{"model":"small","messages":[]}'])
+  })
+
+  it('counts a request whose body has not arrived', async () => {
+    const f = await relay({ concurrentRequests: 1 })
+    const { port } = f.server.address() as AddressInfo
+    const slow = httpRequest({ port, host: '127.0.0.1', method: 'POST', path: '/_arx/model/company%2Fmain/chat/completions',
+      headers: { authorization: `Bearer ${f.token}` } })
+    slow.on('error', () => {}) // The test ends this request itself.
+    slow.write('{')
+    await vi.waitFor(async () => { expect((await f.model(valid)).status).toBe(429) })
+    slow.destroy()
+    await vi.waitFor(async () => { expect((await f.model(valid)).status).toBe(200) })
+  })
+
+  it('removes the credential from the error answers of a provider', async () => {
+    const f = await relay()
+    f.script.status = 400
+    const answer = await f.model(valid)
+    expect([answer.status, await answer.text()]).toEqual([400, 'data: [redacted]\n\n'])
   })
 
   it('bounds the requests of one user per hour and at the same time', async () => {

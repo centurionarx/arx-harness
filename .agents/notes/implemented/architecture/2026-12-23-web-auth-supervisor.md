@@ -10,7 +10,7 @@ The [isolated worker](2026-12-22-isolated-web-auth-worker.md) serves one workspa
 
 **A library with one process interface.** `createSupervisor` returns HTTP listeners and takes a `WorkerHost` with `start`, `stop` and `stopAll`. The supervisor decides when a worker runs; the host decides how it is isolated and killed. The interface has two implementations: plain process groups for the example, and the service manager in the deployment.
 
-**The worker process is the unit of cancellation.** A worker cannot say which operation its running work belongs to, so cancelling a request that may have started a turn stops the whole worker. An event stream is the exception while other operations exist, because a page reload must not end a turn. The confirmation waits for `WorkerHost.stop`. A failed stop produces no confirmation, and the worker stays unusable until a later stop succeeds.
+**The worker process is the unit of cancellation.** A worker cannot say which operation its running work belongs to, so cancelling a request that may have started a turn stops the whole worker. Event streams and requests that only read are the exception while other operations exist, because a page reload must not end a turn. Control's own method table says which methods only read. The supervisor closes such a request and asks the worker to confirm that its handler has ended; without that answer it stops the worker. The confirmation waits for `WorkerHost.stop`, which in turn waits for a pending `WorkerHost.start`: a stop that overtakes the start finds no process and would confirm one that begins afterwards. A failed stop produces no confirmation, and the worker stays unusable until a later stop succeeds.
 
 **The supervisor stops all workers before it serves.** It keeps no state on disk. Because no earlier worker can run after that stop, it can truthfully confirm an operation id that it does not know.
 
@@ -18,7 +18,9 @@ The [isolated worker](2026-12-22-isolated-web-auth-worker.md) serves one workspa
 
 **Idle is asked, not guessed.** A finished request does not mean that no turn runs, and control keeps such an operation until the login ends. The supervisor asks the worker whether its agents are idle before it takes its place or stops it after the idle time.
 
-**The relay forwards one request per protocol and model.** The worker's token selects the user. The relay accepts only the inference path of the configured protocol and only the configured models, and adds the credential. It refuses tools that run at the provider: such a tool can open any site with data from the workspace, which would bypass the site list that the deployment applies to the worker's network.
+**The relay forwards one request per protocol and model.** The worker's token selects the user. The relay accepts only the inference path of the configured protocol and only the configured models, and adds the credential. It refuses tools that run at the provider: such a tool can open any site with data from the workspace, which would bypass the site list that the deployment applies to the worker's network. An image or document URL does the same, so only inline content passes.
+
+**The relay admits listed fields and sends what it parsed.** A list of forbidden fields misses the next one that a provider adds, for example a list of substitute models. Providers also read duplicate or differently cased names in different ways, so the received bytes can mean something else than the checked value.
 
 **Model use is limited per user, not per worker.** A user can open many workspaces, so a limit per worker would multiply with them. The limit counts requests in memory. It bounds a runaway loop, not cost.
 
@@ -39,7 +41,7 @@ The [isolated worker](2026-12-22-isolated-web-auth-worker.md) serves one workspa
 - One prompt cancelled by a logout ends every running operation of that workspace, also for another login of the same user.
 - Every request limit starts again when the supervisor restarts. A deployment must not open to unknown users before each user has a spending limit.
 - A background job does not make an agent busy, so it ends when its idle worker stops.
-- A provider can still fetch an image or document URL that a message contains. The site list does not cover it.
+- A model adapter that starts to send a new field or content type is refused with 403 until the relay lists it.
 - The relay counts requests, not connections, so the service manager must limit the connections of each worker.
 - Control and the supervisor must restart together: a new control process does not know the operations of the previous one.
-- Unit tests cover the supervisor against scripted workers. The example runs control, the supervisor and real worker processes, and blocks an account during a command. Neither covers the isolation of the processes.
+- Unit tests cover the supervisor against scripted workers. The example runs control, the supervisor and real worker processes, leaves a page during a command, kills a worker during another one and continues its session, and blocks an account during a third. Neither covers the isolation of the processes.
