@@ -208,6 +208,15 @@ export function apply(ctx: Context): void {
     state.attempt = reservation
     try {
       agent.followup(message)
+      // A message that already waited, such as one restored after a restart,
+      // takes the turn this wake started. Withdraw the round until the agent is
+      // idle again: a round left behind that message can become invalid and
+      // then end the turn of a later one. Under maintenance the agent is not
+      // running, and the round waits as the only record of the wake.
+      if (agent.status === 'running' && agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) {
+        state.attempt = undefined
+        agent.inbox.remove(message.id)
+      }
     } catch (error: unknown) {
       state.attempt = undefined
       ctx.logger.warn(`goal-round-driver: could not queue round ${round} for agent "${agent.id}": ${renderThrown(error)}`)
@@ -294,12 +303,6 @@ export function apply(ctx: Context): void {
             ctx.logger.warn(`goal-round-driver: could not pause cancelled goal for agent "${agent.id}": ${renderThrown(error)}`)
             disarm(state)
           }
-        }
-        // A stop, a pause, or an error can disarm the goal while its round
-        // waits behind another message.
-        if (currentGoal(state)?.activation !== 'armed') {
-          if (state.attempt?.phase === 'queued') state.attempt = undefined
-          discardUnownedRounds(agent)
         }
         requestDrive(state)
       }

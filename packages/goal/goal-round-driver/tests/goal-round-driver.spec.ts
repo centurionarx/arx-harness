@@ -5,14 +5,14 @@ import { agentEvents } from '@arx-ai/arx-agent'
 import AgentLoop from '@arx-ai/arx-agent-loop'
 import { mountAgentLoopTestDependencies } from '@arx-ai/arx-agent-loop-testkit'
 import GoalService, { GoalId } from '@arx-ai/arx-goal'
-import type { GoalView } from '@arx-ai/arx-goal'
+import type { GoalRef, GoalView } from '@arx-ai/arx-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@arx-ai/arx-llm'
 import type { GenerateOptions, StreamChunk } from '@arx-ai/arx-llm'
 import { SessionId } from '@arx-ai/arx-session'
 import type { SessionEvent, UserMessage } from '@arx-ai/arx-session'
 import * as goalSession from '../src/index.ts'
 
-type ScriptEntry = StreamChunk[] | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
+type ScriptEntry = StreamChunk[] | Promise<StreamChunk[]> | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
 
 /** Small request-recording adapter with controllable failure and cancellation. */
 class ScriptedAdapter extends LlmAdapter {
@@ -39,7 +39,7 @@ class ScriptedAdapter extends LlmAdapter {
       })
       return
     }
-    const chunks = typeof entry === 'function' ? entry(options) : entry
+    const chunks = typeof entry === 'function' ? entry(options) : await entry
     for (const chunk of chunks) yield chunk
   }
 }
@@ -903,31 +903,47 @@ describe('same-session goal driving', () => {
     await waitForRequests(test.adapter, 1)
   })
 
-  it.each([
-    { name: 'a stop', disarm: (test: Harness) => { test.agent.cancel({ kind: 'user' }, { keepInbox: true }) } },
-    { name: 'a goal pause', disarm: (test: Harness) => {
-      const goal = test.ctx.goals.get(test.agent)!
-      test.ctx.goals.pause(test.agent, { id: goal.id, revision: goal.revision })
-    } },
-  ])('answers a message sent after $name left a round behind a restored message', async ({ disarm }) => {
-    const first = await harness(['hang'])
-    first.agent.followup(userText('running'))
-    await waitForRequests(first.adapter, 1)
-    first.agent.followup(userText('restored'))
-    await first.ctx.fiber.dispose()
+  it.each(['stop', 'pause', 'clear', 'pause and resume'] as const)(
+    'queues no round behind a restored message, so %s during its turn strands nothing',
+    async (action) => {
+      const first = await harness(['hang'])
+      first.agent.followup(userText('running'))
+      await waitForRequests(first.adapter, 1)
+      first.agent.followup(userText('restored'))
+      await first.ctx.fiber.dispose()
 
-    const second = await harness(['hang', textResponse('answered')], structuredClone([...first.agent.session.events]))
-    second.ctx.goals.create(second.agent, { objective: 'queue a round behind the restored message' })
-    await waitForRequests(second.adapter, 1)
-    expect(second.agent.inbox.nextTurn.map(message => message.source.kind)).toEqual(['goal'])
-    disarm(second)
-    await second.agent.whenIdle()
-    second.agent.followup(userText('hello after the stop'))
-    await second.agent.whenIdle()
+      const gate = Promise.withResolvers<StreamChunk[]>()
+      const second = await harness(
+        [action === 'clear' ? gate.promise : 'hang', textResponse('next')],
+        structuredClone([...first.agent.session.events]),
+      )
+      second.ctx.goals.create(second.agent, { objective: 'wait for the restored message', maxGoalRounds: 1 })
+      await waitForRequests(second.adapter, 1)
+      expect(requestText(second.adapter.requests[0]!)).toContain('restored')
+      expect(second.agent.inbox.hasPending).toBe(false)
 
-    expect(second.adapter.requests.slice(1).map(requestText)).toEqual([expect.stringContaining('hello after the stop')])
-    expect(second.agent.inbox.hasPending).toBe(false)
-  })
+      const ref = (): GoalRef => {
+        const { id, revision } = second.ctx.goals.get(second.agent)!
+        return { id, revision }
+      }
+      if (action === 'clear') {
+        second.agent.followup(userText('next message'))
+        second.ctx.goals.clear(second.agent, ref())
+        gate.resolve(textResponse('restored answer'))
+      } else {
+        if (action === 'stop') second.agent.cancel({ kind: 'user' }, { keepInbox: true })
+        else second.ctx.goals.pause(second.agent, ref())
+        if (action === 'pause and resume') second.ctx.goals.resume(second.agent, ref())
+        await second.agent.whenIdle()
+        if (action !== 'pause and resume') second.agent.followup(userText('next message'))
+      }
+
+      await waitForRequests(second.adapter, 2)
+      expect(requestText(second.adapter.requests[1]!)).toContain(
+        action === 'pause and resume' ? 'wait for the restored message' : 'next message',
+      )
+    },
+  )
 
   it('disarms and cancels an admitted round before driver teardown completes', async () => {
     const test = await harness(['hang'])
