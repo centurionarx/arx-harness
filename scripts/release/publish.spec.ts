@@ -113,6 +113,30 @@ describe('publishTarball', () => {
     expect(commands.published).toBe(1)
   })
 
+  it('waits out a rate-limited registry read before judging the write', async () => {
+    commands.publishes = [failed('npm error code E409')]
+    commands.views = [failed('npm error code E429'), succeeded(JSON.stringify(integrity))]
+    await publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')
+    expect(commands.published).toBe(1)
+    expect(commands.sleeps).toEqual([900_000])
+  })
+
+  it('fails a rate-limited registry read once the next wait passes the deadline', async () => {
+    commands.publishes = [failed('npm error code E409')]
+    commands.views = [failed('npm error code E429')]
+    const spent = new RateLimitDeadline(rateLimitPolicy('15', '15'), Date.now() - 1)
+    await expect(publishTarball(tarball, 'pkg', '1.0.0', spent, '3 published and 1 already present before it'))
+      .rejects.toThrow(/npm view pkg@1\.0\.0 is still rate limited at the run's deadline; 3 published and 1 already present before it\./)
+    expect(commands.sleeps).toEqual([])
+  })
+
+  it('surfaces a registry read that failed for another reason', async () => {
+    commands.publishes = [failed('npm error code E409')]
+    commands.views = [failed('npm error code E401')]
+    await expect(publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')).rejects.toThrow(/npm view pkg@1\.0\.0 failed/)
+    expect(commands.sleeps).toEqual([])
+  })
+
   it('backs off a transient failure and stops after four attempts', async () => {
     commands.publishes = Array.from({ length: 4 }, () => failed('npm error code E409'))
     await expect(publishTarball(tarball, 'pkg', '1.0.0', open(), 'progress')).rejects.toThrow(/npm publish pkg@1\.0\.0 failed/)

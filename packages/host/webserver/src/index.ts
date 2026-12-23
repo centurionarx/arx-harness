@@ -70,15 +70,15 @@ export interface Config {
 }
 
 /**
- * Refuse a bind other than loopback in local access mode. Local mode
- * authenticates no request, so every client that reaches the socket would
+ * Refuse a bind other than loopback in local access mode. Local mode has no
+ * accounts and no TLS, so the network could read a browser's access and
  * control the agent; the arx CLI refuses `--host 0.0.0.0` for the same reason.
  * @param config - the validated server config.
  */
 function assertNetworkBindAuthenticated(config: Config): void {
   if (config.host === '127.0.0.1' || config.accessMode === 'authenticated') return
   throw new Error(
-    `webserver: host ${config.host} requires accessMode: authenticated; local access mode authenticates no request, `
+    `webserver: host ${config.host} requires accessMode: authenticated; local access mode has no accounts or TLS, `
     + 'so binding every interface would expose remote code execution to the network. Bind 127.0.0.1 and reach it '
     + 'from another machine through an SSH tunnel, or serve the authenticated composition with a web identity '
     + 'provider (see the access and security guide, docs/user/guide/security.md)',

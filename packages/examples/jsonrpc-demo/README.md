@@ -6,6 +6,8 @@ Bin-only app that boots an external `cordis.yml`; its [`jsonrpc`](../../sdk/serv
 
 The first non-empty channel wins: `$ARX_CORDIS_CONFIG`, then positional `argv[2]`. If neither names an existing file, the bin prints one-line usage to stderr and exits 1; there is no working-directory or built-in fallback. [`arx-app-boot`](../../boot/app-boot/README.md) makes plugin load failures fatal. This protocol does not use `ARX_SNAPSHOT`.
 
+The executable that the Python SDK ships always starts `./packaged-bin`. When its first argument is the path of the [confined-worker relay](../../sandbox/sandbox/README.md#confined-workers), that entry runs the relay instead of an agent, so a confined workflow run can use the executable as its child process.
+
 A config without `arx-sdk-jsonrpc-server` is valid and serves nothing; the bin does not designate a server plugin.
 
 ## Exit lifecycle

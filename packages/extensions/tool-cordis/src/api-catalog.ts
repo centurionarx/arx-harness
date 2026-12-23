@@ -912,7 +912,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'clear\') clear(agent: Agent, ref: GoalRef): GoalRef',
-        description: 'Clear the current goal while retaining a durable tombstone and history.',
+        description: 'Clear the current goal while retaining a durable tombstone and history. Clearing an active goal also cancels the running turn of a runtime-root agent under the terms of pause: the clear commits first, a rejected ref cancels nothing, the cancellation records the `user` cause, pending inbox input stays queued, and a live child agent keeps its turn. Clearing a paused, blocked, or complete goal leaves the running turn untouched.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the tombstone ref whose revision is one past the cleared snapshot.',
       },
@@ -1975,7 +1975,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async readTitleSnapshots( sessionIds: readonly SessionId[], signal?: AbortSignal, ): Promise<SessionTitleObservationResult[]>',
-        description: 'Fold titles for unique sessions from one cancellable corpus observation.\n\nResults preserve first-occurrence input order. Operational failures stay isolated per session, while cancellation rejects the complete operation.',
+        description: 'Fold titles for unique sessions from one cancellable corpus observation.\n\nResults preserve first-occurrence input order. Operational failures stay isolated per session, while cancellation rejects the complete operation. A persisted log is read once per revision; a repeated call lists revisions and reads only the logs that changed or were not read before.',
         parameters: [{ name: 'sessionIds', description: 'live or persisted session ids to observe.' }, { name: 'signal', description: 'optional cancellation shared by all source reads.' }],
         returns: 'one fulfilled or rejected result per unique requested id.',
       },
@@ -4058,7 +4058,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CodeRunRequest',
-    declaration: 'export interface CodeRunRequest {\n    program: string;\n    bindings: CodeBindingNamespace[];\n    signal?: AbortSignal;\n}',
+    declaration: 'export interface CodeRunRequest {\n    program: string;\n    bindings: CodeBindingNamespace[];\n    signal?: AbortSignal;\n    session?: Session;\n}',
   },
   {
     name: 'CodeRunResult',

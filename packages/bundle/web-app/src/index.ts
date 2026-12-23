@@ -5,7 +5,7 @@
  * the built frontend dist (workspace knowledge of this bundle, never user
  * config), mounts the `frontend-static` fallback owner over it, registers the
  * harness-source and web-surface prompt sections, the bash-visible web runtime
- * variable, the URL line, and the default-browser handoff. App command-line
+ * variable, the access link line, and the default-browser handoff. App command-line
  * values arrive through the `webStartup` service expressions in the bundle
  * patch.
  * @module @arx-ai/arx-web-app
@@ -21,6 +21,7 @@ import * as FrontendStatic from '@arx-ai/arx-host-frontend-static'
 import { launchedThroughSsh, launchEnvironmentOf } from '@arx-ai/arx-launch-environment'
 import { scrubbedParentEnv } from '@arx-ai/arx-subprocess'
 import type {} from '@arx-ai/cordis-plugin-loader'
+import type {} from '@arx-ai/arx-client-connection'
 import type {} from '@arx-ai/arx-host-webserver'
 import type {} from '@arx-ai/arx-system-prompt'
 import type {} from '@arx-ai/arx-shell-env'
@@ -41,7 +42,11 @@ export const inject = ['webServer']
 export interface Config {
   /** Permit default-browser handoff after the Loader tree settles; an SSH launch suppresses it. */
   openBrowser: boolean
-  /** Print the URL line on activation; a non-interactive layer can turn it off. */
+  /**
+   * Print the access link on activation and report each browser that receives
+   * access; a non-interactive layer can turn it off. A link requested from the
+   * access page is printed in either case.
+   */
   printUrl: boolean
   /**
    * Register the model-visible surface context (the `app:web-surface` prompt
@@ -109,14 +114,15 @@ try {
 function webSurfacePrompt(webUrl: string): string {
   const updateContract = 'The client-plugin HMR receiver is active, but client-plugin changes reload without a refresh only while '
     + '`pnpm run dev:web` is also running from this same checkout to rebuild their bundles; verify that watcher before promising automatic updates. '
-    + 'Every other change — the apps/web shell and plain packages — requires rebuilding the affected Web artifacts and verifying this existing URL after a page refresh. '
+    + 'Every other change — the apps/web shell and plain packages — requires rebuilding the affected Web artifacts and a page refresh by the user. '
   return `You are interacting with the user through the arx Harness Web GUI at ${webUrl}. `
     + 'When the user refers to "this page", "this GUI", or "this app" without naming another target, they mean this GUI. '
     + 'The browser provides no implicit DOM, route, or screenshot context. '
     + updateContract
+    + 'Only a browser the user authorized can use this GUI, so you cannot open it or call its API: ask the user to refresh and confirm the result, and never ask for the access link. '
     + 'Starting another server does not update this GUI. '
     + 'The apps/web Vite entry builds the shell but is not a standalone application because only arx web injects window.__ARX_BOOT__. '
-    + 'Do not start a replacement server unless the user asks; if one is needed, use a managed background job and verify its exact URL.'
+    + 'Do not start a replacement server unless the user asks; if one is needed, use a managed background job and open the access link it prints, which works once.'
 }
 
 /** Resolve the canonical loopback URL from the active Web server. */
@@ -124,6 +130,18 @@ function localWebUrl(ctx: Context): string {
   const port = ctx.get('webServer')?.port
   if (port === undefined) throw new Error('web-app: webServer service missing while resolving Web runtime')
   return `http://${LOOPBACK_HOST}:${String(port)}`
+}
+
+/**
+ * Build the link that grants one browser access. Only the operator may see it:
+ * the prompt section and the shell variable use {@link localWebUrl}. The code
+ * travels in the fragment, which browsers send in no request.
+ */
+function accessLink(ctx: Context): string {
+  const webUrl = localWebUrl(ctx)
+  // Authenticated mode issues no code, and a hand-built tree may mount no connection.
+  const code = ctx.get('connection')?.accessCode()
+  return code === undefined ? webUrl : `${webUrl}/#access=${code}`
 }
 
 /** Dist location is workspace knowledge of this bundle: resolved through the frontend package exports, not configured. */
@@ -186,7 +204,7 @@ export const internals: {
 
 /**
  * Mount the Web runtime: dist serving, surface prompt, the bash runtime
- * variable, the URL line, and the default-browser handoff.
+ * variable, the access link line, and the default-browser handoff.
  * @param ctx - plugin context carrying the webServer service.
  * @param config - validated {@link Config}.
  */
@@ -216,6 +234,15 @@ export function apply(ctx: Context, config: Config): void {
       })
     })
   }
+  ctx.on('connection/access', (notice) => {
+    if (notice === 'granted') {
+      if (config.printUrl) console.log('arx web: a browser received access; if you did not open it, restart arx to end all access')
+      return
+    }
+    // Printed even without printUrl: the page already told the user to look here, and no other route yields a link.
+    console.log('arx web: a browser without access asked for the link; open it only in a browser you trust')
+    console.log(`arx web: ${accessLink(ctx)}`)
+  })
   if (config.printUrl || handoffBrowser) {
     // The URL line and browser handoff are readiness signals: supervisors RPC
     // as soon as they observe the line, while a browser requests the page as
@@ -223,13 +250,13 @@ export function apply(ctx: Context, config: Config): void {
     // route owner are still mounting. Await Loader settlement first; a
     // hand-built tree without a Loader is already the complete tree.
     const announceReady = (): void => {
-      const webUrl = localWebUrl(ctx)
-      if (config.printUrl) console.log(`arx web: ${webUrl}`)
+      const link = accessLink(ctx)
+      if (config.printUrl) console.log(`arx web: ${link}`)
       if (handoffBrowser) {
         console.log('arx web: opening the default browser; pass --no-open to disable')
-        void internals.openBrowser(webUrl).catch((error: unknown) => {
+        void internals.openBrowser(link).catch((error: unknown) => {
           const reason = error instanceof Error ? error.message : String(error)
-          console.error(`web-app: could not open the default browser because ${reason}; visit ${webUrl} manually`)
+          console.error(`web-app: could not open the default browser because ${reason}; visit ${link} manually`)
         })
       }
     }

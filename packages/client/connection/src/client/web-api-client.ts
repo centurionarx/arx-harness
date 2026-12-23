@@ -12,11 +12,14 @@ type Parser<F> = { parse(value: unknown): F }
 
 /** Browser platform subclass: unary/respond use fetch; mux/host use downlink-only WebSockets. */
 export class WebApiClient extends AbstractApiClient {
-  /** @param send - Optional authenticated transport; the local carrier stays unchanged. */
-  constructor(private readonly send?: RpcFetch) { super() }
+  /**
+   * @param send - Transport carrying every HTTP call.
+   * @param protocols - Subprotocols to offer, read again for each WebSocket.
+   */
+  constructor(private readonly send: RpcFetch, private readonly protocols: () => string[]) { super() }
 
   protected doFetch(input: URL, init?: RequestInit): Promise<Response> {
-    return this.send === undefined ? globalThis.fetch(input, init) : this.send(input, init ?? {})
+    return this.send(input, init ?? {})
   }
 
   protected override openMux(
@@ -43,7 +46,7 @@ export class WebApiClient extends AbstractApiClient {
   ): AsyncGenerator<RpcRequest<F>> {
     const url = new URL(path, this.resolveBase())
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(url, this.protocols())
     const inbox: SocketItem<F>[] = []
     let wake: (() => void) | undefined
     const enqueue = (item: SocketItem<F>): void => {

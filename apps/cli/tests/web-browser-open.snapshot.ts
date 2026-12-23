@@ -31,8 +31,8 @@ interface BrowserOpenRecord {
   arxHomePresent: boolean
 }
 
-function normalizeLocalUrl(url: string): string {
-  return url.replace(/:\d+$/, ':{{port}}')
+function normalizeLocalUrl(text: string): string {
+  return text.replace(/:\d+\/#access=[\w-]+/u, ':{{port}}/#access={{code}}')
 }
 
 describe.skipIf(!builtArtifactsExist)('arx web browser-open assembled snapshot', () => {
@@ -85,9 +85,9 @@ describe.skipIf(!builtArtifactsExist)('arx web browser-open assembled snapshot',
         "arxHomePresent": false,
         "bootManifest": true,
         "exitCode": 0,
-        "openedUrl": "http://127.0.0.1:{{port}}",
+        "openedUrl": "http://127.0.0.1:{{port}}/#access={{code}}",
         "opening": true,
-        "readyUrl": "http://127.0.0.1:{{port}}",
+        "readyUrl": "http://127.0.0.1:{{port}}/#access={{code}}",
         "status": 200,
         "stderr": "",
       }
@@ -124,21 +124,20 @@ describe.skipIf(!builtArtifactsExist)('arx web browser-open assembled snapshot',
     const readyUrl = /arx web: (http:\/\/[^\s]+)/u.exec(result.stdout)?.[1]
     const diagnostic = result.stderr.split(/\r?\n/u)
       .find(line => line.startsWith('web-app: could not open the default browser because '))
-      ?.replace(/http:\/\/127\.0\.0\.1:\d+/u, 'http://127.0.0.1:{{port}}')
 
     expect({
-      diagnostic,
+      diagnostic: diagnostic === undefined ? undefined : normalizeLocalUrl(diagnostic),
       exitCode: result.exitCode,
       opened: result.stdout.includes('arx browser-open: '),
       opening: result.stdout.includes(openingMessage),
       readyUrl: readyUrl === undefined ? undefined : normalizeLocalUrl(readyUrl),
     }).toMatchInlineSnapshot(`
       {
-        "diagnostic": "web-app: could not open the default browser because fixture desktop unavailable; visit http://127.0.0.1:{{port}} manually",
+        "diagnostic": "web-app: could not open the default browser because fixture desktop unavailable; visit http://127.0.0.1:{{port}}/#access={{code}} manually",
         "exitCode": 0,
         "opened": false,
         "opening": true,
-        "readyUrl": "http://127.0.0.1:{{port}}",
+        "readyUrl": "http://127.0.0.1:{{port}}/#access={{code}}",
       }
     `)
   })
@@ -183,7 +182,7 @@ describe.skipIf(!builtArtifactsExist)('arx web browser-open assembled snapshot',
         "exitCode": 0,
         "opened": false,
         "opening": false,
-        "readyUrl": "http://127.0.0.1:{{port}}",
+        "readyUrl": "http://127.0.0.1:{{port}}/#access={{code}}",
         "stderr": "",
       }
     `)

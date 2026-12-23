@@ -284,7 +284,7 @@ describe('network bind policy', () => {
     // Construction applies the policy; activation, which binds, is not reached.
     expect(() => new HttpServer(new Context(), { host: '0.0.0.0', port: 0, accessMode: 'authenticated' })).not.toThrow()
     expect(() => new HttpServer(new Context(), { host: '0.0.0.0', port: 0 }))
-      .toThrow('webserver: host 0.0.0.0 requires accessMode: authenticated; local access mode authenticates no request, '
+      .toThrow('webserver: host 0.0.0.0 requires accessMode: authenticated; local access mode has no accounts or TLS, '
         + 'so binding every interface would expose remote code execution to the network. Bind 127.0.0.1 and reach it '
         + 'from another machine through an SSH tunnel, or serve the authenticated composition with a web identity '
         + 'provider (see the access and security guide, docs/user/guide/security.md)')

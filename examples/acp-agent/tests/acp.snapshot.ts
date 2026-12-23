@@ -352,6 +352,33 @@ const SCENARIOS: Scenario[] = [
     },
     posixOnly: true,
   },
+  // The same missing runner refuses a workflow: its script must not fall back to
+  // a thread of the unconfined host.
+  {
+    name: 'missing-sandbox-runner-workflow',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'sandbox',
+    configPath: PARTIAL_LANDLOCK_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
+  // It also refuses a Code Mode program.
+  {
+    name: 'missing-sandbox-runner-code',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'code',
+    configPath: CODE_MODE_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
   { name: 'todo-write', hasModelTurn: true, recorded: true },
   {
     name: 'skill-load',
@@ -606,6 +633,9 @@ const SCENARIOS: Scenario[] = [
   // child runs as a spawn subagent under the worker-thread engine (its session is the
   // child fixture), and the tool result carries the script's return value.
   { name: 'workflow-run', hasModelTurn: true, recorded: true },
+  // Authored keyless replay: a script that throws and a misused hook. Each tool result carries the
+  // error message and the script's own stack lines, without engine frames or host paths.
+  { name: 'workflow-script-error', hasModelTurn: true, recorded: false, overridden: true },
   // Authored counterpart to the packaged Python SDK snapshot: define a host-half marker package and
   // run it, inspect this session's dynamic packages through Code Mode, run direct and workflow
   // children, then undefine it. The extra Code Mode and

@@ -31,8 +31,18 @@ const repoTsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.m
 // A minimal opt-in leaf that loads this app + the two backends and the optional
 // session-query consumer/policies, inlined so the package test owns its fixture.
 const CORDIS_YML = `
-- id: llm-deepseek
-  name: '@arx-ai/arx-llm-deepseek'
+- id: llm
+  name: '@arx-ai/arx-llm-pi-ai'
+  config:
+    providers:
+      deepseek-official:
+        apiKeyEnv: DEEPSEEK_API_KEY
+        api: openai-completions
+        baseURL: https://api.deepseek.com
+        defaultContextWindow: 1000000
+        defaultMaxTokens: 256000
+        models:
+          - id: deepseek-v4-flash
 - id: subprocess
   name: '@arx-ai/arx-subprocess-local'
 - id: bash
