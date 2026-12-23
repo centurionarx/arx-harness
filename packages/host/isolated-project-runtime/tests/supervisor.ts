@@ -37,6 +37,7 @@ export async function supervisorFixture() {
   let onAccepted: (() => void) | undefined
   let onCancelled: (() => void) | undefined
   let cancellationBarrier: Promise<void> | undefined
+  let cancellationHeadersFirst = false
   async function handleFixtureRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const operationId = String(request.headers['x-arx-operation-id'])
     if (request.headers.authorization !== 'Bearer disposable-supervisor-fixture') { response.writeHead(401); response.end(); return }
@@ -50,8 +51,9 @@ export async function supervisorFixture() {
       operations.delete(operationId)
       cancelled.push(operationId)
       onCancelled?.()
-      await cancellationBarrier
+      if (!cancellationHeadersFirst) await cancellationBarrier
       response.writeHead(cancelStatus, { 'content-type': 'application/json' })
+      if (cancellationHeadersFirst) { response.flushHeaders(); await cancellationBarrier }
       response.end(JSON.stringify({ operationId, quiescent: !invalidQuiescence }))
       return
     }
@@ -133,7 +135,11 @@ export async function supervisorFixture() {
     cancelStatus(value: number) { cancelStatus = value },
     acceptedSignal() { return new Promise<void>((resolve) => { onAccepted = resolve }) },
     cancelledSignal() { return new Promise<void>((resolve) => { onCancelled = resolve }) },
-    cancellationGate(barrier?: Promise<void>) { cancellationBarrier = barrier },
+    /** Later cancellation receipts wait for `barrier`; with `headersFirst` only their bodies wait. */
+    cancellationGate(barrier?: Promise<void>, headersFirst = false) {
+      cancellationBarrier = barrier
+      cancellationHeadersFirst = headersFirst
+    },
     async close() {
       for (const operation of operations.values()) {
         if (operation.child !== undefined

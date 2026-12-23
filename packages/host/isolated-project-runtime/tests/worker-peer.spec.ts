@@ -15,6 +15,7 @@ import { oneTurnLog } from '../../../session/session-persistence/tests/contract.
 import OwnedWorkerPersistence from '../src/worker-persistence.ts'
 import type { WorkerPersistenceConfig } from '../src/worker-persistence.ts'
 import { WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
+import { whileCollectingGarbage } from './collect-garbage.ts'
 import { supervisorFixture } from './supervisor.ts'
 
 describe('native worker provider over a real private broker transport', () => {
@@ -26,7 +27,8 @@ describe('native worker provider over a real private broker transport', () => {
   let pending: Promise<string>
   let onOperation: ((operation: string) => void) | undefined
   let override: ((operation: string, value: unknown) => { status?: number
-    body: string }) | undefined
+    body: string
+    unfinished?: boolean }) | undefined
   const fixtures: Awaited<ReturnType<typeof identityHarness>>[] = []
   async function handleFixtureRequest(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
     try {
@@ -41,6 +43,7 @@ describe('native worker provider over a real private broker transport', () => {
       const text = await reply.text()
       const selected = override?.(operation, JSON.parse(text))
       outgoing.writeHead(selected?.status ?? reply.status, { 'content-type': 'application/json' })
+      if (selected?.unfinished === true) { outgoing.write(selected.body); return }
       outgoing.end(selected?.body ?? text)
     } catch { outgoing.writeHead(503); outgoing.end('{"error":"fixture transport failure"}') }
   }
@@ -119,6 +122,13 @@ describe('native worker provider over a real private broker transport', () => {
     persistence.bind(capability, own.scope)
     expect((await persistence.list()).map(value => value.id)).toContain(own.meta.id)
   })
+  it('ends a broker call at its deadline when control never finishes the response body', async () => {
+    const persistence = await worker({ requestTimeoutMs: 1000 })
+    persistence.bind(capability, own.scope)
+    override = () => ({ body: '{', unfinished: true })
+    await expect(whileCollectingGarbage(persistence.list())).rejects.toMatchObject({ name: 'TimeoutError' })
+  // The worker's setup and the whole deadline run inside this case.
+  }, HARNESS_SETUP_TIMEOUT_MS)
   it('creates and appends through the real coordinator and hydrates only its fixed operator mount', async () => {
     const persistence = await worker()
     persistence.bind(capability, own.scope)
