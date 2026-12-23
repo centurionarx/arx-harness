@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { IncomingMessage, RequestListener, Server } from 'node:http'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,11 +37,6 @@ async function eventually(what: string, check: () => Promise<boolean>): Promise<
     await delay(50)
   }
 }
-function runs(pid: number): boolean {
-  try { process.kill(pid, 0); return true }
-  catch { return false } // The process belongs to this user, so only its absence fails the probe.
-}
-
 /** A user message of the form `run: <command>`, or `run 3 times: <command>`, makes this model call bash that often and then answer. */
 function scriptedModel(credentials: Set<string | undefined>, requests: ModelRequest[]): RequestListener {
   return (request, response) => {
@@ -148,17 +143,23 @@ export async function supervisorScenario(): Promise<string> {
         return text?.type === 'text' ? text.text.trim().replaceAll('\n', ' ') : 'no text'
       }
       const turn = async (command: string): Promise<string> => { await prompt(command); return await answer() }
-      /** Start a command that writes its process id, and wait until it runs. */
-      const running = async (command: string): Promise<number> => {
-        await prompt('echo $$ > pid; ' + command)
-        let pid = 0
-        await eventually('the command', async () => {
-          pid = Number(await readFile(join(volumePath, 'pid'), 'utf8').catch(() => '')) // The command has not written the file yet.
-          return pid > 0
-        })
-        await rm(join(volumePath, 'pid'))
-        return pid
+      const beat = join(volumePath, 'beat'), stop = join(volumePath, 'stop')
+      /** Start a command that writes to the volume until `finish`, and wait until it runs. */
+      const running = async (): Promise<void> => {
+        await Promise.all([rm(beat, { force: true }), rm(stop, { force: true })])
+        await prompt('while [ ! -e stop ]; do echo >> beat; sleep 0.1; done; echo finished')
+        await eventually('the command', () => access(beat).then(() => true, () => false)) // The command has not started yet.
       }
+      /** Whether that command still writes. A process id does not tell: a sandbox can have its own numbers. */
+      const runs = async (): Promise<boolean> => {
+        const before = (await stat(beat)).size
+        for (let tries = 0; tries < 20; tries++) {
+          await delay(100)
+          if ((await stat(beat)).size > before) return true
+        }
+        return false
+      }
+      const finish = (): Promise<void> => writeFile(stop, '')
       /**
        * Prompt a turn of several commands. Until it ends, open a page with its event stream and a file suggestion, and
        * reload it after a moment.
@@ -182,7 +183,7 @@ export async function supervisorScenario(): Promise<string> {
         return `${String(turn.filter(event => event.type === 'tool/result').length)} of ${String(times)} commands answered, `
           + `turn ${end?.type === 'turn/end' ? end.data.reason.kind : 'open'}`
       }
-      return { authority, userId, sessionId, workspaceId, volumePath, turn, running, reloading, answer }
+      return { authority, userId, sessionId, workspaceId, volumePath, turn, running, runs, finish, reloading, answer }
     }
     const a = await open(0), b = await open(1)
     const secrets = `env | grep -c -e '${credential}' -e '${key.slice('Bearer '.length)}'`
@@ -209,7 +210,7 @@ export async function supervisorScenario(): Promise<string> {
       .replaceAll(key.slice('Bearer '.length), '<provider credential>').replaceAll(/call_[\w-]+/g, '<call>')
 
     // B leaves a page while it loads the history. The worker is paused, so the request is certainly unanswered then.
-    const kept = await b.running('while [ ! -e go ]; do sleep 0.1; done; echo finished')
+    await b.running()
     const [volume, worker] = [...live].find(([name]) => b.volumePath.endsWith(name)) as [string, { child: { pid?: number } }]
     const page = new AbortController(), count = received.length
     process.kill(worker.child.pid as number, 'SIGSTOP')
@@ -217,26 +218,26 @@ export async function supervisorScenario(): Promise<string> {
     await eventually('the history request', () => Promise.resolve(received.slice(count).includes('/api/session.history')))
     page.abort()
     process.kill(worker.child.pid as number, 'SIGCONT')
-    const left = await history, survived = runs(kept)
-    await writeFile(join(b.volumePath, 'go'), '')
+    const left = await history, survived = await b.runs()
+    await b.finish()
     receipt.push(`- User B leaves a page that loads the history during a command: request ${left}, command still running ${String(survived)}, `
       + `its answer: ${await b.answer()}.`)
     const before = worker.child.pid
     receipt.push(`- User B reloads the open page again and again during a turn: ${await b.reloading('sleep 0.2; echo step', 12)}, `
       + `same worker ${String(live.get(volume)?.child.pid === before)}.`)
     // The worker of B dies during a command, and the session continues in the next one.
-    const lost = await b.running('sleep 600')
+    await b.running()
     process.kill(-(worker.child.pid as number), 'SIGKILL')
     await eventually('the stop of the dead worker', () => Promise.resolve(!live.has(volume)))
-    process.kill(-lost, 'SIGKILL') // Only the production host ends the commands of a worker that was killed.
+    await b.finish() // Only the production host ends the commands of a worker that was killed.
     receipt.push(`- The worker of B is killed during a command, and the same session continues: ${await b.turn('echo resumed')}.`)
 
     // The second turn of A is still running a command when the administrator blocks A.
-    const pid = await a.running('sleep 600')
-    const running = runs(pid)
+    await a.running()
+    const running = await a.runs()
     await control.ctx.webIdentity.setStatus(control.master as RequestAuthority, a.userId, 'BLOCKED')
     receipt.push(
-      `- The administrator blocks A during a command: running before ${String(running)}, after ${String(runs(pid))}; `
+      `- The administrator blocks A during a command: running before ${String(running)}, after ${String(await a.runs())}; `
         + `${String(live.size)} worker process left.`,
       `- User A sends another request: ${await call(a.authority, 'session.history', { sessionId: a.sessionId })
         .then(() => 'answered', (error: unknown) => 'refused with ' + String((error as { status?: number }).status))}.`,
