@@ -96,6 +96,8 @@ class FakeTerminalSandbox {
   zombieGroups: number[] = []
   createError: unknown
   writeError: unknown
+  /** Holds state uploads; the abort never reaches them, as after a lost SDK signal. */
+  writeGate: Promise<void> | undefined
   sendError: unknown
   commandFailure: unknown
   makeDirRequest: ((signal: AbortSignal | undefined) => Promise<void>) | undefined
@@ -135,6 +137,7 @@ class FakeTerminalSandbox {
       },
       write: async (files: Array<{ path: string; data: string }>): Promise<object[]> => {
         for (const file of files) this.writes.set(file.path, file.data)
+        await this.writeGate
         if (this.writeError !== undefined) throw this.writeError
         return files.map(() => ({}))
       },
@@ -339,6 +342,19 @@ describe('E2B terminal allocation', () => {
     expect(fake.inputs.at(-1)?.data.toString()).toBe('still live\r')
     await terminal.terminate()
     await expect(terminal.done).resolves.toEqual({ exitCode: null, signal: 'SIGTERM' })
+  })
+
+  it('cancels an allocation during a state upload when the SDK does not deliver the abort', async () => {
+    const fake = new FakeTerminalSandbox()
+    fake.writeGate = new Promise(() => {})
+    const controller = new AbortController()
+    const spawning = testSpawn(runtime(fake), spec({ signal: controller.signal }), '/runtime/stalled-upload')
+    await vi.waitFor(() => { expect(fake.writes.size).toBeGreaterThan(0) })
+
+    controller.abort(new Error('allocation cancelled'))
+    await expect(spawning).rejects.toThrow('allocation cancelled')
+    expect(fake.createOptions).toBeUndefined()
+    expect(fake.removed).toContain('/runtime/stalled-upload')
   })
 
   it('publishes the PTY handle before honoring allocation cancellation', async () => {

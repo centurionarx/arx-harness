@@ -98,6 +98,7 @@
     "apps/web/tests/sidebar-subagent-activity.e2e.ts",
     "apps/web/tests/background-job-list.e2e.ts",
     "apps/web/tests/bash-abort-row.e2e.ts",
+    "apps/web/tests/bash-background-row.e2e.ts",
     "apps/web/tests/skill-tool-row.e2e.ts",
     "apps/web/tests/turn-tail-actions.e2e.ts",
     "apps/web/tests/goal-multi-turn-actions.e2e.ts",
