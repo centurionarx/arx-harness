@@ -559,6 +559,20 @@ describe('boot', () => {
     }
   })
 
+  it('keeps the config file when a row fails while a group is mounted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'app-boot-'))
+    writeFileSync(join(dir, 'noop.mjs'), 'export const name = "noop"\nexport function apply() {}\n')
+    writeFileSync(join(dir, 'bad.mjs'), 'export const name = "bad"\nexport async function apply() {\n'
+      + '  await new Promise(resolve => setTimeout(resolve, 20))\n  throw new Error("boom")\n}\n')
+    const path = join(dir, 'cordis.yml')
+    const config = '- id: bad\n  name: ./bad.mjs\n- id: outer\n  name: cordis:group\n  group: true\n  config:\n'
+      + '    - id: inner\n      name: cordis:group\n      group: true\n      config:\n        - id: noop\n          name: ./noop.mjs\n'
+    writeFileSync(path, config)
+    await expect(boot(NAME, path)).rejects.toThrow('boom')
+    // The disposal of the tree has already flushed every scheduled write.
+    expect(readFileSync(path, 'utf8')).toBe(config)
+  })
+
   it('can resolve bare plugins from the harness when the config project shadows their package name', async () => {
     const dir = tmp()
     const harness = tmp()

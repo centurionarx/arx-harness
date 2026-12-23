@@ -139,9 +139,11 @@ export class Loader extends EntryTree {
       // plugin hmr: delete(plugin) -> runtime dispose -> fiber dispose
       if (!ctx.registry.has(fiber.runtime!.callback)) return
 
-      // case 5: the entry's tree is being disposed
-      const treeOwner = fiber.entry.parent.tree.ctx.fiber
-      if (!treeOwner.uid || treeOwner.state === FiberState.UNLOADING) return
+      // case 5: the entry's tree or an enclosing group is being disposed
+      for (let owner: EntryGroup | undefined = fiber.entry.parent; owner; owner = owner.ctx.fiber.entry?.parent) {
+        const { uid, state } = owner.ctx.fiber
+        if (!uid || state === FiberState.UNLOADING) return
+      }
 
       // case 6: Loader is replacing or removing this exact fiber
       if (fiber.entry._disposing) return
