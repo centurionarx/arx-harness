@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { Context } from '@arx-ai/cordis'
-import type { Sandbox as SandboxType } from 'e2b'
+import { ConnectionConfig, type Sandbox as SandboxType } from 'e2b'
 import E2BRuntime, {
   e2bControlEnvs,
   FileType,
   SandboxNotFoundError,
   quoteE2BShellArg,
+  settleE2BTransfer,
 } from '@arx-ai/arx-e2b'
 import * as E2BInvariant from '../src/invariant.ts'
 import InvariantRegistry from '@arx-ai/arx-invariants'
@@ -234,6 +235,35 @@ describe('E2BRuntime', () => {
 describe('E2B helpers and invariant companion', () => {
   it('quotes opaque shell arguments without interpolation', () => {
     expect(quoteE2BShellArg("a'b $HOME")).toBe("'a'\"'\"'b $HOME'")
+  })
+
+  it('settles a transfer with its own result or failure', async () => {
+    await expect(settleE2BTransfer(Promise.resolve('data'), undefined)).resolves.toBe('data')
+    const failure = new Error('transport failed')
+    await expect(settleE2BTransfer(Promise.reject(failure), new AbortController().signal)).rejects.toBe(failure)
+  })
+
+  it('ends a transfer that never observes the abort of its caller', async () => {
+    const abort = new AbortController()
+    const reason = new Error('stop')
+    const pending = settleE2BTransfer(new Promise(() => {}), abort.signal)
+    abort.abort(reason)
+    await expect(pending).rejects.toBe(reason)
+    await expect(settleE2BTransfer(new Promise(() => {}), abort.signal)).rejects.toBe(reason)
+  })
+
+  it.each([undefined, new AbortController().signal])('ends a stalled transfer at the SDK request timeout', async (signal) => {
+    const elapsed = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
+    try {
+      const pending = settleE2BTransfer(new Promise(() => {}), signal)
+      expect(timeout).toHaveBeenCalledWith(new ConnectionConfig().requestTimeoutMs)
+      const reason = new DOMException('timed out', 'TimeoutError')
+      elapsed.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('registers the package-owned empty invariant installer', async () => {

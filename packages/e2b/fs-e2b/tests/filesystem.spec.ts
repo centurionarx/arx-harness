@@ -40,9 +40,12 @@ class FakeRemote {
   readonly links: Array<{ from: string; to: string }> = []
   readonly removals: string[] = []
   readonly commands: string[] = []
-  readonly reads: Array<{ path: string; format: 'stream' }> = []
+  readonly uploads: string[] = []
+  readonly reads: Array<{ path: string; format: 'bytes' | 'stream' }> = []
   streamChunks: Uint8Array[] | undefined
   streamKeepOpen = false
+  /** Holds the content transfers opened while it is set; the abort never reaches them, as after a lost SDK signal. */
+  transferGate: Promise<void> | undefined
   readonly streamCancel = vi.fn()
   nextCommandError: unknown
   nextMakeDirResult: boolean | undefined
@@ -156,7 +159,7 @@ class FakeRemote {
         }
         return this.info(path)
       },
-      read: async (path: string, options: { format: 'stream'; signal?: AbortSignal }): Promise<ReadableStream<Uint8Array> | string> => {
+      read: async (path: string, options: { format: 'bytes' | 'stream'; signal?: AbortSignal }): Promise<Uint8Array | ReadableStream<Uint8Array> | string> => {
         this.checkAbort(options)
         this.reads.push({ path, format: options.format })
         if (this.nextReadError !== undefined) {
@@ -164,7 +167,9 @@ class FakeRemote {
           this.nextReadError = undefined
           throw error
         }
+        await this.transferGate
         const data = this.followed(path).node.data
+        if (options.format === 'bytes') return data.slice()
         // Pinned-SDK fidelity: a content-length-0 response returns '' even in stream format.
         if (data.length === 0 && this.streamChunks === undefined) return ''
         const chunks = this.streamChunks ?? [data.slice()]
@@ -190,6 +195,8 @@ class FakeRemote {
       },
       write: async (path: string, data: string, options?: { metadata?: Record<string, string>; signal?: AbortSignal }): Promise<object> => {
         this.checkAbort(options)
+        this.uploads.push(path)
+        await this.transferGate
         const parent = dirname(path)
         if (!this.nodes.has(parent)) this.dir(parent)
         this.writeParentModes.push(this.required(parent).mode)
@@ -519,12 +526,36 @@ describe('E2BFileSystem identity, metadata, and reads', () => {
     await expectCode(fs.readText(await fs.resolve('a')), 'FS_ABORTED')
   })
 
+  it.each<[string, string, (fs: E2BFileSystem, target: FsTarget, signal: AbortSignal) => Promise<unknown>]>([
+    ['a whole read', 'a', (fs, target, signal) => fs.readText(target, signal)],
+    ['a bounded read that has not opened', 'a', (fs, target, signal) => fs.readBytes(target, signal, 10)],
+    ['the read behind an overwrite diff', 'a', (fs, target, signal) => fs.writeText(target, 'b', undefined, signal)],
+    ['the read behind an edit', 'a', (fs, target, signal) => fs.editText(target, { oldString: 'a', newString: 'b', replaceAll: false }, undefined, signal)],
+    ['an upload', 'new', (fs, target, signal) => fs.writeText(target, 'b', undefined, signal)],
+  ])('stops %s when the SDK does not deliver the abort', async (_name, path, run) => {
+    const remote = new FakeRemote()
+    remote.file('/workspace/a', 'a')
+    const { fs } = await setup(remote)
+    const target = await fs.resolve(path)
+    const gate = Promise.withResolvers<undefined>()
+    remote.transferGate = gate.promise
+
+    const abort = new AbortController()
+    const pending = run(fs, target, abort.signal)
+    await vi.waitFor(() => { expect(remote.reads.length + remote.uploads.length).toBe(1) })
+    abort.abort()
+    await expectCode(pending, 'FS_ABORTED')
+    gate.resolve(undefined)
+    expect(new TextDecoder().decode(remote.nodes.get('/workspace/a')?.data)).toBe('a')
+    expect(remote.nodes.has('/workspace/new')).toBe(false)
+  })
+
   it.each<[string, (fs: E2BFileSystem, target: FsTarget, signal: AbortSignal) => Promise<unknown>]>([
-    ['readText', (fs, target, signal) => fs.readText(target, signal)],
     ['readBytes', (fs, target, signal) => fs.readBytes(target, signal, 10)],
-    ['writeText', (fs, target, signal) => fs.writeText(target, 'b', undefined, signal)],
-    ['editText', (fs, target, signal) => fs.editText(target, { oldString: 'a', newString: 'b', replaceAll: false }, undefined, signal)],
-  ])('stops the remote read of %s when the SDK does not deliver the abort', async (_name, run) => {
+    ['streamText', async (fs, target, signal) => {
+      for await (const chunk of await fs.streamText(target, signal)) expect(chunk).toBe('a')
+    }],
+  ])('stops an open %s transfer when the SDK does not deliver the abort', async (_name, run) => {
     const remote = new FakeRemote()
     remote.file('/workspace/a', 'a')
     remote.streamKeepOpen = true
@@ -534,46 +565,30 @@ describe('E2BFileSystem identity, metadata, and reads', () => {
     const abort = new AbortController()
     const pending = run(fs, target, abort.signal)
     await vi.waitFor(() => { expect(remote.reads).toHaveLength(1) })
+    // One event loop turn lets the read take the only chunk and wait for more.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
     abort.abort()
     await expectCode(pending, 'FS_ABORTED')
     expect(remote.streamCancel).toHaveBeenCalledOnce()
-    expect(new TextDecoder().decode(remote.nodes.get('/workspace/a')?.data)).toBe('a')
   })
 
-  it('ends a stalled whole read at the SDK request timeout', async () => {
+  it.each([['a', 1], ['', 0]])('releases a stream of %j that opens after its read was given up', async (content, cancellations) => {
     const remote = new FakeRemote()
-    remote.file('/workspace/a', 'a')
+    remote.file('/workspace/a', content)
     remote.streamKeepOpen = true
     const { fs } = await setup(remote)
     const target = await fs.resolve('a')
+    const gate = Promise.withResolvers<undefined>()
+    remote.transferGate = gate.promise
 
-    const elapsed = new AbortController()
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
-    try {
-      const pending = fs.readText(target)
-      await vi.waitFor(() => { expect(remote.reads).toHaveLength(1) })
-      elapsed.abort(new DOMException('The operation timed out', 'TimeoutError'))
-      await expectCode(pending, 'FS_IO_ERROR')
-      expect(remote.streamCancel).toHaveBeenCalledOnce()
-    } finally {
-      timeout.mockRestore()
-    }
-  })
-
-  it('stops a streamed read when the SDK does not deliver the abort', async () => {
-    const remote = new FakeRemote()
-    remote.file('/workspace/a', 'a')
-    remote.streamKeepOpen = true
-    const { fs } = await setup(remote)
-    const target = await fs.resolve('a')
-
-    const text = new AbortController()
-    const chunks = (await fs.streamText(target, text.signal))[Symbol.asyncIterator]()
-    await expect(chunks.next()).resolves.toEqual({ done: false, value: 'a' })
-    const pending = chunks.next()
-    text.abort()
+    const abort = new AbortController()
+    const pending = fs.streamText(target, abort.signal)
+    await vi.waitFor(() => { expect(remote.reads).toHaveLength(1) })
+    abort.abort()
     await expectCode(pending, 'FS_ABORTED')
-    expect(remote.streamCancel).toHaveBeenCalledOnce()
+    gate.resolve(undefined)
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(remote.streamCancel).toHaveBeenCalledTimes(cancellations)
   })
 
   it('rejects empty paths and directory-listing type errors', async () => {

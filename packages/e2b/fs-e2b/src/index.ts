@@ -20,11 +20,11 @@ import type {
 } from '@arx-ai/arx-fs'
 import {
   CommandExitError,
-  ConnectionConfig,
   e2bControlEnvs,
   FileNotFoundError,
   FileType,
   quoteE2BShellArg,
+  settleE2BTransfer,
 } from '@arx-ai/arx-e2b'
 import type { EntryInfo, Sandbox } from '@arx-ai/arx-e2b'
 
@@ -91,44 +91,34 @@ function commandOpts(signal: AbortSignal | undefined): { envs: Record<string, st
   return { envs: e2bControlEnvs(), ...signalOpts(signal) }
 }
 
-async function openRemote(
+async function openReadStream(
   sandbox: Sandbox,
   target: FsTarget,
   signal: AbortSignal | undefined,
 ): Promise<ReadableStream<Uint8Array>> {
   // The pinned SDK's stream overload lies for empty files: content-length 0
   // returns '' instead of a ReadableStream.
-  const read = await sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
-    ReadableStream<Uint8Array> | string
-  if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
-  // The SDK sends this read with the signal of a Request it then drops. Node
-  // links that signal to the caller's only weakly, so after a garbage
-  // collection an abort would not reach the transfer; the pipe holds the
-  // caller's signal itself.
-  return signal === undefined ? read : read.pipeThrough(new TransformStream(), { signal })
-}
-
-async function openReadStream(
-  sandbox: Sandbox,
-  target: FsTarget,
-  signal: AbortSignal | undefined,
-): Promise<ReadableStream<Uint8Array>> {
+  const opening = sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
+    Promise<ReadableStream<Uint8Array> | string>
   try {
-    return await openRemote(sandbox, target, signal)
+    const read = await settleE2BTransfer(opening, signal)
+    if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
+    // The SDK sends this read with the signal of a Request it then drops. Node
+    // links that signal to the caller's only weakly, so after a garbage
+    // collection an abort would not reach the transfer; the pipe holds the
+    // caller's signal itself.
+    return signal === undefined ? read : read.pipeThrough(new TransformStream(), { signal })
   } catch (error: unknown) {
+    void opening.then(late => typeof late === 'string' ? undefined : late.cancel()).catch(() => {
+      // The caller already has the failure; this only releases a stream that
+      // opened after the read was given up.
+    })
     throw mapError(error, 'read', target.displayPath, signal)
   }
 }
 
-/**
- * Read one complete remote file. The SDK's own whole-read format loses an abort
- * after a garbage collection as its stream does, so this drains the stream
- * under the signal the SDK gives a whole read: the caller's, or its request
- * timeout for the entire transfer.
- */
-async function readWhole(sandbox: Sandbox, target: FsTarget, signal: AbortSignal | undefined): Promise<Uint8Array> {
-  const bounded = new ConnectionConfig().getSignal(undefined, signal)
-  return new Uint8Array(await new Response(await openRemote(sandbox, target, bounded)).arrayBuffer())
+function readWhole(sandbox: Sandbox, target: FsTarget, signal: AbortSignal | undefined): Promise<Uint8Array> {
+  return settleE2BTransfer(sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) }), signal)
 }
 
 function entryType(entry: EntryInfo): FsInfo['type'] {
@@ -550,10 +540,10 @@ export class E2BFileSystem extends FileSystem {
       stagingDirectoryCreated = true
       await sandbox.commands.run(`chmod 700 -- ${quoteE2BShellArg(stagingDirectory)}`, commandOpts(signal))
       assertNotAborted(signal, 'write')
-      await sandbox.files.write(temporary, content, {
+      await settleE2BTransfer(sandbox.files.write(temporary, content, {
         metadata: { [VERSION_METADATA_KEY]: versionId },
         ...signalOpts(signal),
-      })
+      }), signal)
       assertNotAborted(signal, 'write')
       const mode = existing === undefined ? 0o600 : existing.mode & 0o777
       await sandbox.commands.run(

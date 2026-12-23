@@ -8,11 +8,10 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { Context, Service } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
-import { FileType, Sandbox, SandboxNotFoundError } from 'e2b'
+import { ConnectionConfig, FileType, Sandbox, SandboxNotFoundError } from 'e2b'
 
 export {
   CommandExitError,
-  ConnectionConfig,
   FileNotFoundError,
   FileType,
   Sandbox,
@@ -27,6 +26,31 @@ export type { CommandHandle, CommandResult, EntryInfo } from 'e2b'
  */
 export function quoteE2BShellArg(value: string): string {
   return `'${value.replaceAll('\'', "'\"'\"'")}'`
+}
+
+/**
+ * Settle one SDK file transfer no later than its caller's abort or the SDK's
+ * request timeout. The SDK sends `files.read` and `files.write` with the signal
+ * of a Request it then drops; Node links that signal to the given one only
+ * weakly, so after a garbage collection neither would end a stalled transfer.
+ * The connection of a transfer that was cut off that way closes when the server
+ * ends it or its HTTP client's idle limit elapses.
+ * @param transfer - The pending `files.read` or `files.write` call, started with `signal`.
+ * @param signal - The caller's cancellation, if it has one.
+ * @returns The transfer's own result; rejects with the abort reason once either limit is reached.
+ */
+export async function settleE2BTransfer<T>(transfer: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  const timeout = AbortSignal.timeout(new ConnectionConfig().requestTimeoutMs)
+  const limit = signal === undefined ? timeout : AbortSignal.any([timeout, signal])
+  const aborted = Promise.withResolvers<never>()
+  const onAbort = (): void => { aborted.reject(limit.reason) }
+  if (limit.aborted) onAbort()
+  else limit.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await Promise.race([transfer, aborted.promise])
+  } finally {
+    limit.removeEventListener('abort', onAbort)
+  }
 }
 
 /**

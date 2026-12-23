@@ -100,6 +100,8 @@ class FakeSandbox {
   backgroundError: unknown
   envError: unknown
   statusError: unknown
+  /** Holds state uploads; the abort never reaches them, as after a lost SDK signal. */
+  writeGate: Promise<void> | undefined
   nextRemoveError: unknown
   probeError: unknown
   signalError: unknown
@@ -211,6 +213,7 @@ class FakeSandbox {
       write: async (files: Array<{ path: string; data: string }>): Promise<object[]> => {
         this.writtenFiles.push(files.map(file => file.path))
         for (const file of files) this.writtenFileData.set(file.path, file.data)
+        await this.writeGate
         return files.map(() => ({}))
       },
       read: async (path: string): Promise<string> => {
@@ -926,6 +929,17 @@ describe('E2BSubprocessHandle', () => {
     await expect(handle.done).resolves.toEqual({ exitCode: null, signal: 'SIGTERM' })
     await expect(handle.waitForExit()).resolves.toBe(true)
     expect(preparationSignal?.aborted).toBe(true)
+    expect(fake.startOptions).toBeUndefined()
+  })
+
+  it('terminates during a state upload when the SDK does not deliver the abort', async () => {
+    const fake = new FakeSandbox()
+    fake.writeGate = new Promise(() => {})
+    const handle = testHandle(runtime(fake), spec(), '/runtime/stalled-upload')
+    await vi.waitFor(() => { expect(fake.writtenFiles).toHaveLength(1) })
+
+    handle.terminate()
+    await expect(handle.done).resolves.toEqual({ exitCode: null, signal: 'SIGTERM' })
     expect(fake.startOptions).toBeUndefined()
   })
 
