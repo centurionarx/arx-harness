@@ -234,10 +234,14 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([expect.objectContaining({ name: 'RangeError', message: 'm'.repeat(16_384), stack: 's'.repeat(16_384) })])
   })
 
-  it('reports an error whose name is not text', async () => {
-    const { errors, exit } = start('throw Object.assign(new Error("real cause"), { name: 5 })')
+  it.each([
+    ['an error whose name has no text form', 'Object.assign(new Error("real cause"), { name: { toString: null } })', { name: 'Error', message: 'real cause' }],
+    ['an error whose message and stack are not text', 'Object.assign(new Error(), { message: 5, stack: 6 })', { name: 'Error', message: '5', stack: '5' }],
+    ['a value that is not an error and has no text form', '{ toString: null }', { name: 'Error', message: '{ toString: null }' }],
+  ])('reports %s', async (_name, thrown, expected) => {
+    const { errors, exit } = start(`throw ${thrown}`)
     await exit
-    expect(errors).toEqual([expect.objectContaining({ name: '5', message: 'real cause' })])
+    expect(errors).toEqual([expect.objectContaining(expected)])
   })
 
   it('stops the worker when a listener throws, instead of ending this process', async () => {

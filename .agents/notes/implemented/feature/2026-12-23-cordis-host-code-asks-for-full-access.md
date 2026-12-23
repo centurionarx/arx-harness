@@ -4,16 +4,16 @@ Status: implemented
 
 ## Problem
 
-In a `read-only` or `workspace-write` session, the kernel refuses a shell command that changes a protected file. The Host half of a dynamic Cordis package had no such limit: the model wrote it, started it with `cordis_run`, and it ran in the harness process with every permission of the user. Only a Client half asked for approval.
+In a `read-only` or `workspace-write` session, the kernel refuses a shell command that changes a protected file. The Host half of a dynamic Cordis package had no such limit: the model wrote it, started it with `cordis_run`, and it ran in the harness process with every permission of the user. Only a Client half asked for approval, on a card that said nothing about access to the computer. Client code runs in the page with every control of the user, and could itself start a Host half, also one that the user had just refused.
 
 ## Decision
 
-`cordis_run` resolves the session's file policy. When the policy confines and the package has a Host half, it asks through `ctx.approval` with the shared `approveEscalation` sequence, as an escalation to `danger-full-access`. The reason that the user reads states that the code runs inside the arx process with full access to the computer and that no sandbox limits it. The package name comes from the model, so it is quoted and follows that statement.
+`cordis_run` resolves the session's file policy. When the policy confines, it asks through `ctx.approval` with the shared `approveEscalation` sequence, as an escalation to `danger-full-access`. The reason that the user reads states that the code runs inside arx with full access to the computer and that no sandbox limits it. The package name comes from the model, so it follows that statement, quoted, shortened, and without invisible characters. The request comes after the checks that the activation is possible, which run again after the answer.
 
 - Every activation asks, also a restart of the same package. A grant that lasted for a plugin would let the model replace the approved code.
 - A refusal, a cancellation, a missing approval service, and a session in which nobody can answer fail the call. Headless runs therefore need `danger-full-access` to use Host code.
-- The approval also covers the Client half, which has less access, so that one activation asks once. The Client-only approval card is unchanged.
-- The user's own start from a card or from the panel does not ask again.
+- A package with only a Client half asks in the same way, because its code can use the page's controls to start Host code. The approval replaces the Client approval card, so that one activation asks once. The card remains under full access, and its grant for future versions does not count in a confined session.
+- The user's own start from the Cordis panel does not ask again.
 
 The check is in the tool, which owns the call id and the abort signal that the request needs, and not in a `tools/pre-execute` listener: an earlier listener can answer without calling the next one, and a later one can change the arguments.
 
@@ -25,10 +25,12 @@ The check is in the tool, which owns the call id and the abort signal that the r
 
 **Refuse Host code in confined sessions.** It removes the feature for the default modes; the user can judge one activation.
 
+**Check the file policy in the RPC that starts a Host half.** Client code shares the page with the user interface, so the host cannot tell its calls and clicks from the user's.
+
 ## Consequences
 
-An approved package keeps running, with full access, until it stops, and can start other code. Approval is a decision about trust and not a limit on what the code does. An ACP client receives the request with the tool call and without the reason, as for a shell escalation; that server is for automation.
+An approved package keeps running, with full access, until it stops, and can start other code. Approval is a decision about trust and not a limit on what the code does. A plugin that was started under full access keeps running after the session changes to a confined mode. An ACP client now receives the reason of every approval request as the tool call's title.
 
 ## Verification
 
-`host-code-approval.spec.ts` covers both confined modes, repeated activation, each non-grant outcome, a missing approval service, full access, and packages with a Client half. The `cordis-host-code-rejected` ACP snapshot records the request and the refusal that the model reads, and `advanced-toolchain` starts Host code without a request under full access.
+`host-code-approval.spec.ts` covers both confined modes, repeated activation, each non-grant outcome, a missing approval service, full access, Client-only packages, activations that cannot start, a removal during the request, and misleading names. The `cordis-host-code-rejected` ACP snapshot records the request and the refusal that the model reads, and `advanced-toolchain` starts Host code without a request under full access.

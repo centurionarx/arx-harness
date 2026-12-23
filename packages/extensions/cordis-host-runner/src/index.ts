@@ -243,7 +243,8 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    * @param packageId - Immutable Package version to activate.
    * @param mode - Whether to run the current version or switch versions.
    * @param signal - Tool-call cancellation signal while the activation request is being created.
-   * @param approved - Whether the user already approved this activation, so that its Client code needs no second approval.
+   * @param approve - Asked once the activation is known to be possible, with the Package's name. It resolves to whether the
+   * user approved this activation, so that its Client code needs no second approval, and rejects to refuse the activation.
    * @returns The successful activation identity or an actionable refusal.
    */
   async run(
@@ -252,19 +253,16 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     packageId: CordisDynamicPackageId,
     mode: CordisDynamicRunMode,
     signal?: AbortSignal,
-    approved?: boolean,
+    approve?: (packageName: string) => Promise<boolean>,
   ): Promise<DynamicCordisRunResponse> {
-    const plan = this.resolvePlan(agent, pluginId, packageId, mode)
+    let plan = this.resolveRun(agent, pluginId, packageId, mode, signal)
     if (!plan.ok) return plan.response
-    if (signal?.aborted === true) {
-      return {
-        ok: false,
-        reason: 'cancelled',
-        message: `the run request for dynamic plugin "${pluginId}" was cancelled before activation`,
-      }
-    }
-    if (this.registry.pendingRequestFor(pluginId) !== undefined) {
-      return { ok: false, reason: 'transition-in-flight', message: `dynamic plugin "${pluginId}" already has a pending run request` }
+    let approved = false
+    if (approve !== undefined) {
+      approved = await approve(plan.definition.name)
+      // The Plugin can change while the user decides.
+      plan = this.resolveRun(agent, pluginId, packageId, mode, signal)
+      if (!plan.ok) return plan.response
     }
     const attempt = this.createAttempt(plan)
     plan.plugin.nextPackageId = packageId
@@ -277,7 +275,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     }
 
     const requestId = ApprovalRequestId(this.registry.mintApprovalRequestId())
-    const requiresApproval = approved !== true
+    const requiresApproval = !approved
       && !plan.plugin.clientVersionUpdatesApproved
       && !plan.plugin.approvedClientPackages.has(packageId)
     attempt.approvalRequestId = requestId
@@ -766,6 +764,34 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
       this.steerHostHandlerFailure(plugin, run, method, failure)
       return { ok: false, code: 'handler-error', ...failure }
     }
+  }
+
+  private resolveRun(
+    agent: Agent,
+    pluginId: CordisDynamicPluginId,
+    packageId: CordisDynamicPackageId,
+    mode: CordisDynamicRunMode,
+    signal: AbortSignal | undefined,
+  ): ReturnType<DynamicCordisRunnerService['resolvePlan']> {
+    const plan = this.resolvePlan(agent, pluginId, packageId, mode)
+    if (!plan.ok) return plan
+    if (signal?.aborted === true) {
+      return {
+        ok: false,
+        response: {
+          ok: false,
+          reason: 'cancelled',
+          message: `the run request for dynamic plugin "${pluginId}" was cancelled before activation`,
+        },
+      }
+    }
+    if (this.registry.pendingRequestFor(pluginId) !== undefined) {
+      return {
+        ok: false,
+        response: { ok: false, reason: 'transition-in-flight', message: `dynamic plugin "${pluginId}" already has a pending run request` },
+      }
+    }
+    return plan
   }
 
   private resolvePlan(

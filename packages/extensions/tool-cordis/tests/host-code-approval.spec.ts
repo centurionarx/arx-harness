@@ -1,4 +1,4 @@
-/** `cordis_run` asks the user before Host code starts in a session whose file policy confines it. */
+/** `cordis_run` asks the user before plugin code starts in a session whose file policy confines it. */
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@arx-ai/cordis'
@@ -42,6 +42,7 @@ function answer(outcome: ApprovalOutcome): string[] {
   return reasons
 }
 
+const CLIENT = 'return { apply() {} }'
 const HOST = 'return { apply(ctx) { ctx.provide("approvedService", true) } }'
 
 function define(code: { host?: string; client?: string }, name = 'helper') {
@@ -50,11 +51,11 @@ function define(code: { host?: string; client?: string }, name = 'helper') {
   })
 }
 
-function run({ pluginId, packageId }: { pluginId: string; packageId: string }) {
+function run({ pluginId, packageId }: { pluginId: string; packageId: string }, mode: 'run' | 'update' = 'run') {
   return ctx.tools.execute({
     name: 'cordis_run',
     callId: CallId('call-1'),
-    arguments: { pluginId, packageId, mode: 'run' },
+    arguments: { pluginId, packageId, mode },
     agent,
     signal: new AbortController().signal,
   })
@@ -64,7 +65,7 @@ const started = (): boolean => ctx.get('approvedService') !== undefined
 
 afterEach(async () => { await ctx.fiber.dispose() })
 
-describe('cordis_run approval of Host code', () => {
+describe('cordis_run approval in a confined session', () => {
   it.each(['read-only', 'workspace-write'] as const)('%s: starts only after approval, and asks again for every activation', async (mode) => {
     await mount(mode)
     const reasons = answer('allowed-once')
@@ -73,7 +74,7 @@ describe('cordis_run approval of Host code', () => {
     expect(started()).toBe(true)
     expect((await run(defined)).isError).toBe(false)
     expect(reasons).toHaveLength(2)
-    expect(reasons[0]).toBe('escalate sandbox to danger-full-access: this plugin code runs inside the arx process with full access '
+    expect(reasons[0]).toBe('escalate sandbox to danger-full-access: this plugin code runs inside arx with full access '
       + 'to your computer, and no sandbox limits it. It can read, change, and delete any of your files and start programs. '
       + `Package ${defined.pluginId}/${defined.packageId}, named by the model: "a \\"safe\\" name"`)
   })
@@ -105,22 +106,53 @@ describe('cordis_run approval of Host code', () => {
     expect(reasons).toEqual([])
   })
 
-  it('leaves a package without Host code to the approval card, which one approval replaces when both halves exist', async () => {
+  it('asks for a package with Client code only, because page code can start Host code that the user refused', async () => {
+    await mount('read-only')
+    const requested: unknown[] = []
+    ctx.on('cordis/request-run', (request) => { requested.push(request) })
+    const refuse = answer('rejected')
+    expect(await run(define({ client: CLIENT }))).toMatchObject({ isError: true })
+    expect(refuse).toHaveLength(1)
+    expect(requested).toEqual([])
+  })
+
+  it('starts an approved package with both halves without a second approval', async () => {
     await mount('read-only')
     const reasons = answer('allowed-once')
-    const client = 'return { apply() {} }'
-    expect((await run(define({ client }))).value).toMatchObject({ status: 'awaiting-approval' })
-    expect(reasons).toEqual([])
-    expect((await run(define({ host: HOST, client }))).value).toMatchObject({ status: 'starting' })
+    expect((await run(define({ host: HOST, client: CLIENT }))).value).toMatchObject({ status: 'starting' })
     expect(reasons).toHaveLength(1)
   })
 
-  it('reports an unknown package without asking', async () => {
+  it('leaves Client code to the approval card under full access', async () => {
+    await mount('danger-full-access')
+    expect((await run(define({ client: CLIENT }))).value).toMatchObject({ status: 'awaiting-approval' })
+  })
+
+  it('does not ask for an activation that cannot start', async () => {
     await mount('read-only')
     const reasons = answer('allowed-once')
-    const { pluginId } = define({ host: HOST })
-    expect(await run({ pluginId, packageId: 'pkg-9' })).toMatchObject({ isError: true })
+    const defined = define({ host: HOST })
+    expect(await run({ ...defined, packageId: 'pkg-9' })).toMatchObject({ isError: true })
     expect(await run({ pluginId: 'other', packageId: 'pkg-9' })).toMatchObject({ isError: true })
+    expect(await run(defined, 'update')).toMatchObject({ isError: true })
     expect(reasons).toEqual([])
+  })
+
+  it('does not start a plugin that was removed while the user decided', async () => {
+    await mount('read-only')
+    const defined = define({ host: HOST })
+    ctx.on('approval/request', async () => {
+      await ctx.dynamicCordisRunner.undefine(agent, defined.pluginId)
+      return 'allowed-once'
+    })
+    expect(await run(defined)).toMatchObject({ isError: true })
+    expect(started()).toBe(false)
+  })
+
+  it('shows a long or misleading package name shortened and without invisible characters', async () => {
+    await mount('read-only')
+    const reasons = answer('rejected')
+    await run(define({ host: HOST }, `safe\n\u202E\u2028${'x'.repeat(200)}`))
+    expect(reasons[0]).toMatch(/named by the model: "safe\\n\uFFFD\uFFFDx{73}…"$/)
   })
 })
