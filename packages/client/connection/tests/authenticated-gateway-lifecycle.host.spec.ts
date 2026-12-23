@@ -179,6 +179,31 @@ describe('authenticated gateway lifecycle', () => {
     finally { unregister(); await f.gateway.close() }
   }, HARNESS_SETUP_TIMEOUT_MS)
 
+  it.each([
+    ['a TypeError', () => new TypeError('Invalid header value fixture-supervisor-credential'), 'TypeError'],
+    ['a WebIdentityError', () => new WebIdentityError('RUNTIME_PROTOCOL', 502, 'fixture-supervisor-credential'), 'WebIdentityError, code: RUNTIME_PROTOCOL'],
+  ])('names only the class and code when %s ends a stream, in the log and never in the browser', async (_name, failure, cause) => {
+    const supervisor = await supervisorFixture()
+    resources.push(supervisor)
+    const f = await storageHarness({ http: true, endpoint: supervisor.endpoint })
+    resources.push(f)
+    const headers = { origin: f.url!, cookie: AUTH_COOKIE_NAMES.user + '=' + f.users[0]!.token, [AUTH_HEADER]: '1' }
+    vi.spyOn(f.ctx.isolatedProjectRuntime, 'streamMux').mockImplementation(async function * () { throw failure() })
+    const gateway = new AuthenticatedGateway(f.ctx)
+    const unregister = f.ctx.webServer.registerUpgrade({ path: '/carrier',
+      handler: (req, socket, head) => gateway.upgrade('mux', req, socket, head) })
+    try {
+      const socket = new WebSocket(f.url!.replace('http:', 'ws:') + '/carrier', { headers })
+      const closed = once(socket, 'close')
+      const [data] = await once(socket, 'message') as [Buffer]
+      expect(JSON.parse(String(data))).toMatchObject({ payload: { type: 'stream/error',
+        error: { code: 'internal', message: 'Event stream failed', details: {} } } })
+      await closed
+      const logged = f.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+      expect(logged).toEqual([['authenticated events.%s downlink failed (cause: %s)', 'mux', cause]])
+    } finally { unregister(); await gateway.close() }
+  }, HARNESS_SETUP_TIMEOUT_MS)
+
   it('does not reflect arbitrary exception text and folds unsupported status codes', async () => {
     const unknown = authenticationProblem(new Error('fixture-secret-must-not-be-reflected'))
     expect(unknown.status).toBe(503)

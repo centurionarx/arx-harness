@@ -65,7 +65,7 @@ import JsonlSessionPersistence from '@arx-ai/arx-session-persistence-jsonl'
 import type {} from '@arx-ai/arx-host-webserver'
 import type {} from '@arx-ai/arx-agent'
 import { provideCmdline } from '@arx-ai/arx-cmdline'
-import { REPO_ROOT, requireDist } from './support.ts'
+import { holdAccess, redeemAccess, REPO_ROOT, requireDist } from './support.ts'
 
 // Host-side web e2e cannot import a browser package: doing so would pull that
 // package's complete TS project into this graph. Mirrored from
@@ -206,6 +206,10 @@ export interface WebScaffold {
   mode: WebSnapshotMode
   /** Browser-facing origin for the bound test server. */
   baseUrl: string
+  /** Access headers for a scenario that calls `/api` without a page; pages from `newAuthorizedPage` hold access already. */
+  accessHeaders: Readonly<Record<string, string>>
+  /** Build the access link of this launch, with a code that nobody has used. */
+  accessLink(): string
   /** Settled root context (the in-process readiness barrier; headless event subscription is its sanctioned use). */
   ctx: Context
   /** Temp project directory sessions run in (shell/fs tool cwd). */
@@ -599,7 +603,13 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
   // the temp workspace so tool cwd, session cwd, and fixtures agree.
   const originalCwd = process.cwd()
   const ctx = new Context()
-  let port = 0
+  let baseUrl = ''
+  let accessHeaders: Readonly<Record<string, string>> = {}
+  const accessLink = (origin: string): string => {
+    const code = ctx.get('connection')?.accessCode()
+    if (code === undefined) throw new Error('web e2e scaffold: the local composition issued no access code')
+    return `${origin}/#access=${code}`
+  }
   let replayHandle: ReplayHandle | undefined
   try {
     process.chdir(workspaceCwd)
@@ -656,7 +666,10 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     if (boundPort === undefined) {
       throw new Error('web e2e scaffold: webServer service missing after settled boot')
     }
-    port = boundPort
+    baseUrl = `http://${browserHost}:${boundPort}`
+    const grant = await redeemAccess(accessLink(`http://127.0.0.1:${boundPort}`), baseUrl)
+    accessHeaders = grant.headers
+    await holdAccess(grant)
 
     // Fill the open llm seam on the settled root ctx. The first-run lane has
     // no replay fixture and never streams. The direct install, unlike the plugin
@@ -729,7 +742,9 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
   return {
     harnessHome,
     mode,
-    baseUrl: `http://${browserHost}:${port}`,
+    baseUrl,
+    accessHeaders,
+    accessLink: () => accessLink(baseUrl),
     ctx,
     workspaceCwd,
     persistenceRoot,

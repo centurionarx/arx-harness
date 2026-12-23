@@ -6,9 +6,22 @@ The Web UI controls an agent that can read files, run tools, and use the credent
 
 ## Local access
 
-The Web profile binds to `127.0.0.1:3080` by default. Keep that loopback binding for personal use, and do not forward its port from a router to an untrusted network. Other processes and users with access to the same host can still reach loopback, so run the harness under an operating-system account you trust.
+The Web profile binds to `127.0.0.1:3080` by default. Keep that loopback binding for personal use, and do not forward its port from a router to an untrusted network. Other processes and users on the same host can still reach loopback, so the harness also requires access from each browser.
 
-The [HTTP server](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) authenticates no request and provides no TLS or origin policy, so the Web profile listens only on loopback. `--host 0.0.0.0` is refused, and a configuration file that binds `0.0.0.0` fails at startup unless the server runs the authenticated composition with a web identity provider. A workspace selection or an approval dialog does not authenticate a browser client.
+The [HTTP server](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) provides no TLS, user accounts, or origin policy, so the Web profile listens only on loopback. `--host 0.0.0.0` is refused, and a configuration file that binds `0.0.0.0` fails at startup unless the server runs the authenticated composition with a web identity provider. A workspace selection or an approval dialog does not authenticate a browser client.
+
+### The access link
+
+Each time the Web profile starts, it prints an access link, such as `http://127.0.0.1:3080/#access=<code>`, and opens that link in your browser. The code gives access to one browser, once. That browser then keeps access across reloads, new tabs, and its own restarts until `arx` stops; a new start needs a new link.
+
+A browser without access sees a page that asks for the link. Paste the link there, or choose **Show a link in the terminal** to print a new one where `arx` is running. The agent cannot give you the link, and you should not paste it into a conversation.
+
+The terminal reports each browser that receives access. If it reports one that you did not open, or the page says that a link you never used was already used, restart `arx`: that ends all access.
+
+- Treat an unused link as a password. When you redirect the output of `arx` to a file, protect that file for as long as `arx` runs: it receives each new link too.
+- Allow cookies and site data for the address. The browser needs both to keep access.
+- After you restart `arx`, a tab that was already open asks for the new link and keeps its content.
+- Access protects against other programs and accounts that can only reach the port. It does not isolate programs that run as you and can read your browser profile, so run the harness under an operating-system account you trust.
 
 ## Remote access through SSH
 
@@ -18,7 +31,7 @@ For a personal remote host, keep the harness listening on loopback and use an au
 ssh -N -L 127.0.0.1:13080:127.0.0.1:3080 user@host
 ```
 
-Open `http://127.0.0.1:13080` locally. The tunnel's local listener is also loopback-only; close the SSH process when access is no longer needed. If the remote harness uses another port, replace the final `3080` with that port.
+Open `http://127.0.0.1:13080` locally and paste the access link that the remote terminal printed. The page uses only the code, so the port in the link does not have to match the tunnel. The tunnel's local listener is also loopback-only; close the SSH process when access is no longer needed. If the remote harness uses another port, replace the final `3080` with that port.
 
 On a host with no desktop session to open a browser, the **Native product accounts** card on the Models page lists device-code sign-in before browser sign-in for Codex — Claude Code offers only browser sign-in — and shows a notice; device-code sign-in needs no forwarded port. The **OpenAI Codex chat models** card does not reorder: its flow asks which login method to use, browser or device code, and shows a notice recommending the device code; its browser method already offers its own paste field for the code or the return address. Either card's browser sign-in still works on such a host: after signing in, your browser is redirected to a localhost address that does not load on your computer. Copy that page's full address from the address bar — including everything after `?` — and paste it into the return-address field the sign-in card shows.
 
@@ -38,6 +51,7 @@ A deployment that cannot use a tunnel needs a separately operated access layer. 
 - Terminate TLS and enforce the intended browser-origin policy in that access layer.
 - Run the access layer on the same host and forward to `127.0.0.1`. The backend listens only on loopback, and protecting one public URL does not protect a second direct route to the backend.
 - Forward a `Host` that `--trusted-host` declares, normally the client's original `Host`, never the loopback address. The configuration and host-control methods (settings, credentials, authorization and native accounts, agent presets, model discovery, and the host dialogs and exit) accept only requests whose `Host` is loopback. A proxy that rewrites it, as nginx does by default for `proxy_pass http://127.0.0.1:3080` by sending `Host: 127.0.0.1:3080`, opens those methods to every client the access layer admits.
+- Forward cookies, the `x-arx-access` header, and the `Sec-WebSocket-Protocol` header unchanged. The harness still requires [access](#the-access-link) from each browser, and that access identifies the running harness, not a person.
 - Verify unauthenticated requests and disallowed origins are rejected, including WebSocket upgrades, downloads, and API requests.
 - Use a dedicated operating-system identity and separate state and credentials for users who must not share authority. The shared Web process is not a multi-tenant isolation boundary.
 

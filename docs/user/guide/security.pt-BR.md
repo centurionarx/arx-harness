@@ -6,9 +6,24 @@ A Web UI controla um agent (agente) que pode ler arquivos, executar ferramentas 
 
 ## Acesso local
 
-O perfil Web escuta em `127.0.0.1:3080` por padrão. Mantenha esse endereço de loopback para uso pessoal e não encaminhe sua porta em um roteador para uma rede não confiável. Outros processos e usuários com acesso ao mesmo host ainda podem alcançar o loopback, então execute o harness com uma conta de sistema operacional em que você confie.
+O perfil Web escuta em `127.0.0.1:3080` por padrão. Mantenha esse endereço de loopback para uso pessoal e não encaminhe sua porta em um roteador para uma rede não confiável. Outros processos e usuários do mesmo host ainda podem alcançar o loopback, por isso o harness também exige acesso de cada navegador.
 
-O [servidor HTTP](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) não autentica nenhuma requisição e não oferece TLS nem política de origem, por isso o perfil Web escuta só no loopback. `--host 0.0.0.0` é recusado, e um arquivo de configuração que escuta em `0.0.0.0` falha na inicialização, a menos que o servidor rode a composição autenticada com um provedor de identidade web. Uma seleção de workspace ou um diálogo de aprovação não autentica um cliente de navegador.
+O [servidor HTTP](../../../packages/host/webserver/README.md#known-limitations-and-deferred-work) não oferece TLS, contas de usuário nem política de origem, por isso o perfil Web escuta só no loopback. `--host 0.0.0.0` é recusado, e um arquivo de configuração que escuta em `0.0.0.0` falha na inicialização, a menos que o servidor rode a composição autenticada com um provedor de identidade web. Uma seleção de workspace ou um diálogo de aprovação não autentica um cliente de navegador.
+
+<a id="the-access-link"></a>
+
+### O link de acesso
+
+A cada início, o perfil Web imprime um link de acesso, como `http://127.0.0.1:3080/#access=<code>`, e abre esse link no seu navegador. O código dá acesso a um navegador, uma única vez. Esse navegador mantém o acesso ao recarregar a página, em novas abas e depois de reiniciado, até o `arx` parar; um novo início exige um novo link.
+
+Um navegador sem acesso vê uma página que pede o link. Cole o link nela ou escolha **Mostrar um link no terminal** para imprimir um novo onde o `arx` está rodando. O agente não consegue fornecer o link, e você não deve colá-lo em uma conversa.
+
+O terminal avisa cada navegador que recebe acesso. Se ele avisar de um que você não abriu, ou se a página disser que um link que você nunca usou já foi usado, reinicie o `arx`: isso encerra todos os acessos.
+
+- Trate um link não usado como uma senha. Quando você redireciona a saída do `arx` para um arquivo, proteja esse arquivo enquanto o `arx` estiver rodando: cada link novo também vai para ele.
+- Permita cookies e dados do site para o endereço. O navegador precisa dos dois para manter o acesso.
+- Depois de reiniciar o `arx`, uma aba que já estava aberta pede o novo link e mantém o conteúdo.
+- O acesso protege contra outros programas e contas que só conseguem alcançar a porta. Ele não isola programas que rodam com o seu usuário e podem ler o perfil do seu navegador, então execute o harness com uma conta de sistema operacional em que você confie.
 
 <a id="remote-access-through-ssh"></a>
 
@@ -20,7 +35,7 @@ Para um host remoto pessoal, mantenha o harness escutando no loopback e use um t
 ssh -N -L 127.0.0.1:13080:127.0.0.1:3080 user@host
 ```
 
-Abra `http://127.0.0.1:13080` localmente. A escuta local do túnel também fica restrita ao loopback; encerre o processo SSH quando não precisar mais do acesso. Se o harness remoto usar outra porta, substitua o último `3080` por ela.
+Abra `http://127.0.0.1:13080` localmente e cole o link de acesso que o terminal remoto imprimiu. A página usa só o código, então a porta do link não precisa ser a do túnel. A escuta local do túnel também fica restrita ao loopback; encerre o processo SSH quando não precisar mais do acesso. Se o harness remoto usar outra porta, substitua o último `3080` por ela.
 
 Em um host sem sessão gráfica para abrir um navegador, o cartão **Native product accounts** na página Models lista o login por código de dispositivo antes do login pelo navegador para o Codex — o Claude Code só oferece login pelo navegador — e mostra um aviso; o login por código de dispositivo dispensa o encaminhamento de porta. O cartão **OpenAI Codex chat models** não reordena: seu fluxo pergunta qual método de login usar, navegador ou código de dispositivo, e mostra um aviso recomendando o código de dispositivo; seu método de navegador já oferece seu próprio campo para colar o código ou o endereço de retorno. O login pelo navegador de qualquer um dos dois cartões ainda funciona nesse host: depois de fazer login, seu navegador é redirecionado para um endereço localhost que não carrega no seu computador. Copie o endereço completo dessa página na barra de endereço — incluindo tudo depois de `?` — e cole-o no campo de endereço de retorno que o cartão de login mostra.
 
@@ -40,6 +55,7 @@ Um deploy que não possa usar um túnel precisa de uma camada de acesso operada 
 - Termine TLS e aplique a política de origem de navegador desejada nessa camada de acesso.
 - Rode a camada de acesso no mesmo host e encaminhe para `127.0.0.1`. O backend escuta só no loopback, e proteger uma URL pública não protege uma segunda rota direta ao backend.
 - Encaminhe um `Host` declarado com `--trusted-host`, normalmente o `Host` original do cliente, nunca o endereço de loopback. Os métodos de configuração e de controle do host (configurações, credenciais, autorização e contas nativas, presets de agente, descoberta de modelos, e os diálogos e o encerramento do host) aceitam só requisições cujo `Host` seja loopback. Um proxy que o reescreve, como o nginx faz por padrão em `proxy_pass http://127.0.0.1:3080` ao enviar `Host: 127.0.0.1:3080`, libera esses métodos para todo cliente que a camada de acesso admitir.
+- Encaminhe sem alteração os cookies, o cabeçalho `x-arx-access` e o cabeçalho `Sec-WebSocket-Protocol`. O harness continua exigindo o [acesso](#the-access-link) de cada navegador, e esse acesso identifica o harness em execução, não uma pessoa.
 - Verifique que requisições sem autenticação e origens não permitidas sejam rejeitadas, incluindo upgrades WebSocket, downloads e requisições de API.
 - Use uma identidade de sistema operacional dedicada e estado e credenciais separados para usuários que não devam compartilhar autoridade. O processo Web compartilhado não é uma fronteira de isolamento entre tenants.
 
