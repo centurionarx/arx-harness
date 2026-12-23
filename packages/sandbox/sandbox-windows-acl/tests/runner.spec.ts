@@ -880,7 +880,7 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     expect(readFileSync(join(external, 'existing.txt'), 'utf8')).toBe('original')
   }, 30_000)
 
-  it('links the confined child creates in its workspace do not carry the grant to an external target', () => {
+  it('the confined child cannot reach an external target by creating a link in its workspace', () => {
     const workspace = join(scratchRoot, 'created-links-workspace')
     const external = join(scratchRoot, 'created-links-target')
     mkdirSync(workspace)
@@ -891,8 +891,6 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
       '--workspace', workspace, '--temp', isolatedTemp, '--mode', 'workspace-write', '--', process.execPath, '-e', FS_PROBE,
       'HARDLINK', 'hardlink', join(workspace, 'hard.txt'), externalFile,
       'JUNCTION', 'junction', join(workspace, 'junction'), external,
-      'JUNCTION-WRITE', 'write', join(workspace, 'junction', 'new.txt'), '',
-      'JUNCTION-EXISTING', 'write', join(workspace, 'junction', 'existing.txt'), '',
       // Whether an unelevated process may create a file symlink depends on the
       // host's Developer Mode, so only the write through its path is judged.
       'SYMLINK', 'symlink', join(workspace, 'soft.txt'), externalFile,
@@ -901,10 +899,9 @@ describe.skipIf(!isWin32 || !pwshAvailable())('windows-acl runner', () => {
     expect(result.status, `stderr: ${result.stderr}`).toBe(0)
     // A hard link needs FILE_WRITE_ATTRIBUTES on the target, which the child lacks.
     expect(result.stdout).toContain('HARDLINK: EPERM')
-    expect(result.stdout).toContain('JUNCTION: OK')
-    expect(result.stdout).toContain('JUNCTION-WRITE: EPERM')
-    expect(result.stdout).toContain('JUNCTION-EXISTING: EPERM')
-    expect(existsSync(join(external, 'new.txt')), result.stdout).toBe(false)
+    // Windows refuses the child a junction to a directory that it cannot write. The previous
+    // test covers writes through a junction that already exists.
+    expect(result.stdout).toContain('JUNCTION: EPERM')
     expect(readFileSync(externalFile, 'utf8'), result.stdout).toBe('original')
   }, 30_000)
 
