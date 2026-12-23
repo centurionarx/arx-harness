@@ -33,7 +33,7 @@ import {
 } from '@opentelemetry/sdk-logs'
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http'
 import type { OTLPExporterNodeConfigBase } from '@opentelemetry/otlp-exporter-base/node-http'
-import { SeverityNumber, type AnyValue, type Logger } from '@opentelemetry/api-logs'
+import { SeverityNumber, type Logger } from '@opentelemetry/api'
 import { resourceFromAttributes } from '@opentelemetry/resources'
 
 // The package's own manifest is the single source of the instrumentation-scope
@@ -225,8 +225,8 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
         observedTimestamp: record.time,
         ...SEVERITY[record.severity],
         // JSON-serializable by the seam's contract (validated at Session.append),
-        // which is exactly the AnyValue subset.
-        body: record.body as AnyValue,
+        // which the exporter can encode.
+        body: record.body,
         attributes: record.attributes,
       })
     }
