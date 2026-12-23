@@ -511,6 +511,8 @@ export class WorkerRun implements WorkflowRun {
 
   /** Log one worker error completely, then settle the run with its caller-facing rendering. */
   private onWorkerError(summary: string, error: unknown): void {
+    // A confined worker is not trusted to report only one error.
+    if (this.workerDeathObserved) return
     this.logFailure(summary, renderThrown(error))
     this.onWorkerDeath(`${summary}: ${renderFailure(error)}`, false)
   }

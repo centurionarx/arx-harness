@@ -80,6 +80,9 @@ const QUEUED_WRITE_BYTES = 512
 /** Diagnostic bytes of the child's stderr kept for the failure message. */
 const STDERR_TAIL_BYTES = 4096
 
+/** Longest message and stack, in characters, of a worker error. Consumers search both for stack frames and log them. */
+const MAX_ERROR_CHARS = 16 * 1024
+
 /** Ambient variables the runner and Node need to start; all others are removed from the child. */
 const KEPT_ENVIRONMENT = /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR)$/i
 
@@ -255,8 +258,9 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
     }
     if (typeof frame !== 'object' || frame === null) this.fail('sent a damaged message')
     else if ('message' in frame) this.deliver('message', frame.message)
-    else if ('error' in frame && typeof frame.error === 'string' && typeof frame.stack === 'string') {
-      this.deliver('error', Object.assign(new Error(frame.error), { stack: frame.stack }))
+    else if ('error' in frame && typeof frame.error === 'string' && typeof frame.name === 'string' && typeof frame.stack === 'string') {
+      const [message, name, stack] = [frame.error, frame.name, frame.stack].map(part => part.slice(0, MAX_ERROR_CHARS))
+      this.deliver('error', Object.assign(new Error(message), { name, stack }))
     } else if ('stdout' in frame && typeof frame.stdout === 'string') this.stdout.write(frame.stdout)
     else if ('stderr' in frame && typeof frame.stderr === 'string') this.stderr.write(frame.stderr)
     else if ('busyMs' in frame && typeof frame.busyMs === 'number') this.busyMs = Math.max(this.busyMs, frame.busyMs)

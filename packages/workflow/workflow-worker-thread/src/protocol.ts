@@ -109,6 +109,9 @@ export type HostToWorkerMessage<T extends HostToWorkerType = HostToWorkerType> =
 const STOP_REASONS: ReadonlySet<unknown> = new Set<WorkflowStopReason>(['completed', 'cancelled', 'error'])
 const AGENT_OUTCOMES: ReadonlySet<unknown> = new Set<WorkflowAgentOutcome>(['completed', 'failed', 'cancelled'])
 
+/** Longest logged stack of a script error, in characters: an untrusted worker decides its content. */
+const MAX_DIAGNOSTIC_CHARS = 16 * 1024
+
 /** A payload field that violates the protocol; {@link parseWorkerMessage} is the only catcher. */
 class InvalidField extends Error {}
 
@@ -188,8 +191,12 @@ function parse(value: unknown): WorkerToHostMessage {
       return { type, callId: count(message.callId), request: childRequest(message.request) }
     case WorkerToHostType.ChildDispose:
       return { type, callId: count(message.callId) }
-    case WorkerToHostType.Result:
-      return { type, result: workflowResult(message.result), ...optionalText(message, 'diagnostic') }
+    case WorkerToHostType.Result: {
+      const result = workflowResult(message.result)
+      if (message.diagnostic === undefined) return { type, result }
+      if (result.stopReason !== 'error') throw new InvalidField('diagnostic without an error')
+      return { type, result, diagnostic: text(message.diagnostic).slice(0, MAX_DIAGNOSTIC_CHARS) }
+    }
     default:
       // The tag comes from the worker, so an unknown one is invalid input rather than a missing case.
       throw new InvalidField(`unknown message type ${String(type satisfies never)}`)

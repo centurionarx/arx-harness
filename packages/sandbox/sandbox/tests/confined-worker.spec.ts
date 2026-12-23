@@ -211,7 +211,8 @@ describe('ConfinedWorker', () => {
 
   it.each([
     ['an error that is not text', '{"error":{"toString":1}}'],
-    ['an error without a text stack', '{"error":"a","stack":1}'],
+    ['an error without a text name', '{"error":"a","name":1,"stack":"a"}'],
+    ['an error without a text stack', '{"error":"a","name":"Error","stack":1}'],
     ['output that is not text', '{"stdout":[]}'],
     ['diagnostics that are not text', '{"stderr":{}}'],
     ['a busy time that is not a number', '{"busyMs":{"valueOf":1}}'],
@@ -224,6 +225,12 @@ describe('ConfinedWorker', () => {
     `, { workerData: frame(line) })
     await exit
     expect(errors).toEqual([new Error('confined worker sent a damaged message')])
+  })
+
+  it('shortens the message and stack of an error', async () => {
+    const { errors, exit } = start('const error = new RangeError("m".repeat(100_000)); error.stack = "s".repeat(100_000); throw error')
+    await exit
+    expect(errors).toEqual([expect.objectContaining({ name: 'RangeError', message: 'm'.repeat(16_384), stack: 's'.repeat(16_384) })])
   })
 
   it('stops the worker when a listener throws, instead of ending this process', async () => {
@@ -280,7 +287,7 @@ describe('ConfinedWorker', () => {
       parentPort.on('message', () => {})
     `)
     expect(await exit).toBe(1)
-    expect(errors).toEqual([new Error('the worker sends messages faster than they are read')])
+    expect(errors.map(String)).toEqual(['Error: the worker sends messages faster than they are read'])
     expect(new Set(messages.map(message => (message as string).length))).toEqual(new Set([7_700_000]))
   })
 

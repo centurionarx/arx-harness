@@ -44,6 +44,7 @@ describe('parseWorkerMessage', () => {
     ['non-string model', { type: WorkerToHostType.ChildStart, callId: 1, request: { prompt: 'p', model: {} } }],
     ['string callId', { type: WorkerToHostType.ChildDispose, callId: '1' }],
     ['unknown stop reason', { type: WorkerToHostType.Result, result: { stopReason: 'won', agentsStarted: 0 } }],
+    ['diagnostic of a completed run', { type: WorkerToHostType.Result, result: { stopReason: 'completed', agentsStarted: 0 }, diagnostic: 'stack' }],
     ['non-string diagnostic', { type: WorkerToHostType.Result, result: { stopReason: 'error', agentsStarted: 0 }, diagnostic: 1 }],
     ['non-string error', { type: WorkerToHostType.Result, result: { stopReason: 'error', error: 1, agentsStarted: 0 } }],
   ])('rejects %s', (_name, message) => {

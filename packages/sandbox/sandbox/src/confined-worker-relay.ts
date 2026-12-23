@@ -29,7 +29,7 @@ export interface RelayStart {
 /** One value the relay sends. */
 export type RelayFrame =
   | { message: unknown }
-  | { error: string; stack: string }
+  | { error: string; name: string; stack: string }
   | { stdout: string }
   | { stderr: string }
   | { busyMs: number }
@@ -105,7 +105,7 @@ function forward(worker: Worker, frame: RelayFrame): void {
   lines = lines.slice(nextLine, last + 1)
   nextLine = 0
   const message = 'the worker sends messages faster than they are read'
-  send({ error: message, stack: message })
+  send({ error: message, name: 'Error', stack: message })
   void worker.terminate()
 }
 
@@ -132,8 +132,8 @@ function start({ entry, workerData, resourceLimits, captureOutput, busyReportMs 
   }
   worker.on('message', (message: unknown) => { forward(worker, { message }) })
   worker.on('error', (thrown: unknown) => {
-    const { message, stack } = thrown instanceof Error ? thrown : new Error(String(thrown))
-    forward(worker, { error: message, stack: stack ?? message })
+    const { message, name, stack } = thrown instanceof Error ? thrown : new Error(String(thrown))
+    forward(worker, { error: message, name, stack: stack ?? message })
   })
   worker.on('exit', (code) => {
     exitCode = code
