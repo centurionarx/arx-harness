@@ -12,7 +12,7 @@ The picker that `/model` and `/permission` open (`PopupSelectView` in `arx-clien
 ## Decision
 
 - `submit()` dismisses the previous popup before the dispatch. The menu still freezes after it, once the phase is known.
-- When the card opens, `PopupSelectView` finds the textarea of the enclosing `[data-composer-card]`, as the command menu does to measure that card, and binds a callback that focuses it. It resolves the textarea at opening because the risk confirmation removes the card before a gated selection completes.
+- When the picker opens, `PopupSelectView` finds the textarea of the enclosing `[data-composer-card]`, the attribute that the command menu uses to recognize presses inside the composer, and binds a callback that focuses it. The lookup starts from a wrapper around the card and the risk confirmation, because the confirmation replaces the card, also when the view mounts again after a session switch.
 
 ## Alternatives considered
 

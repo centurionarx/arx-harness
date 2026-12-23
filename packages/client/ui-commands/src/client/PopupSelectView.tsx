@@ -49,11 +49,12 @@ export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectView
   const maxHeight = useAnchoredMaxHeight(cardRef, MAX_HEIGHT, state)
   const active = state.open ? state.active : null
 
-  // Resolve the message box when the card opens: the risk confirmation removes
-  // the card, so it cannot be reached from cardRef when a gated selection ends.
+  // Resolve the message box from the wrapper, which stays mounted while the risk
+  // confirmation replaces the card, and keep it for the focus after the shell closes.
+  const rootRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   useEffect(() => {
-    if (state.open) composerRef.current = cardRef.current?.closest('[data-composer-card]')?.querySelector('textarea') ?? null
+    if (state.open) composerRef.current = rootRef.current?.closest('[data-composer-card]')?.querySelector('textarea') ?? null
   }, [state.open])
   useEffect(() => bindComposerFocus(() => {
     composerRef.current?.focus({ preventScroll: true })
@@ -116,7 +117,7 @@ export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectView
   }
 
   return (
-    <>
+    <div ref={rootRef}>
       {state.confirming === null && (
         <div
           ref={cardRef}
@@ -183,6 +184,6 @@ export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectView
           onConfirm={() => { void popup.confirm() }}
         />
       )}
-    </>
+    </div>
   )
 }

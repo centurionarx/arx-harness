@@ -185,6 +185,26 @@ describe('PopupSelectView', () => {
     expect(document.activeElement).toBe(composer)
   })
 
+  it('focuses the message box when the view mounts again while the risk confirmation is open', async () => {
+    let focus = (): void => {}
+    const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => { focus() } })
+    popup.open('theme', spec({ options: () => Promise.resolve([GATED]) }), 'ctx-A', SEGMENT)
+    await Promise.resolve()
+    await popup.select(0)
+    expect(popup.state.getSnapshot().confirming).not.toBeNull()
+    const view = render(<div data-composer-card>
+      <PopupSelectView popup={popup} bindComposerFocus={(bound) => { focus = bound; return () => {} }} t={t} />
+      <textarea />
+    </div>)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I understand the risks' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enable Full access' }))
+      await Promise.resolve()
+    })
+    expect(popup.state.getSnapshot().open).toBe(false)
+    expect(document.activeElement).toBe(view.container.querySelector('textarea'))
+  })
+
   it('Enter selects the highlighted row: onSelect, consume, close, focusComposer', async () => {
     const seen: Array<{ option: SelectOption; context: string }> = []
     const { view, search, consume, focusComposer } = await mountOpen({
