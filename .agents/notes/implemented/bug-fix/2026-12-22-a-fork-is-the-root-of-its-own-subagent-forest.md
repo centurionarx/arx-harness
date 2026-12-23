@@ -31,5 +31,5 @@ Status: implemented
 
 - Archiving or closing a conversation no longer affects the subagents of its forks; the fork's own teardown still drains them.
 - A subagent of a subagent keeps its full ancestry, up to and including the first ordinary session.
-- The experimental Agent Team projection still takes `parentSession` as the Team lead without testing the origin, so it drops the events of a Team that a fork creates. That defect is outside this decision.
+- The experimental Agent Team projection had the same defect; [a separate change](2026-12-22-a-fork-projects-its-own-agent-team.md) corrects it.
 - A JSON-RPC client that used `subagent.started` to discover ordinary forks no longer receives them.
