@@ -61,7 +61,7 @@ The macOS leg of the [Sandbox workflow](../../../../.github/workflows/sandbox.ym
 - A spec that needs a worker to stay unmounted holds the mount and releases it in `finally`. A barrier that is never released keeps `supervisor.close()` waiting.
 - A spec reads a Context from `ctxOf` only to compare it with `undefined` or to use it. Passing one to `expect` hides the failure and skips the cleanup of that test.
 - A pull request that edits `sandbox.yml` spends about 31 minutes of hosted runner time per push, about 21 of them on macOS. Other pull requests are unaffected, and the four jobs stay outside `all checks passed`.
-- On 2026-12-22 the macOS leg took between 14 min 12 s and 21 min 58 s in four runs on `master`, which leaves at least 8 minutes of the 30-minute limit. The limit bounds a stuck job; it is not a performance budget.
+- On 2026-12-22 the macOS leg took between 14 min 12 s and 21 min 58 s in the runs on `master`, which leaves at least 8 minutes of the 30-minute limit. The limit bounds a stuck job; it is not a performance budget.
 - The stream deadline test does not assert that no other operation is cancelled while the stream is open. A cancel request for another operation id passes it.
 - No CI lane runs the whole unit suite with the Vitest defaults; a local `pnpm run test` still does. A test that takes between 5 and 30 seconds, or a hook between 10 and 30, passes on every lane; a regression that makes a fast test slow is detected only when it passes 30 seconds or by the duration of the job.
 - The `client/ui-auth` specs still start one server process per test. On the macOS runner that start is the largest part of each test, and the two files take about 95 seconds of the suite.
