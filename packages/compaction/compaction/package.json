@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-compaction",
   "description": "Abstract compaction service seam (ctx.compaction) for the arx Harness",
-  "version": "1.0.153",
+  "version": "1.0.154",
   "publishConfig": {
     "access": "public"
   },

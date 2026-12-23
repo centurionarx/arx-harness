@@ -2,14 +2,15 @@
  * Generate a static community-graph poster and embed it as a CSS-only fallback in Graphify HTML.
  * Run from the repository root after cluster-only: node .arx/integrations/graphify/render-preview.mjs
  * Uses the existing apps/web Playwright dependency and browser; changes no GUI security policy.
+ * A host without the headless browser Playwright pins renders with an installed full Chromium.
  * The preview strips scripts and image src attributes, but its CSP permits data-image CSS backgrounds.
  * ARX_GRAPHIFY_TIMEOUT_SCALE multiplies the asset-download, browser-launch, and page bounds, including the page default.
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bound, timeoutScale } from './refresh.mjs';
 
@@ -63,6 +64,42 @@ export function withStaticPreview(html, jpegBase64, counts) {
     .replace("network.once('stabilizationIterationsDone'", "container.classList.remove('graphify-static-preview');\nnetwork.once('stabilizationIterationsDone'");
 }
 
+/** Find an installed full Chromium: the pinned revision, or else the newest one.
+ * A headless launch needs Playwright's separate headless shell, which can be absent while either is installed.
+ * @param {string} pinned Playwright's executable path, inside a browsers directory entry named chromium-<revision>.
+ * @returns {string | undefined} The executable to launch, or undefined when no revision is installed.
+ */
+export function installedChromium(pinned) {
+  if (existsSync(pinned)) return pinned;
+  const match = /^(.*[\\/])chromium-\d+([\\/].+)$/.exec(pinned);
+  if (match === null || !existsSync(match[1])) return undefined;
+  return readdirSync(match[1])
+    .map(name => /^chromium-(\d+)$/.exec(name))
+    .filter(entry => entry !== null)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .map(entry => match[1] + entry[0] + match[2])
+    .find(path => existsSync(path));
+}
+
+/** Launch Playwright's pinned headless browser, or an installed full Chromium when the host lacks it.
+ * Only a missing executable selects another browser: an installed browser that fails to start still rejects.
+ * @param {import('playwright').BrowserType} chromium Playwright's Chromium launcher.
+ * @param {import('playwright').LaunchOptions} options Launch options for either revision.
+ * @returns {Promise<import('playwright').Browser>} The running browser; rejects when no revision is installed.
+ */
+export async function launchChromium(chromium, options) {
+  try { return await chromium.launch(options); }
+  catch (error) {
+    if (!error.message.includes("Executable doesn't exist")) throw error;
+    const executablePath = installedChromium(chromium.executablePath());
+    if (executablePath === undefined) {
+      throw new Error('No Chromium for the graph poster under ' + dirname(dirname(dirname(chromium.executablePath()))) +
+        '; run: pnpm --filter ./apps/web exec playwright install chromium', { cause: error });
+    }
+    return await chromium.launch({ ...options, executablePath });
+  }
+}
+
 /** Render the original HTML offline with an integrity-checked CDN asset and write validated preview files.
  * @returns {Promise<void>} Rejects on dependency, browser, rendering, integrity, or preview-size failures.
  */
@@ -91,7 +128,7 @@ export async function renderPreview() {
   writeFileSync(assetPath, asset);
   const require = createRequire(resolve(root, 'apps/web/package.json'));
   const { chromium } = require('playwright');
-  const browser = await chromium.launch({ headless: true, timeout: bound(30_000, scale) });
+  const browser = await launchChromium(chromium, { headless: true, timeout: bound(30_000, scale) });
   const errors = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 740 } });
@@ -137,7 +174,7 @@ export async function renderPreview() {
     assert.equal(verified.edges, counts.edges, 'Compact edge count changed');
     assert.deepEqual(verified.data, data, 'Compact graph data changed');
     assert.deepEqual(errors, [], 'Compact visualization raised JavaScript errors');
-    const evidence = { status: 'passed', ...counts, dataEquivalent: true, maxHtmlBytes: maxBytes, htmlBytes: Buffer.byteLength(enhanced), jpegBytes: jpeg.length, scriptIntegrity: 'sha384-' + digest, externalRequests: 'CDN served from integrity-checked local cache', javascriptErrors: errors };
+    const evidence = { status: 'passed', browserVersion: browser.version(), ...counts, dataEquivalent: true, maxHtmlBytes: maxBytes, htmlBytes: Buffer.byteLength(enhanced), jpegBytes: jpeg.length, scriptIntegrity: 'sha384-' + digest, externalRequests: 'CDN served from integrity-checked local cache', javascriptErrors: errors };
     writeFileSync(resolve(out, 'render-verification.json'), JSON.stringify(evidence, null, 2) + '\n');
     console.log(JSON.stringify(evidence));
   } finally { await browser.close(); }

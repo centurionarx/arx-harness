@@ -6,7 +6,7 @@ import type { CodeBindingFunction, CodeBindingNamespace, CodeRunResult } from '@
 import SandboxPolicyService from '@arx-ai/arx-sandbox-policy'
 import LocalSubprocessRuntime from '@arx-ai/arx-subprocess-local'
 import { PassThroughSandbox } from './pass-through-sandbox.ts'
-import { COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from '../../../../scripts/coverage-partitions.ts'
+import { laneTimeoutAtLeast } from '../../../../scripts/coverage-partitions.ts'
 
 /** Where the worker of a run lives. Both places must behave alike, so every case runs in both. */
 const PLACES = ['a thread', 'a confined process'] as const
@@ -192,8 +192,7 @@ describe.each(PLACES)('WorkerThreadCodeRuntime in %s — programs and bindings (
  * The floor is what the boundary case measured on a shared runner, not what it
  * costs on an idle host, where it settles in under a second.
  */
-const LANE_TIMEOUT_MS = coverageTestTimeoutOptions(process.env[COVERAGE_TEST_TIMEOUT_ENV]).testTimeout
-const MEMORY_CASE_TIMEOUT_MS = Math.max(LANE_TIMEOUT_MS ?? 0, 180_000)
+const MEMORY_CASE_TIMEOUT_MS = laneTimeoutAtLeast(180_000)
 
 describe.each(PLACES)('WorkerThreadCodeRuntime in %s — budgets and containment (real workers)', { timeout: MEMORY_CASE_TIMEOUT_MS }, (current) => {
   beforeAll(() => { place = current })

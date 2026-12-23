@@ -32,6 +32,9 @@
       "ignoreUnresolved": [
         "client-build-environment"
       ],
+      "ignoreDependencies": [
+        "playwright"
+      ],
       "project": [
         "scripts/**/*.ts",
         "scripts/**/*.mjs",

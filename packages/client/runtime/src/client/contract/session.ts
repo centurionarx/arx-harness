@@ -13,7 +13,7 @@ import type {
 } from '@arx-ai/arx-api-remotes/client'
 import type { RemoteResult } from '@arx-ai/arx-typert-protocol'
 import type { ConversationSnapshot } from '../sessions/conversation.ts'
-import type { ObservableSnapshot } from './store.ts'
+import type { ObservableSnapshot } from '@arx-ai/arx-client-slots/client'
 
 /** Key-addressed projection read face (the useProjection resolution path; see ProjectionValueStore). */
 export interface ProjectionsFace {

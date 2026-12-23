@@ -65,7 +65,9 @@ function toPiCredential(record: CredentialRecord | undefined): Credential | unde
  * GitHub Copilot grant without an Enterprise domain carries
  * `enterpriseUrl: undefined`), while a grant payload must survive a JSON
  * round trip. Every other value is returned unchanged, so a value JSON cannot
- * represent still reaches the store, which rejects it.
+ * represent still reaches the store, which rejects it. That includes
+ * `undefined` as an array element, which JSON would turn into `null`, and any
+ * class instance or null-prototype object.
  * @param value - a credential or one of its nested values.
  * @returns the value without `undefined` object members.
  */

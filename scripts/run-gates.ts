@@ -265,6 +265,7 @@ export function gatesForMode(selected: Mode): Gate[] {
 
 function ciSharedStaticGates(): Gate[] {
   return [
+    pnpmScript('rescope-vendor', 'rescope-vendor:check', { label: 'vendor rescope' }),
     pnpmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
     pnpmScript('constraints', 'constraints'),
     pnpmScript('arx-package-licenses', 'verify-arx-package-licenses', { label: 'ARX package licenses' }),
@@ -415,11 +416,11 @@ function ciConsumerGates(): Gate[] {
   const validatedBuild = ['built-package-invariants']
   // Two gates here wait on wall clock rather than on CPU they can share: the
   // browser gate drives eighty browser scenarios whose polls and readiness
-  // waits are fixed budgets, and the built-bin smoke boots the published bin
+  // waits are fixed budgets, and the keyless e2e suite boots the published bin
   // four times inside one case. Neither can absorb a runner already saturated
   // by lint and the snapshot pool, which are pure CPU burn and finish on their
   // own schedule, so both start only once those two have settled — and the
-  // built-bin smoke waits for the browser gate too, leaving the browser pool
+  // keyless e2e suite waits for the browser gate too, leaving the browser pool
   // the runner to itself. On a runner with cores to spare the aggregate's
   // concurrency limit is what keeps them apart anyway; this ordering is what
   // makes the hosted four-core lane honest.
@@ -432,6 +433,7 @@ function ciConsumerGates(): Gate[] {
     }),
     pnpmScript('publint', 'publint', { needs: builtTree }),
     builtPackageInvariantsGate(builtTree),
+    pnpmScript('graphify-tests', 'test:graphify', { label: 'Graphify integration tests', needs: builtTree }),
     pnpmScript('lint-and-duplication', 'check:ci:lint:contracts-ready', {
       label: 'lint and duplication',
       needs: validatedBuild,
@@ -446,7 +448,7 @@ function ciConsumerGates(): Gate[] {
       label: 'node-next types',
       needs: validatedBuild,
     }),
-    { ...builtBinSmokeGate(validatedBuild), after: [...afterCpuHeavy, 'web-snapshot'] },
+    { ...keylessE2eGate(validatedBuild), after: [...afterCpuHeavy, 'web-snapshot'] },
   ]
 }
 
@@ -732,6 +734,7 @@ function docSyncLeafGates(options: {
     pnpmScript('scoped-events', 'verify-scoped-events', { label: 'scoped events' }),
     pnpmScript('markdown-wrap', 'verify-md-wrap', { label: 'markdown wrap' }),
     pnpmScript('client-catalog', 'verify-client-catalog', { label: 'client catalog' }),
+    pnpmScript('cordis-inspect-catalog', 'verify-cordis-inspect-catalog', { label: 'cordis inspect catalog' }),
     pnpmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc' }),
     pnpmScript('tool-catalog', 'verify-tool-catalog', { label: 'tool catalog' }),
     pnpmScript('config-catalog', 'verify-config-catalog', { label: 'config catalog' }),
@@ -758,6 +761,28 @@ function docSyncLeafGates(options: {
   ]
 }
 
+/**
+ * Every e2e file against the built tree, without provider keys and without a file list: a file that needs a key or a
+ * missing host capability skips itself, so a new file runs here without being registered. The other lanes run the
+ * {@link builtBinSmokeGate} subset.
+ */
+function keylessE2eGate(needs: string[]): Gate {
+  // The provider keys that the files read. An empty value makes them skip and keeps `.env` from supplying one.
+  const providerKeys = [
+    'ANTHROPIC_API_KEY',
+    'AZURE_OPENAI_API_KEY',
+    'DEEPSEEK_API_KEY',
+    'E2B_API_KEY',
+    'EXA_API_KEY',
+    'PERPLEXITY_API_KEY',
+  ]
+  return pnpmScript('keyless-e2e', 'test:e2e', {
+    label: 'keyless e2e',
+    needs,
+    env: { ARX_EXAMPLE_MODE: 'lib', ...Object.fromEntries(providerKeys.map(name => [name, ''])) },
+  })
+}
+
 function builtBinSmokeGate(needs: string[] = ['build']): Gate {
   return pnpmExec('built-bin-smoke', [
     'vitest',
@@ -773,8 +798,8 @@ function builtBinSmokeGate(needs: string[] = ['build']): Gate {
     'packages/subagent/subagent-claude-code/tests/loader-composition.e2e.ts',
     'packages/api/remotes/tests/built-lib.e2e.ts',
     // Built execution consumers: the only automated proof that package-name
-    // imports reach their lib/ entrypoints under plain Node. The e2e lane runs
-    // unbuilt, so these files self-skip there.
+    // imports reach their lib/ entrypoints under plain Node. They skip
+    // themselves on an unbuilt tree.
     'packages/workflow/workflow-worker-thread/tests/built-worker.e2e.ts',
     'packages/code-runtime/code-runtime-worker-thread/tests/built-lib.e2e.ts',
     'packages/lsp/lsp-stdio/tests/built-lib.e2e.ts',
