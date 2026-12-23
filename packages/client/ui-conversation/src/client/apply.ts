@@ -17,7 +17,7 @@ import type {
   ComposerChainProps, ConversationInjected, ConversationSessionHeaderInjected, ConversationSessionInjected,
   DetailsInjected,
 } from './contract/slots.ts'
-import type { InputNotice } from './input/contract.ts'
+import type { InputNotice, SubmitAttempt } from './input/contract.ts'
 import { createChatStore } from './stores.ts'
 import { ConversationController, UnsupportedImageMediaTypeError } from './service.ts'
 import type { IConversation } from './service.ts'
@@ -192,6 +192,10 @@ export function apply(ctx: Context): void {
     },
   }), 'ui-conversation: input standard-kit provider')
 
+  // The send that last refused a Workspace switch: a second pick during the same
+  // send goes through, so a send that never settles cannot hold the user.
+  let refusedSwitchAttempt: SubmitAttempt | undefined
+
   // Resident current-session-optional shell. It owns the stable Hero/composer
   // frame while strict session slots fill only their session-bound regions.
   slots.register({
@@ -217,11 +221,19 @@ export function apply(ctx: Context): void {
       selectWorkspace: async (workspaceId) => {
         const nextId = await workspaces.connectWorkspace(workspaceId)
         if (sessionId !== undefined && nextId !== sessionId) {
+          // Read after the connection: Enter can start a send while it is pending.
           const from = inputHub.shell(sessionId)
-          const draft = from.snapshot.draft
-          const imageIds = from.snapshot.imageIds
+          const { attempt, snapshot: { draft, imageIds } } = from
+          if (attempt !== undefined && attempt !== refusedSwitchAttempt) {
+            refusedSwitchAttempt = attempt
+            from.notify('error', t('workspace.sendInFlight'))
+            throw new Error('ui-conversation: workspace not switched, a send is in flight')
+          }
           const next = inputHub.shell(nextId)
-          if (imageIds.length === 0 || next.addImages(imageIds)) {
+          // The composer reads its stored draft only when its view mounts, so check the store too.
+          const free = next.snapshot.draft === '' && next.snapshot.imageIds.length === 0
+            && chatStore.create(nextId).store.getSnapshot().draft === ''
+          if (attempt === undefined && free && (imageIds.length === 0 || next.addImages(imageIds))) {
             if (draft !== '') {
               next.setDraft(draft)
               from.setDraft('')

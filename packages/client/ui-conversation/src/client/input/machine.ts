@@ -162,6 +162,11 @@ export class InputMachine {
     }
   }
 
+  /** The attempt in flight, from Enter until it settles or is released; undefined while the draft is free. */
+  get attempt(): SubmitAttempt | undefined {
+    return this.inflight?.attempt
+  }
+
   /**
    * Feed one event through the machine.
    * @param ev - Input event; the single write path for all input state.

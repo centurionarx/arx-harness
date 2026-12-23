@@ -487,7 +487,11 @@ export type ChatStore = ReturnType<typeof createChatStore>
 export interface ConversationInjected {
   /**
    * Connect the selected Workspace and open its reusable/new blank session.
-   * When a blank session is already current, carry its draft to the target.
+   * When a blank session is already current, carry its draft and images to the
+   * target; if the target holds a draft or images, both sessions keep their own.
+   * Rejects, after a composer notice, on the first pick during a send from the
+   * current session. A second pick during that send opens the target and leaves
+   * the content in the sending session.
    */
   selectWorkspace: (workspaceId: WorkspaceId) => Promise<void>
   /**
