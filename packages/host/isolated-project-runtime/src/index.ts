@@ -305,7 +305,7 @@ export class IsolatedProjectRuntime extends Service {
 
   private async cancel(lease: Lease, trigger: CancellationTrigger): Promise<void> {
     if (lease.cancelling !== undefined) return lease.cancelling
-    lease.controller.abort(new Error('Authority invalidated'))
+    lease.controller.abort(new DOMException('Authority invalidated', 'AbortError'))
     lease.cancelling = (async () => {
       try {
         const headers = await this.headers(lease)
