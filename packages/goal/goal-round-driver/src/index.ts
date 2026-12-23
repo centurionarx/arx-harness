@@ -211,8 +211,9 @@ export function apply(ctx: Context): void {
       // A message that already waited, such as one restored after a restart,
       // takes the turn this wake started. Withdraw the round until the agent is
       // idle again: a round left behind that message can become invalid and
-      // then end the turn of a later one. Under maintenance the agent is not
-      // running, and the round waits as the only record of the wake.
+      // then end the turn of a later one. Under maintenance the agent claims
+      // nothing yet, and the round must stay: it can be the only pending input,
+      // without which the end of maintenance starts no turn.
       if (agent.status === 'running' && agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) {
         state.attempt = undefined
         agent.inbox.remove(message.id)

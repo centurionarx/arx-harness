@@ -917,7 +917,7 @@ describe('same-session goal driving', () => {
         [action === 'clear' ? gate.promise : 'hang', textResponse('next')],
         structuredClone([...first.agent.session.events]),
       )
-      second.ctx.goals.create(second.agent, { objective: 'wait for the restored message', maxGoalRounds: 1 })
+      second.ctx.goals.create(second.agent, { objective: 'finish the release', maxGoalRounds: 1 })
       await waitForRequests(second.adapter, 1)
       expect(requestText(second.adapter.requests[0]!)).toContain('restored')
       expect(second.agent.inbox.hasPending).toBe(false)
@@ -940,7 +940,7 @@ describe('same-session goal driving', () => {
 
       await waitForRequests(second.adapter, 2)
       expect(requestText(second.adapter.requests[1]!)).toContain(
-        action === 'pause and resume' ? 'wait for the restored message' : 'next message',
+        action === 'pause and resume' ? 'finish the release' : 'next message',
       )
     },
   )
