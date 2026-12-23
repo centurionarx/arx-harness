@@ -322,7 +322,7 @@ describe('arx-tool-subagent-control interrupt_agent', () => {
     expect(text(result)).toBe(`interrupt requested for agent ${started.childId}`)
     expect(cancelSpy).toHaveBeenCalledExactlyOnceWith({ kind: 'parent' }, { keepInbox: true })
     releaseFirst.resolve(undefined)
-    await child.whenIdle()
+    await vi.waitFor(() => { expect(child.status).toBe('idle') }, { timeout: waitTimeout() })
     // Parked, not resumed: the queued follow-up waits for a waking send.
     expect(adapter.requests.length).toBe(1)
     expect(child.inbox.nextTurn.length).toBe(1)
