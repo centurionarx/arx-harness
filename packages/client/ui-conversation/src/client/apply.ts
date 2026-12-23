@@ -342,8 +342,9 @@ export function apply(ctx: Context): void {
           }
         },
         removeImage: (id) => {
-          conversation.releaseDraftImage(id)
           shell.removeImage(id)
+          // The shell refuses removal during a send, which may still fail and need the file for a retry.
+          if (!shell.snapshot.imageIds.includes(id)) conversation.releaseDraftImage(id)
         },
         draftImages: ids => conversation.draftImages(ids),
         resolveSubmitMode: (running, gesture, steeringAvailable) =>

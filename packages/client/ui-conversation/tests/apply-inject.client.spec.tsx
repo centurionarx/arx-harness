@@ -24,6 +24,7 @@ import type {
   ChatViewInjected, ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected,
   ConversationSessionInjected, DetailsInjected,
 } from '@arx-ai/arx-client-ui-conversation/client'
+import type { InputState } from '../src/client/input/contract.ts'
 import type { createChatStore } from '../src/client/stores.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
@@ -191,6 +192,35 @@ describe('conversation slot inject API', () => {
     b.composerApi(ROOT).stop!()
     await new Promise(r => setTimeout(r, 0))
     expect(b.sessionFake.cancel).toHaveBeenCalledTimes(1)
+    await b.runtime.dispose()
+  })
+
+  it('keeps an image whose removal lands during its send, so a failed send can be retried', async () => {
+    const b = await bench()
+    const { state, actions } = b.inputApi(ROOT)
+    const composer = b.composerApi(ROOT)
+    const imageIds = () => (state.getSnapshot() as InputState).imageIds
+    composer.addImages!([new File([Uint8Array.of(1)], 'pixel.png', { type: 'image/png' })])
+    const [id] = imageIds()
+    const answer = Promise.withResolvers<Awaited<ReturnType<ISession['prompt']>>>()
+    b.sessionFake.prompt.mockImplementationOnce(() => answer.promise)
+    actions.submit()
+    composer.removeImage!(id!)
+    expect(imageIds()).toEqual([id])
+    expect(composer.draftImages!([id!])).toHaveLength(1)
+
+    answer.reject(new Error('connection lost'))
+    await vi.waitFor(() => { expect((state.getSnapshot() as InputState).phase).toBe('plain') })
+    actions.submit()
+    await vi.waitFor(() => { expect(imageIds()).toEqual([]) })
+    expect(b.sessionFake.prompt).toHaveBeenCalledTimes(2)
+
+    // Outside a send, removal releases the browser-owned file.
+    composer.addImages!([new File([Uint8Array.of(1)], 'other.png', { type: 'image/png' })])
+    const [other] = imageIds()
+    composer.removeImage!(other!)
+    expect(imageIds()).toEqual([])
+    expect(composer.draftImages!([other!])).toEqual([])
     await b.runtime.dispose()
   })
 
