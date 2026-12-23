@@ -331,6 +331,16 @@ const SCENARIOS: Scenario[] = [
     configPath: PERSISTENT_PWSH_CONFIG,
     pwshOnly: true,
   },
+  // Authored from the scenario above: the tool result must carry PowerShell's
+  // error message and the exit code after output clipped in the middle.
+  {
+    name: 'persistent-pwsh-error-turn',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'persistent-pwsh',
+    configPath: PERSISTENT_PWSH_CONFIG,
+    pwshOnly: true,
+  },
   // Authored keyless replay through a test-only partial-Landlock provider:
   // the exact compatibility notice must stay ordinary stderr when the wrapped
   // `false` command exits 1, rather than becoming SANDBOX_UNAVAILABLE.

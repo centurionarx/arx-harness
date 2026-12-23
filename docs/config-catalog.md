@@ -3043,7 +3043,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-bash-persistent/src/index.ts:432`](../packages/shell/tool-bash-persistent/src/index.ts)
+Source: [`packages/shell/tool-bash-persistent/src/index.ts:438`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 <a id="arx-aiarx-tool-fs"></a>
 
@@ -3245,7 +3245,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:472`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:493`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 <a id="arx-aiarx-tool-ralph"></a>
 
