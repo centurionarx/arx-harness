@@ -221,11 +221,11 @@ describe.skipIf(MODE === 'record')('web e2e: Cordis approval in a confined sessi
       await input.press('Enter')
       const panel = page.locator('[data-approval-key]')
       await panel.waitFor({ timeout: 60_000 })
-      await compareOrRefreshGolden(
-        CONFINED_EXPECTED, await captureStableAria(page, '[data-approval-key]', scaffold.workspaceCwd), MODE,
-      )
+      const card = await captureStableAria(page, '[data-approval-key]', scaffold.workspaceCwd)
       await panel.getByRole('button', { name: 'Reject' }).click()
       await settled
+      // After the turn: closing the scaffold with unread model calls reports that instead of a difference.
+      await compareOrRefreshGolden(CONFINED_EXPECTED, card, MODE)
       expect(await page.locator('[data-snapshot-probe]').count()).toBe(0)
     } finally {
       await browser.close()
