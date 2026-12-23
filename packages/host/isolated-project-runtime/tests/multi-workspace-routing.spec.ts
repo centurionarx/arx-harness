@@ -92,9 +92,11 @@ describe('control aggregates user-level operations across workspace workers', ()
     expect(f.supervisor.operations.size).toBe(0)
   })
 
-  it('merges frames of two workspaces and drops a frame that names another workspace', async () => {
+  it('merges frames of two workspaces and drops a frame or preset event that names another workspace', async () => {
     const f = await setup()
-    f.supervisor.framesFor(f.first.workspaceId, [status(f.secondSession.id), status(f.firstSession.id)])
+    const preset = { type: 'server-request', rpcId: randomUUID(), method: 'events.host',
+      payload: { type: 'host/remote-event', event: 'agent-preset/selected', args: [f.secondSession.id, 'preset'] } }
+    f.supervisor.framesFor(f.first.workspaceId, [status(f.secondSession.id), preset, status(f.firstSession.id)])
     f.supervisor.framesFor(f.second.workspaceId, [status(f.secondSession.id)])
     f.supervisor.hold(true)
     const held = f.supervisor.acceptedSignal()

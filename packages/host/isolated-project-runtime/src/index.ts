@@ -1082,7 +1082,7 @@ export class IsolatedProjectRuntime extends Service {
           ? ownerRemoteEventAdmission(frame.payload.event, frame.payload.args) : {}
         if (event === undefined) continue
         try {
-          if (event.resource !== undefined) await this.ctx.webIdentity.authorizeOwner(authority, event.resource)
+          await this.ownedReferences(authority, event.resource, lease.scope)
           await this.ownedReferences(authority, frame.payload, lease.scope)
         } catch (error) {
           if (error instanceof WebIdentityError && error.status === 403) continue
