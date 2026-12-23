@@ -191,6 +191,20 @@ describe('forged worker messages', () => {
     expect(late).toEqual([])
   })
 
+  it('a worker that reports several errors ends the run and the host log once', async () => {
+    const parent = await mount(PassThroughSandbox, 'read-only')
+    const log = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const frame = (error: string): string => {
+      const payload = JSON.stringify({ error, name: 'Error', stack: error })
+      return `\narx-relay=${payload.length}:${payload}\n`
+    }
+    const result = await run(parent, `${ESCAPE}
+      proc.getBuiltinModule('node:fs').writeSync(1, ${JSON.stringify(frame('first') + frame('second'))})
+      await new Promise(() => {})`)
+    expect(result).toMatchObject({ stopReason: 'error', error: 'workflow worker failed: Error: first' })
+    expect(log.mock.calls).toEqual([['workflow-worker-thread: %s: %s', 'workflow worker failed', 'first']])
+  })
+
   it('an end event cannot change the reported identity or end an agent twice', async () => {
     const parent = await mount(PassThroughSandbox, 'read-only')
     const ends: unknown[] = []
