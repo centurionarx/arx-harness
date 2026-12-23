@@ -25,6 +25,8 @@ const MAX_HEIGHT = 320
 export interface PopupSelectInjected {
   /** The session's shell controller (state store + verbs; the view never touches the open-context type). */
   popup: PopupSelectController
+  /** Bind the callback that focuses the message box; the disposer unbinds it. */
+  bindComposerFocus: (focus: () => void) => () => void
 }
 
 /** Full shell props: injected face + the locale seat. */
@@ -35,7 +37,7 @@ export type PopupSelectViewProps = PopupSelectInjected & PropsLocale<'command'>
  * @param props - injected face: the session's shell controller; `t` rides the standard locale seat.
  * @returns the select card while open; null while closed.
  */
-export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
+export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectViewProps) {
   const state = useSyncExternalStore(
     fn => popup.state.subscribe(fn),
     () => popup.state.getSnapshot(),
@@ -46,6 +48,17 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // the space above it, re-measured on every store update.
   const maxHeight = useAnchoredMaxHeight(cardRef, MAX_HEIGHT, state)
   const active = state.open ? state.active : null
+
+  // Resolve the message box from the wrapper, which stays mounted while the risk
+  // confirmation replaces the card, and keep it for the focus after the shell closes.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  useEffect(() => {
+    if (state.open) composerRef.current = rootRef.current?.closest('[data-composer-card]')?.querySelector('textarea') ?? null
+  }, [state.open])
+  useEffect(() => bindComposerFocus(() => {
+    composerRef.current?.focus({ preventScroll: true })
+  }), [bindComposerFocus])
 
   // The search input keeps focus while arrows move a virtual highlight, so
   // the browser never scrolls the active row into view — do it here.
@@ -104,7 +117,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   }
 
   return (
-    <>
+    <div ref={rootRef}>
       {state.confirming === null && (
         <div
           ref={cardRef}
@@ -171,6 +184,6 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           onConfirm={() => { void popup.confirm() }}
         />
       )}
-    </>
+    </div>
   )
 }

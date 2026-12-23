@@ -24,6 +24,7 @@ import type {
   ChatViewInjected, ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected,
   ConversationSessionInjected, DetailsInjected,
 } from '@arx-ai/arx-client-ui-conversation/client'
+import type { InputState } from '../src/client/input/contract.ts'
 import type { createChatStore } from '../src/client/stores.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
@@ -182,15 +183,43 @@ describe('conversation slot inject API', () => {
     expect(b.inputApi(ROOT).state).toBe(state)
     // The draft mirror rides the conversation inject face.
     const mirrored: string[] = []
-    const unbind = injected.bindDraftMirror(text => mirrored.push(text))
+    injected.bindDraftMirror(text => mirrored.push(text))
     actions.setDraft('mirrored text')
-    expect(mirrored).toEqual(['mirrored text'])
-    unbind()
+    expect(mirrored).toEqual(['typed during flight', 'mirrored text'])
     // Stop failure is swallowed (promptError owns the display).
     b.sessionFake.cancel.mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'x', details: {} } })
     b.composerApi(ROOT).stop!()
     await new Promise(r => setTimeout(r, 0))
     expect(b.sessionFake.cancel).toHaveBeenCalledTimes(1)
+    await b.runtime.dispose()
+  })
+
+  it('keeps an image whose removal lands during its send, so a failed send can be retried', async () => {
+    const b = await bench()
+    const { state, actions } = b.inputApi(ROOT)
+    const composer = b.composerApi(ROOT)
+    const imageIds = () => (state.getSnapshot() as InputState).imageIds
+    composer.addImages!([new File([Uint8Array.of(1)], 'pixel.png', { type: 'image/png' })])
+    const [id] = imageIds()
+    const answer = Promise.withResolvers<Awaited<ReturnType<ISession['prompt']>>>()
+    b.sessionFake.prompt.mockImplementationOnce(() => answer.promise)
+    actions.submit()
+    composer.removeImage!(id!)
+    expect(imageIds()).toEqual([id])
+    expect(composer.draftImages!([id!])).toHaveLength(1)
+
+    answer.reject(new Error('connection lost'))
+    await vi.waitFor(() => { expect((state.getSnapshot() as InputState).phase).toBe('plain') })
+    actions.submit()
+    await vi.waitFor(() => { expect(imageIds()).toEqual([]) })
+    expect(b.sessionFake.prompt).toHaveBeenCalledTimes(2)
+
+    // Outside a send, removal releases the browser-owned file.
+    composer.addImages!([new File([Uint8Array.of(1)], 'other.png', { type: 'image/png' })])
+    const [other] = imageIds()
+    composer.removeImage!(other!)
+    expect(imageIds()).toEqual([])
+    expect(composer.draftImages!([other!])).toEqual([])
     await b.runtime.dispose()
   })
 
@@ -306,6 +335,202 @@ describe('conversation slot inject API', () => {
     b.runtime.workspaces.stub('connectWorkspace', () => Promise.reject(new Error('offline')))
     await expect(resident.selectWorkspace('workspace-4' as never)).rejects.toThrow('offline')
     expect(b.runtime.sessions.calls.filter(c => c.method === 'open')).toHaveLength(opens)
+    await b.runtime.dispose()
+  })
+
+  describe('selectWorkspace while a send is in flight', () => {
+    type PromptResult = Awaited<ReturnType<ISession['prompt']>>
+    const OTHER = 'switch-target' as SessionId
+
+    /** Put text and an image in ROOT, send them, and hold the Host's answer. */
+    async function sendingBench() {
+      const b = await bench()
+      await b.runtime.sessions.add({ id: OTHER }, { current: false })
+      b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+      const input = (id: SessionId) => b.inputApi(id).state.getSnapshot() as InputState
+      const composer = b.composerApi(ROOT)
+      composer.addImages!([new File([Uint8Array.of(1)], 'pixel.png', { type: 'image/png' })])
+      b.inputApi(ROOT).actions.setDraft('look at this')
+      const { imageIds } = input(ROOT)
+      const answer = Promise.withResolvers<PromptResult>()
+      b.sessionFake.prompt.mockImplementationOnce(() => answer.promise)
+      b.inputApi(ROOT).actions.submit()
+      const pick = () => b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+      const opened = () => b.runtime.sessions.calls.filter(c => c.method === 'open' && c.args[0] === OTHER).length
+      return { b, input, composer, imageIds, answer, pick, opened }
+    }
+
+    it('refuses the switch with a notice and leaves both composers as they were', async () => {
+      const { b, input, composer, imageIds, answer, pick, opened } = await sendingBench()
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      expect(opened()).toBe(0)
+      expect(composer.hooks.notices.getSnapshot()).toMatchObject({
+        level: 'error', text: 'The workspace did not change because your last submission is still in progress.',
+      })
+      expect(input(ROOT)).toMatchObject({ draft: 'look at this', imageIds })
+      expect(input(OTHER)).toMatchObject({ draft: '', imageIds: [] })
+
+      // A send that succeeds releases the switch, and nothing is left to move.
+      answer.resolve({ ok: true, value: { accepted: true } })
+      await vi.waitFor(() => { expect(input(ROOT).phase).toBe('plain') })
+      expect(composer.hooks.notices.getSnapshot()).toBeNull()
+      await pick()
+      expect(opened()).toBe(1)
+      expect(input(OTHER)).toMatchObject({ draft: '', imageIds: [] })
+      expect(b.sessionFake.prompt).toHaveBeenCalledTimes(1)
+      await b.runtime.dispose()
+    })
+
+    it.each<[string, (answer: PromiseWithResolvers<PromptResult>) => void]>([
+      ['fails', (answer) => { answer.reject(new Error('connection lost')) }],
+      ['is cancelled', (answer) => {
+        answer.resolve({ ok: false, error: { code: 'cancelled', message: 'cancelled', details: {} } } as unknown as PromptResult)
+      }],
+    ])('releases the switch when the send %s, and carries the draft and images', async (_name, settle) => {
+      const { b, input, imageIds, answer, pick, opened } = await sendingBench()
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      settle(answer)
+      await vi.waitFor(() => { expect(input(ROOT).phase).toBe('plain') })
+      expect(input(ROOT)).toMatchObject({ draft: 'look at this', imageIds })
+      await pick()
+      expect(opened()).toBe(1)
+      expect(input(ROOT)).toMatchObject({ draft: '', imageIds: [] })
+      expect(input(OTHER)).toMatchObject({ draft: 'look at this', imageIds })
+      await b.runtime.dispose()
+    })
+
+    it('lets a second pick leave a send that does not settle, without moving its content', async () => {
+      const { b, input, imageIds, answer, pick, opened } = await sendingBench()
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      await pick()
+      expect(opened()).toBe(1)
+      expect(input(OTHER)).toMatchObject({ draft: '', imageIds: [] })
+      answer.reject(new Error('connection lost'))
+      await vi.waitFor(() => { expect(input(ROOT).phase).toBe('plain') })
+      expect(input(ROOT)).toMatchObject({ draft: 'look at this', imageIds })
+
+      // The second pick released that send only: the next one is guarded again.
+      b.sessionFake.prompt.mockImplementationOnce(() => new Promise(() => {}))
+      b.inputApi(ROOT).actions.submit()
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      expect(opened()).toBe(1)
+      await b.runtime.dispose()
+    })
+
+    it('clears the stored draft of a send that succeeds after the user left', async () => {
+      const { b, input, answer, pick, opened } = await sendingBench()
+      const { instance, injected } = b.conversationApi(ROOT)
+      injected.bindDraftMirror(instance.actions.setDraft)
+      expect(instance.store.getSnapshot().draft).toBe('look at this')
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      await pick()
+      expect(opened()).toBe(1)
+      answer.resolve({ ok: true, value: { accepted: true } })
+      await vi.waitFor(() => { expect(input(ROOT).phase).toBe('plain') })
+      expect(instance.store.getSnapshot().draft).toBe('')
+      await b.runtime.dispose()
+    })
+
+    it('refuses a pick whose connection was pending when the send started, and drops superseded picks', async () => {
+      const b = await bench()
+      const FIRST = 'first-target' as SessionId
+      for (const id of [FIRST, OTHER]) await b.runtime.sessions.add({ id }, { current: false })
+      const first = Promise.withResolvers<SessionId>(), second = Promise.withResolvers<SessionId>()
+      b.runtime.workspaces.stub('connectWorkspace', id => id === 'workspace-8' ? first.promise : second.promise)
+      const resident = b.residentApi(ROOT)
+      const picks = [resident.selectWorkspace('workspace-8' as never), resident.selectWorkspace('workspace-9' as never)]
+      b.inputApi(ROOT).actions.setDraft('look at this')
+      b.sessionFake.prompt.mockImplementationOnce(() => new Promise(() => {}))
+      b.inputApi(ROOT).actions.submit()
+      second.resolve(OTHER)
+      await expect(picks[1]).rejects.toThrow('a send is in flight')
+      first.resolve(FIRST)
+      await picks[0]
+      expect(b.runtime.sessions.calls.filter(c => c.method === 'open')).toEqual([])
+      await b.runtime.dispose()
+    })
+
+    it('guards a claimed command until it settles', async () => {
+      const b = await bench()
+      await b.runtime.sessions.add({ id: OTHER }, { current: false })
+      b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+      const input = () => b.inputApi(ROOT).state.getSnapshot() as InputState
+      const { actions } = b.inputApi(ROOT)
+      actions.setDraft('/goal')
+      const outcome = Promise.withResolvers<{ kind: 'error'; text: string }>()
+      b.runtime.sessions.scope(ROOT)!.bail('slash/input-begin-command', {
+        claim: { token: '/goal ', submit: () => outcome.promise },
+        span: { start: 0, end: 5, draftRev: input().draftRev },
+      } as never)
+      actions.setDraft('/goal ship it')
+      actions.submit()
+      expect(input().phase).toBe('submitting')
+      const pick = () => b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+      const { notices } = b.composerApi(ROOT).hooks
+      await expect(pick()).rejects.toThrow('a send is in flight')
+      const refusal = notices.getSnapshot()
+      actions.setDraft('/goal ship it now')
+      expect(refusal).not.toBeNull()
+      expect(notices.getSnapshot()).toBe(refusal)
+      actions.setDraft('/goal ship it')
+      outcome.resolve({ kind: 'error', text: 'refused' })
+      await vi.waitFor(() => { expect(input().phase).toBe('claimed') })
+      // The command's own error replaces the refusal and stays.
+      expect(notices.getSnapshot()).toMatchObject({ level: 'error', text: 'refused' })
+      await pick()
+      expect((b.inputApi(OTHER).state.getSnapshot() as InputState).draft).toBe('/goal ship it')
+      await b.runtime.dispose()
+    })
+  })
+
+  it('stores a moved draft when the target view first binds its mirror', async () => {
+    const b = await bench()
+    const OTHER = 'unmounted-target' as SessionId
+    await b.runtime.sessions.add({ id: OTHER }, { current: false })
+    b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+    b.inputApi(ROOT).actions.setDraft('moved text')
+    await b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+    const { instance, injected } = b.conversationApi(OTHER)
+    injected.bindDraftMirror(instance.actions.setDraft)
+    expect(instance.store.getSnapshot().draft).toBe('moved text')
+    await b.runtime.dispose()
+  })
+
+  it('moves a reference as the text that still sends it', async () => {
+    const b = await bench()
+    const OTHER = 'reference-target' as SessionId
+    await b.runtime.sessions.add({ id: OTHER }, { current: false })
+    b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+    const input = (id: SessionId) => b.inputApi(id).state.getSnapshot() as InputState
+    b.inputApi(ROOT).actions.setDraft('@res')
+    b.runtime.sessions.scope(ROOT)!.bail('slash/input-insert-reference', {
+      reference: { source: 'reference', ref: 'notes', label: 'Research', clipboardText: '@[Research](notes)' },
+      span: { start: 0, end: 4, draftRev: input(ROOT).draftRev },
+    } as never)
+    expect(input(ROOT)).toMatchObject({ draft: '@Research ', occurrences: [{ ref: 'notes' }] })
+    await b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+    expect(input(OTHER).draft).toBe('@[Research](notes) ')
+    expect(input(ROOT).draft).toBe('')
+    await b.runtime.dispose()
+  })
+
+  it.each(['text', 'image', 'stored text'])('selectWorkspace keeps both drafts when the target already holds %s', async (kind) => {
+    const b = await bench()
+    const OTHER = `occupied-${kind}` as SessionId
+    await b.runtime.sessions.add({ id: OTHER }, { current: false })
+    b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
+    const input = (id: SessionId) => b.inputApi(id).state.getSnapshot() as InputState
+    b.inputApi(ROOT).actions.setDraft('source text')
+    if (kind === 'text') b.inputApi(OTHER).actions.setDraft('target text')
+    if (kind === 'image') b.composerApi(OTHER).addImages!([new File([Uint8Array.of(1)], 'pixel.png', { type: 'image/png' })])
+    // Written by an earlier page: the target's view has not mounted, so its composer has not read it yet.
+    if (kind === 'stored text') b.conversationApi(OTHER).instance.actions.setDraft('target text')
+    const before = input(OTHER)
+    await b.residentApi(ROOT).selectWorkspace('workspace-9' as never)
+    expect(b.runtime.sessions.calls).toContainEqual({ method: 'open', args: [OTHER] })
+    expect(input(ROOT).draft).toBe('source text')
+    expect(input(OTHER)).toMatchObject({ draft: before.draft, imageIds: before.imageIds })
+    if (kind === 'stored text') expect(b.conversationApi(OTHER).instance.store.getSnapshot().draft).toBe('target text')
     await b.runtime.dispose()
   })
 

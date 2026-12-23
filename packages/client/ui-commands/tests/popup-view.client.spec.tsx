@@ -64,7 +64,7 @@ async function mountOpen(overrides: Partial<PopupSpec<string>> = {}, consumeResu
   const consume = vi.fn((_segment: TokenSegment) => consumeResult)
   const focusComposer = vi.fn()
   const popup = new PopupSelectController<string>({ consume, focusComposer })
-  const view = render(<PopupSelectView popup={popup} t={t} />)
+  const view = render(<PopupSelectView popup={popup} bindComposerFocus={() => () => {}} t={t} />)
   await act(async () => {
     popup.open('theme', spec(overrides), 'ctx-A', SEGMENT)
     await Promise.resolve()
@@ -79,7 +79,7 @@ function rowLabels(): string[] {
 describe('PopupSelectView', () => {
   it('renders null while closed, opens with focus in the search input', async () => {
     const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
-    const view = render(<PopupSelectView popup={popup} t={t} />)
+    const view = render(<PopupSelectView popup={popup} bindComposerFocus={() => () => {}} t={t} />)
     expect(view.container.childElementCount).toBe(0)
     await act(async () => {
       popup.open('theme', spec(), 'ctx-A', SEGMENT)
@@ -134,6 +134,75 @@ describe('PopupSelectView', () => {
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ bottom: 200 } as DOMRect)
     await mountOpen()
     expect(screen.getByLabelText('/theme options').style.maxHeight).toBe('188px')
+  })
+
+  /** Mount the view in a composer card, focus Send, and open the picker. */
+  async function mountInComposer(options: SelectOption[]) {
+    let focus = (): void => {}
+    const unbind = vi.fn()
+    const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => { focus() } })
+    const view = render(<div data-composer-card>
+      <PopupSelectView popup={popup} bindComposerFocus={(bound) => { focus = bound; return unbind }} t={t} />
+      <textarea />
+      <button type="button">Send</button>
+    </div>)
+    focus() // nothing opened yet: no message box to focus
+    expect(document.activeElement).toBe(document.body)
+    screen.getByRole('button', { name: 'Send' }).focus()
+    await act(async () => {
+      popup.open('theme', spec({ options: () => Promise.resolve(options) }), 'ctx-A', SEGMENT)
+      await Promise.resolve()
+    })
+    const search = screen.getByRole('textbox', { name: 'Filter options' })
+    expect(document.activeElement).toBe(search)
+    return { popup, view, search, unbind, composer: view.container.querySelector('textarea')! }
+  }
+
+  it.each(['Escape', 'Enter'])('%s focuses the message box, whichever control opened the card', async (key) => {
+    const { popup, view, search, unbind, composer } = await mountInComposer(OPTIONS)
+    await act(async () => {
+      fireEvent.keyDown(search, { key })
+      await Promise.resolve()
+    })
+    expect(popup.state.getSnapshot().open).toBe(false)
+    expect(document.activeElement).toBe(composer)
+    view.unmount()
+    expect(unbind).toHaveBeenCalled()
+  })
+
+  it('focuses the message box after a confirmed gated selection', async () => {
+    const { popup, search, composer } = await mountInComposer([GATED])
+    await act(async () => {
+      fireEvent.keyDown(search, { key: 'Enter' })
+      await Promise.resolve()
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I understand the risks' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enable Full access' }))
+      await Promise.resolve()
+    })
+    expect(popup.state.getSnapshot().open).toBe(false)
+    expect(document.activeElement).toBe(composer)
+  })
+
+  it('focuses the message box when the view mounts again while the risk confirmation is open', async () => {
+    let focus = (): void => {}
+    const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => { focus() } })
+    popup.open('theme', spec({ options: () => Promise.resolve([GATED]) }), 'ctx-A', SEGMENT)
+    await Promise.resolve()
+    await popup.select(0)
+    expect(popup.state.getSnapshot().confirming).not.toBeNull()
+    const view = render(<div data-composer-card>
+      <PopupSelectView popup={popup} bindComposerFocus={(bound) => { focus = bound; return () => {} }} t={t} />
+      <textarea />
+    </div>)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I understand the risks' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enable Full access' }))
+      await Promise.resolve()
+    })
+    expect(popup.state.getSnapshot().open).toBe(false)
+    expect(document.activeElement).toBe(view.container.querySelector('textarea'))
   })
 
   it('Enter selects the highlighted row: onSelect, consume, close, focusComposer', async () => {
