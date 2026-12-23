@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-web-auth",
   "description": "The arx web-auth bundle: control, the worker supervisor and the isolated project worker of the authenticated Web deployment",
-  "version": "1.0.145",
+  "version": "1.0.150",
   "publishConfig": {
     "access": "public"
   },
