@@ -8,7 +8,7 @@ In a `read-only` or `workspace-write` session, the kernel refuses a shell comman
 
 ## Decision
 
-`cordis_run` resolves the session's file policy. When the policy confines, it asks through `ctx.approval` with the shared `approveEscalation` sequence, as an escalation to `danger-full-access`. The reason that the user reads states that the code runs inside arx with full access to the computer and that no sandbox limits it. The package name comes from the model, so it follows that statement, quoted, shortened, and without invisible characters. The request comes after the checks that the activation is possible, which run again after the answer.
+`cordis_run` resolves the session's file policy. When the policy confines, it asks through `ctx.approval` with the shared `approveEscalation` sequence, as an escalation to `danger-full-access`. The reason that the user reads states that the code runs inside arx with full access to the computer and that no sandbox limits it. The package name comes from the model, so it follows that statement, quoted, shortened, and without control or format characters. The request comes after the checks that the activation is possible, which run again after the answer.
 
 - Every activation asks, also a restart of the same package. A grant that lasted for a plugin would let the model replace the approved code.
 - A refusal, a cancellation, a missing approval service, and a session in which nobody can answer fail the call. Headless runs therefore need `danger-full-access` to use Host code.
@@ -29,7 +29,7 @@ The check is in the tool, which owns the call id and the abort signal that the r
 
 ## Consequences
 
-An approved package keeps running, with full access, until it stops, and can start other code. Approval is a decision about trust and not a limit on what the code does. A plugin that was started under full access keeps running after the session changes to a confined mode. An ACP client now receives the reason of every approval request as the tool call's title.
+An approved package keeps running, with full access, until it stops, and can start other code. Approval is a decision about trust and not a limit on what the code does. A plugin that was started under full access keeps running after the session changes to a confined mode, and an activation that was requested under full access can still be approved on its card or complete under an earlier grant. An ACP client now receives the reason of every approval request as the tool call's title.
 
 ## Verification
 

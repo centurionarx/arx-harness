@@ -147,7 +147,7 @@ describe('cordis_run approval in a confined session', () => {
     expect(started()).toBe(false)
   })
 
-  it('shows a long or misleading package name shortened and without invisible characters', async () => {
+  it('shows a long or misleading package name shortened and without control and format characters', async () => {
     await mount('read-only')
     const reasons = answer('rejected')
     await run(define({ host: HOST }, `safe\n\u202E\u2028${'x'.repeat(200)}`))

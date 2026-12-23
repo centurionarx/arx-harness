@@ -8,11 +8,15 @@
 // stop turn. The package therefore carries a browser half whose only
 // job is to be visible (`[data-snapshot-probe]`): its absence before the answer
 // and presence after it is the v3 user gate, proven rather than described.
+//
+// The session has full access, where this card is the only gate. In a confined
+// session the shared approval panel asks for full access instead; the
+// `cordis-host-code-rejected` ACP snapshot covers that request.
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
 import type { SessionEvent } from '@arx-ai/arx-session'
 import {
   captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
@@ -71,6 +75,7 @@ describe('web e2e: Cordis tools use their owned cards', () => {
   const sessionEvents: SessionEvent[] = []
 
   beforeAll(async () => {
+    vi.stubEnv('ARX_PERMISSION_MODE', 'danger-full-access')
     scaffold = await launchWebScaffold({
       cordisTools: true,
       ...(MODE === 'record' ? {} : { replayFixture: FIXTURE, paceMs: 15 }),
@@ -87,6 +92,7 @@ describe('web e2e: Cordis tools use their owned cards', () => {
   afterAll(async () => {
     await browser?.close()
     await scaffold?.close()
+    vi.unstubAllEnvs()
   })
 
   it('drives the recorded Cordis lifecycle to a settled turn (all modes)', async () => {
