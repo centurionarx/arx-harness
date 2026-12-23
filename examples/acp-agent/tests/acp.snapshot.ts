@@ -327,7 +327,7 @@ const SCENARIOS: Scenario[] = [
     pwshOnly: true,
   },
   // Authored from the scenario above: the tool result must carry PowerShell's
-  // error message next to the output and the exit code.
+  // error message and the exit code after output clipped in the middle.
   {
     name: 'persistent-pwsh-error-turn',
     hasModelTurn: true,

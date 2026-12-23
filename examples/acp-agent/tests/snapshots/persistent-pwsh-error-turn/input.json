@@ -2,6 +2,6 @@
   "steps": [
     { "op": "initialize" },
     { "op": "newSession" },
-    { "op": "prompt", "text": "Use the pwsh tool to run exactly: Write-Output before; throw 'boom'. Then reply with the single word DONE and stop." }
+    { "op": "prompt", "text": "Use the pwsh tool to run exactly: 1..100 | ForEach-Object { 'row ' + $_ }; throw 'boom'. Then reply with the single word DONE and stop." }
   ]
 }

@@ -10,11 +10,14 @@ The status was also wrong after a native program. `$LASTEXITCODE` took precedenc
 
 Output above `maxOutputChars` kept only its beginning, so the message after a long output was clipped too. `arx-tool-bash-persistent` clipped the same way.
 
+Both tools also lost everything when a command printed more than the scrollback holds, then stayed silent for one readiness wait, and ended without its completion marker by `exit`, `break`, or a timeout: the send that settled on silence replaced the output collected so far with its own empty output.
+
 ## Decision
 
 - The `catch` block writes the error record (`$_`) to the output stream. PowerShell formats it with its own error view, after any object output that is still pending.
 - A caught error always reports status 1. The native exit code decides the status only when the command reached its end.
-- In both persistent tools, output above `maxOutputChars` keeps the first and last halves of that limit, with the clipping notice between them.
+- In both persistent tools, output above `maxOutputChars` keeps the first and last halves of that limit, with the clipping notice between them. The notice touches the text on both sides, so half of a cut line does not look like a complete line.
+- In both persistent tools, a send without output leaves the collected output unchanged.
 
 ## Alternatives considered
 
@@ -30,4 +33,4 @@ Output above `maxOutputChars` kept only its beginning, so the message after a lo
 
 Verified on Linux with PowerShell 7.4.20 and 7.7.0. A command that ran a native program and then failed in PowerShell reports 1 instead of the native exit code; the native program's own output still precedes the message. A clipped result shows half as much of the beginning as before.
 
-The loader-composition suite runs the error cases on the resolved `pwsh` and, on Windows, also on Windows PowerShell 5.1, which formats the message differently. The `persistent-pwsh-error-turn` snapshot pins the result the model receives.
+The loader-composition suite runs the error cases on the resolved `pwsh` and, on Windows, also on Windows PowerShell 5.1, which formats the message differently. The `persistent-pwsh-error-turn` and `persistent-tools` snapshots pin the clipped results the model receives.

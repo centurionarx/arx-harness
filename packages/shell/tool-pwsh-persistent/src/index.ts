@@ -59,12 +59,13 @@ interface PersistentShells {
 
 /**
  * Clip output above the limit in the middle: an error message is at the end of
- * the output, and the beginning shows what the command did first.
+ * the output, and the beginning shows what the command did first. The notice
+ * touches the text on both sides, so a line cut in two does not look complete.
  */
 function maybeTruncate(content: string, maxOutputChars: number, incomplete = false): string {
   if (content.length <= maxOutputChars) return incomplete ? content + TRUNCATED_MESSAGE : content
   const tail = Math.floor(maxOutputChars / 2)
-  return `${content.slice(0, maxOutputChars - tail)}${TRUNCATED_MESSAGE}\n${content.slice(content.length - tail)}`
+  return `${content.slice(0, maxOutputChars - tail)}${TRUNCATED_MESSAGE}${content.slice(content.length - tail)}`
 }
 
 function markers(): CommandMarkers {
@@ -393,7 +394,9 @@ async function executeCommand(
       throw error
     }
     const incremental = operation.readOutput()
-    fallback = incremental.delta.length > 0 ? fallback + incremental.delta : result.viewport
+    // A send that settles on silence brings no output; it must not erase what earlier sends returned.
+    if (incremental.delta.length > 0) fallback += incremental.delta
+    else if (result.viewport.length > 0) fallback = result.viewport
     fallbackTruncated ||= incremental.truncated || result.truncated
     const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
     const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)

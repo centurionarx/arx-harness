@@ -50,3 +50,5 @@
 
 - id: tool-pwsh-persistent
   name: '@arx-ai/arx-tool-pwsh-persistent'
+  config:
+    maxOutputChars: 200

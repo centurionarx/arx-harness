@@ -96,6 +96,7 @@ type StubMode =
   | 'send-error'
   | 'prompt-after-idle'
   | 'incremental-fallback'
+  | 'silence-before-exit'
   | 'empty-page-after-latest'
   | 'paged-scrollback'
   | 'with-echo'
@@ -164,6 +165,15 @@ class StubTerminalSession implements TerminalBackendSession {
       this.mode = 'normal'
       this.pendingText = request.text
       return this.operation(Promise.resolve(this.result('', 'inferred_idle')))
+    }
+    if (this.mode === 'silence-before-exit') {
+      // The START marker already left the scrollback when the command falls silent.
+      if (request.text.length > 0) {
+        this.scrollback = 'last line\n'
+        return this.operation(Promise.resolve(this.result(this.scrollback, 'inferred_idle')), this.scrollback)
+      }
+      this.statusValue = { kind: 'exited', exitCode: 4, signal: null }
+      return this.operation(Promise.resolve(this.result('', 'session_exit')))
     }
     if (this.mode === 'prompt-after-idle') {
       if (request.text.length > 0) {
@@ -476,7 +486,7 @@ describe('tool-pwsh-persistent', () => {
 
     session.mode = 'large'
     // 41 characters stay: 21 from the beginning, 20 from the end, and the notice between them.
-    expect(text(await call(ctx, owner, 'large'))).toMatch(/^x{21}<response clipped><NOTE>.*<\/NOTE>\nx{20}$/)
+    expect(text(await call(ctx, owner, 'large'))).toMatch(/^x{21}<response clipped><NOTE>.*<\/NOTE>x{20}$/)
 
     session.mode = 'nonzero'
     expect(text(await call(ctx, owner, 'false'))).toBe('[exit code: 7]')
@@ -512,6 +522,16 @@ describe('tool-pwsh-persistent', () => {
     stub.sessions[0]!.scrollback = ''
 
     expect(text(await call(ctx, owner, 'torn status'))).toBe('hello from stub\n[exit code: 7]')
+  })
+
+  it('keeps output from earlier sends when the command falls silent before it ends', async () => {
+    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+    await call(ctx, owner, 'warm up')
+    stub.sessions[0]!.mode = 'silence-before-exit'
+
+    const result = text(await call(ctx, owner, 'long output, silence, exit'))
+    expect(result).toContain('beginning of this command output was dropped')
+    expect(result).toMatch(/last line\n?<response clipped>[^]*\[shell exited: code 4\]/)
   })
 
   it('reports a shell exit when the backend has no code or signal', async () => {
