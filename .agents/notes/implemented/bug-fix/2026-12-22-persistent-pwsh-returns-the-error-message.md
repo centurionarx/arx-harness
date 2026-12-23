@@ -8,13 +8,13 @@ Status: implemented
 
 The status was also wrong after a native program. `$LASTEXITCODE` took precedence over the caught error, so a native program that exited 0 followed by `throw` returned an empty successful result.
 
-Output above `maxOutputChars` kept only its beginning, so the message after a long output was clipped too.
+Output above `maxOutputChars` kept only its beginning, so the message after a long output was clipped too. `arx-tool-bash-persistent` clipped the same way.
 
 ## Decision
 
 - The `catch` block writes the error record (`$_`) to the output stream. PowerShell formats it with its own error view, after any object output that is still pending.
 - A caught error always reports status 1. The native exit code decides the status only when the command reached its end.
-- Output above `maxOutputChars` keeps the first and last halves of that limit, with the clipping notice between them.
+- In both persistent tools, output above `maxOutputChars` keeps the first and last halves of that limit, with the clipping notice between them.
 
 ## Alternatives considered
 
@@ -28,6 +28,6 @@ Output above `maxOutputChars` kept only its beginning, so the message after a lo
 
 ## Consequences
 
-Verified on Linux with PowerShell 7.4.20 and 7.7.0. A command that ran a native program and then failed in PowerShell reports 1 instead of the native exit code; the native program's own output still precedes the message. A clipped result shows half as much of the beginning as before. `arx-tool-bash-persistent` still keeps only the beginning.
+Verified on Linux with PowerShell 7.4.20 and 7.7.0. A command that ran a native program and then failed in PowerShell reports 1 instead of the native exit code; the native program's own output still precedes the message. A clipped result shows half as much of the beginning as before.
 
 The loader-composition suite runs the error cases on the resolved `pwsh` and, on Windows, also on Windows PowerShell 5.1, which formats the message differently. The `persistent-pwsh-error-turn` snapshot pins the result the model receives.
