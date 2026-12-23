@@ -46,7 +46,7 @@
     "@arx-ai/arx-project-storage": "workspace:^",
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-host-webserver": "workspace:^",
-    "zod": "^4.4.3",
+    "zod": "^4.6.6",
     "@arx-ai/arx-session-query": "workspace:^"
   },
   "peerDependencies": {

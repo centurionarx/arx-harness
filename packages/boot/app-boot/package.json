@@ -32,7 +32,7 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "js-yaml": "^4.2.0"
+    "js-yaml": "^4.3.2"
   },
   "peerDependencies": {
     "@arx-ai/cordis-plugin-group": "workspace:^",
