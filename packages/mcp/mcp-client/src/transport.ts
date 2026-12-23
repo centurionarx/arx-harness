@@ -18,6 +18,9 @@ import type { Config } from './index.ts'
  */
 export const DEFAULT_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 
+/** Start of the MCP SDK's error message for a stdio connection that exceeded its buffer limit. */
+export const MESSAGE_LIMIT_ERROR = 'ReadBuffer exceeded maximum size'
+
 /**
  * The subprocess seam's scrubbed parent env (credential-shaped and stale
  * `ARX_*` names dropped), plus the spec's explicit env. The MCP SDK owns the

@@ -171,16 +171,21 @@ describe('reconnect supervisor', () => {
     expect(instances).toHaveLength(2)
   })
 
-  it('logs a stdio transport error of the live generation only', async () => {
+  it('logs an exceeded message limit once per live generation and no other SDK error', async () => {
     const { warns } = captureLogs(ctx)
+    const limitError = new Error('ReadBuffer exceeded maximum size of 1000 bytes')
     await apply(ctx, stdioConfig({ initialDelayMs: 5, maxDelayMs: 40, maxAttempts: 5 }))
-    instances[0]!.onerror?.(new Error('message too large'))
-    expect(warns).toEqual([expect.stringContaining('transport error: message too large')])
+    instances[0]!.onerror?.(new Error('Received a response for an unknown message ID: {"result":"private output"}'))
+    instances[0]!.onerror?.(limitError)
+    instances[0]!.onerror?.(limitError)
+    expect(warns).toEqual([expect.stringContaining('more than maxMessageBytes')])
 
     instances[0]!.onclose?.()
     await vi.waitFor(() => { expect(instances).toHaveLength(2) })
-    instances[0]!.onerror?.(new Error('late error'))
-    expect(warns.some(line => line.includes('late error'))).toBe(false)
+    instances[1]!.onerror?.(limitError)
+    expect(warns.filter(line => line.includes('maxMessageBytes'))).toHaveLength(2)
+    instances[0]!.onerror?.(limitError)
+    expect(warns.filter(line => line.includes('maxMessageBytes'))).toHaveLength(2)
   })
 
   it('stops at the failure cap, unregisters the tools, and reports final failure', async () => {

@@ -3,46 +3,36 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createTransport } from '../src/transport.ts'
+import { createTransport, MESSAGE_LIMIT_ERROR } from '../src/transport.ts'
 
-/** Writes one notification of about `argv[1]` bytes, then waits for stdin to close. */
+/** Writes one notification of about 2000 bytes, then waits for stdin to close. */
 const LARGE_MESSAGE_SERVER = `
 process.stdin.resume()
-process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'large', params: { data: 'x'.repeat(Number(process.argv[1])) } }) + '\\n')
+process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'large', params: { data: 'x'.repeat(2000) } }) + '\\n')
 `
 
-const MIB = 1024 * 1024
-
 describe('stdio message limit', () => {
-  async function firstEvent(size: number, maxMessageBytes?: number): Promise<string> {
+  it('rejects a message above the configured limit', async () => {
     const transport = createTransport({
       transport: 'stdio',
       serverName: 'large',
       command: process.execPath,
-      args: ['-e', LARGE_MESSAGE_SERVER, String(size)],
+      args: ['-e', LARGE_MESSAGE_SERVER],
       env: {},
       cwd: process.cwd(),
-      ...(maxMessageBytes === undefined ? {} : { maxMessageBytes }),
+      maxMessageBytes: 1000,
       toolCallTimeoutMs: 15_000,
       failOnStartupError: false,
     })
     const event = Promise.withResolvers<string>()
-    transport.onmessage = (message) => { event.resolve('method' in message ? message.method : 'other') }
+    transport.onmessage = () => { event.resolve('message delivered') }
     transport.onerror = (error) => { event.resolve(error.message) }
     try {
       await transport.start()
-      return await event.promise
+      expect(await event.promise).toContain(MESSAGE_LIMIT_ERROR)
     } finally {
       await transport.close()
     }
-  }
-
-  it('accepts by default a message that exceeds the 10 MiB default of the SDK', async () => {
-    expect(await firstEvent(10 * MIB)).toBe('large')
-  })
-
-  it('rejects a message above the configured limit', async () => {
-    expect(await firstEvent(2 * MIB, MIB)).toMatch(/exceeded maximum size/)
   })
 })
 

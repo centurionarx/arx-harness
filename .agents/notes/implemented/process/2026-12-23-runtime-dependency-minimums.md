@@ -26,6 +26,6 @@ A published `@arx-ai/*` package carries its own version ranges, not the workspac
 ## Consequences
 
 - The MCP SDK follows a redirect only within the configured origin, or from `http` to `https` on the default ports, and for a request with a body only when the status is 307 or 308. A configuration that relied on another redirect must name the final URL; the error names the redirect target.
-- A stdio MCP message above `maxMessageBytes` closes the connection, and the reconnect policy starts the server again. `arx-mcp-client` logs the transport error, because the pending call reports only a closed connection.
-- Installations of `arx-e2b` keep the open `tar`, `glob`, `minimatch`, and `undici` releases until the `e2b` update. arx calls none of the template-building functions that use `tar` and `glob`.
+- A stdio MCP message above `maxMessageBytes` closes the connection, and the reconnect policy starts the server again. `arx-mcp-client` logs that reason once, because the pending call reports only a closed connection. It logs no other SDK transport error, because some of them quote tool output.
+- Installations of `arx-e2b` keep the older `tar`, `glob`, `minimatch`, and `undici` versions until the `e2b` update. arx calls none of the template-building functions that use `tar` and `glob`.
 - Later security releases of these packages repeat the first three decisions; the versions above are the minimums on the date of this note.
