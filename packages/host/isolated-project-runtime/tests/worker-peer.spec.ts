@@ -127,7 +127,8 @@ describe('native worker provider over a real private broker transport', () => {
     persistence.bind(capability, own.scope)
     override = () => ({ body: '{', unfinished: true })
     await expect(whileCollectingGarbage(persistence.list())).rejects.toMatchObject({ name: 'TimeoutError' })
-  })
+  // The worker's setup and the whole deadline run inside this case.
+  }, HARNESS_SETUP_TIMEOUT_MS)
   it('creates and appends through the real coordinator and hydrates only its fixed operator mount', async () => {
     const persistence = await worker()
     persistence.bind(capability, own.scope)
