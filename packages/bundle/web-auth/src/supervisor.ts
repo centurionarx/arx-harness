@@ -26,7 +26,7 @@ export const supervisorConfigSchema = z.object({
   controlOrigin: z.url({ protocol: /^https?$/ }),
   /** Path of the relay's Unix socket as a worker sees it. */
   relaySocket: z.string().min(1),
-  /** Path, as a worker sees it, of the Unix socket of an HTTPS proxy with a site list. Without it, commands have no network. */
+  /** Path, as a worker sees it, of the Unix socket of an HTTPS proxy with a site list. Without it, commands get no proxy variables. */
   egressSocket: z.string().min(1).optional(),
   /**
    * Worker processes that may exist at the same time on this machine. An open page keeps one worker per workspace that

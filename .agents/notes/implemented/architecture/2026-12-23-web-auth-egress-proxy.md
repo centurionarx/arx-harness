@@ -16,7 +16,7 @@ Workers [isolated by systemd](2026-12-23-web-auth-systemd-units.md) have no netw
 
 **Two layers refuse internal addresses.** Squid checks the resolved address, and the kernel filters the same ranges for the Squid unit. A test keeps the two lists equal. Loopback stays open in the kernel filter, because the forwarders and the local resolver use it.
 
-**The internet socket is optional.** Without `egressSocket` in the supervisor configuration, commands get no proxy variables and no network.
+**Internet access is a drop-in.** The worker unit itself mounts no internet socket. A command can speak to a mounted socket without the proxy variables, so leaving `egressSocket` out of the supervisor configuration would not close the way.
 
 ## Alternatives considered
 

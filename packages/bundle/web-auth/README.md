@@ -54,11 +54,12 @@ The configuration contains the provider credentials and control's credential. On
 | `arx-relay.socket` | The supervisor's relay socket, open to the group `arx-relay` alone. |
 | `arx-relay@<volume>.socket`, `.service` | One forwarder per worker with at most 64 connections, so a worker can use up only its own. |
 | `arx-egress@<volume>.socket`, `.service` | One forwarder per worker to the internet proxy, with the same limit. |
+| `arx-worker@.service.d/internet.conf` | Drop-in that gives the workers this socket. Without it, workers have no network. |
 | `arx-squid.service`, `squid.conf` | The [internet proxy](#internet-access) with the site list. |
 | `arxworkers.slice` | Contains the workers and nothing else. |
 | `50-arx-supervisor.rules` | Lets the user `arx-supervisor` start and stop worker instances and no other unit. |
 
-A worker has a dynamic system user, no capabilities, a private network namespace without a route except the two forwarders, its own volume at `/var/lib/arx/volumes/<volume>`, and no view of other volumes, of `/etc/arx` or of other users' processes. The volume lives in `/var/lib/arx-worker/<volume>` on the machine. Its home is private and new for every process. Memory, processes and CPU are limited; change the values with a drop-in.
+A worker has a dynamic system user, no capabilities, a private network namespace without a route, its own volume at `/var/lib/arx/volumes/<volume>`, and no view of other volumes, of `/etc/arx` or of other users' processes. The volume lives in `/var/lib/arx-worker/<volume>` on the machine. Its home is private and new for every process. Memory, processes and CPU are limited; change the values with a drop-in.
 
 The host confirms a stop only when the kernel reports the worker's control group empty, because a unit can be stopped while a process of it remains.
 
@@ -74,13 +75,13 @@ The configuration is one JSON object:
 - `listen` — `host` and `port` for control.
 - `tls` — `cert` and `key` of that address as PEM text.
 - `systemd` — `socketDirectory` is `/run/arx-worker`, `controlGroup` is `/sys/fs/cgroup/arxworkers.slice`, and `commandTimeoutMs` must exceed twice the `TimeoutStopSec` of the worker unit.
-- `supervisor` — [`supervisorConfigSchema`](src/supervisor.ts); `relaySocket` is `/run/arx-relay.sock` and `egressSocket` is `/run/arx-egress.sock`, the paths inside a worker. Leave `egressSocket` out for workers without internet access.
+- `supervisor` — [`supervisorConfigSchema`](src/supervisor.ts); `relaySocket` is `/run/arx-relay.sock` and `egressSocket` is `/run/arx-egress.sock`, the paths inside a worker. `egressSocket` belongs to the drop-in for [internet access](#internet-access): set both or neither.
 
 An invalid configuration ends the program before it starts or stops anything, and the message names the field without its value. To stop the deployment, stop `arx-supervisor.service` and `arx-relay.socket` together: a connection to the open relay socket starts the supervisor again.
 
 ## Internet access
 
-Commands of the agent reach the sites of a list over HTTPS and nothing else. A worker has no route, so its only way out is the forwarder `arx-egress@<volume>`, which connects to [Squid](systemd/squid.conf) on the loopback of the machine. The worker sets `HTTPS_PROXY` and `NO_PROXY` for its commands; curl, git and npm read them. When Squid is down, commands have no internet access.
+With the drop-in `internet.conf` and `egressSocket` in the configuration, commands of the agent reach the sites of a list over HTTPS and nothing else. The drop-in opens the way: with `egressSocket` missing, commands only lack the proxy variables. Without the drop-in there is no network, and a configured `egressSocket` leads nowhere. A worker has no route, so its only way out is the forwarder `arx-egress@<volume>`, which connects to [Squid](systemd/squid.conf) on the loopback of the machine. The worker sets `HTTPS_PROXY` and `NO_PROXY` for its commands; curl, git and npm read them. When Squid is down, commands have no internet access.
 
 Squid accepts only `CONNECT` to port 443 of a listed name whose addresses are public. It then reads the name in the TLS hello and opens the connection only when that name is present and equals the `CONNECT` name. It does not decrypt the traffic. The kernel applies the same address ranges to the Squid unit as a second check, apart from loopback.
 
@@ -134,7 +135,7 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 - **Model limits are not a spending limit** — they count requests, not tokens or money, and restart from zero with the supervisor. Do not open a deployment to unknown users until each of them has a spending limit.
 - **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.
 - **An idle stop ends background jobs** — a job that outlives its turn does not make an agent busy, so it ends with the worker after `idleWorkerMs` or when another workspace needs the place.
-- **No Web tools** — Web search and fetch are not mounted. Commands reach only the sites of the [list](#internet-access), and SSH and plain HTTP do not work.
+- **No Web tools** — Web search and fetch are not mounted. Commands reach at most the sites of the [list](#internet-access), and SSH and plain HTTP do not work.
 - **No subagents and no workflows** — control stores only sessions that it allocated, and a child session gets its id in the worker. The tools that start children are therefore not mounted. Support needs an allocation of child sessions in control.
 - **Linux only** — the process needs an inherited listening descriptor and a Unix-domain relay socket.
 - **User settings do not persist** — no settings provider is mounted, so a saved default model lasts as long as the process.

@@ -1,4 +1,4 @@
-/** The checks of the site list that need no Squid: rule order, the name comparison and the two lists of internal ranges. */
+/** The checks of the site list that need no Squid: rule order, the name comparison, the lists of internal ranges and the drop-in. */
 import { spawnSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
@@ -28,5 +28,10 @@ describe('egress proxy configuration', () => {
     const loopback = ['127.0.0.0/8', '::/128', '::1/128']
     expect(ranges(await read('arx-squid.service'), 'IPAddressDeny='))
       .toEqual(ranges(await read('squid.conf'), 'acl internal dst').filter(range => !loopback.includes(range)))
+  })
+
+  it('mounts the internet socket only through the drop-in', async () => {
+    expect(await read('arx-worker@.service')).not.toContain('egress')
+    expect(await read('arx-worker@.service.d/internet.conf')).toContain('BindPaths=/run/arx-egress/%i.sock:/run/arx-egress.sock')
   })
 })

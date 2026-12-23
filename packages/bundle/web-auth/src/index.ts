@@ -55,7 +55,7 @@ export const workerAssignmentSchema = z.object({
   capability: z.string().min(1),
   /** Unix socket of the supervisor's relay for history and model requests. */
   relaySocket: z.string().min(1),
-  /** Unix socket of the HTTPS proxy that commands may use. Without it, commands have no network. */
+  /** Unix socket of the HTTPS proxy that commands may use. Without it, commands get no proxy variables. */
   egressSocket: z.string().min(1).optional(),
   /** Token that identifies this worker to the model relay; it is not a provider credential. */
   relayToken: z.string().min(1),
