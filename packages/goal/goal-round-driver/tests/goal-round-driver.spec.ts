@@ -9,7 +9,7 @@ import type { GoalView } from '@arx-ai/arx-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@arx-ai/arx-llm'
 import type { GenerateOptions, StreamChunk } from '@arx-ai/arx-llm'
 import { SessionId } from '@arx-ai/arx-session'
-import type { UserMessage } from '@arx-ai/arx-session'
+import type { SessionEvent, UserMessage } from '@arx-ai/arx-session'
 import * as goalSession from '../src/index.ts'
 
 type ScriptEntry = StreamChunk[] | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
@@ -84,8 +84,8 @@ afterEach(async () => {
   await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
 })
 
-/** Mount a real loop with only its model scripted. */
-async function harness(script: ScriptEntry[]): Promise<Harness> {
+/** Mount a real loop with only its model scripted, optionally over an earlier session's events. */
+async function harness(script: ScriptEntry[], seed?: SessionEvent[]): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -94,9 +94,10 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = ctx.agentLoop.create(SessionId(`goal-session-${Math.random()}`), {
-    provider: 'mock',
-    model: 'mock',
+  const { agent } = await ctx.agents.create({
+    sessionId: SessionId(`goal-session-${Math.random()}`),
+    agentOptions: { provider: 'mock', model: 'mock' },
+    ...seed === undefined ? {} : { seed },
   })
   return { ctx, adapter, agent, driver }
 }
@@ -843,6 +844,45 @@ describe('same-session goal driving', () => {
     expect(test.agent.inbox.nextTurn.flatMap(message => message.content.map(block => block.type === 'text' && block.text)))
       .toEqual(kept)
     expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it.each([
+    { name: 'a program stop', stops: true },
+    { name: 'a crash', stops: false },
+  ])('discards a round left in the inbox by $name, so the next message is answered', async ({ stops }) => {
+    const first = await harness([])
+    const maintenance = first.agent.runMaintenance(signal => new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => { resolve() }, { once: true })
+    }))
+    first.ctx.goals.create(first.agent, { objective: 'queue a round behind maintenance' })
+    await vi.waitFor(() => { expect(first.agent.inbox.nextTurn).toHaveLength(1) })
+    if (stops) await Promise.all([first.ctx.fiber.dispose(), maintenance])
+    const log = structuredClone([...first.agent.session.events])
+
+    const second = await harness([textResponse('answered')], log)
+    expect(second.agent.inbox.hasPending).toBe(false)
+    second.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'hello after the restart' }], source: { kind: 'user' },
+    }))
+    await second.agent.whenIdle()
+
+    expect(second.adapter.requests.map(requestText)).toEqual([expect.stringContaining('hello after the restart')])
+  })
+
+  it('discards a round that an earlier instance of the plugin left in the inbox', async () => {
+    const test = await harness([])
+    const maintenance = test.agent.runMaintenance(signal => new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => { resolve() }, { once: true })
+    }))
+    test.ctx.goals.create(test.agent, { objective: 'reload behind maintenance' })
+    await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+    await test.driver.dispose()
+
+    await test.ctx.plugin(goalSession)
+
+    expect(test.agent.inbox.hasPending).toBe(false)
+    test.agent.cancel({ kind: 'user' })
+    await maintenance
   })
 
   it('disarms and cancels an admitted round before driver teardown completes', async () => {

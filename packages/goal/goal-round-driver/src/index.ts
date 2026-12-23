@@ -141,6 +141,17 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /**
+   * Remove rounds that no reservation owns, such as one restored from the log
+   * of a stopped program. Step entry rejects such a round, and that rejection
+   * ends the turn that the next user message started.
+   */
+  function discardUnownedRounds(agent: Agent): void {
+    for (const message of agent.inbox.nextTurn.filter(candidate => isGoalRoundSource(candidate.source))) {
+      agent.inbox.remove(message.id)
+    }
+  }
+
   /** Process admitted work at quiescence, then reserve at most one next round. */
   async function drive(state: DriverState): Promise<void> {
     const { agent } = state
@@ -263,6 +274,7 @@ export function apply(ctx: Context): void {
       state.competingQueued = false
       state.needsCheckpoint = false
       state.pauseCancelledActivity = false
+      discardUnownedRounds(agent)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -430,6 +442,7 @@ export function apply(ctx: Context): void {
     for (const agent of ctx.agents.list()) {
       const state = stateFor(agent)
       disarm(state)
+      discardUnownedRounds(agent)
     }
 
     // Yielded after listener registration, so this close runs first and the
