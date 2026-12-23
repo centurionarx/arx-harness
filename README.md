@@ -20,7 +20,7 @@ Install `Node.js`, then run:
 npx @arx-ai/arx web
 ```
 
-The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the host URL because the SSH client or editor owns the local forwarded address. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](docs/user/guide/index.md).
+The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the link because the SSH client or editor owns the local forwarded address. The printed link gives access to one browser; any other browser that opens the address is asked for it. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](docs/user/guide/index.md).
 
 It resolves `@arx-ai/arx` from the registry, so it works only where that release is published. Run it from outside a repository checkout: inside one, `npm exec` takes the command name from the workspace and then runs whichever `arx` the `PATH` already has — a previously installed release, not this checkout. [Run from source](#run-from-source) is how a checkout starts.
 

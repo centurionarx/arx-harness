@@ -20,7 +20,7 @@ import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession, watchConsole, webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, newAuthorizedPage } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/open-in-app', import.meta.url))
 const BUTTON_EXPECTED = join(SNAPSHOT_DIR, 'button.expected.md')
@@ -161,7 +161,7 @@ describe.skipIf(process.platform === 'win32')('web e2e: open-in-app split button
   })
 
   it('names the split button and its applications in Portuguese for a Portuguese page', async () => {
-    const ptPage = await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: 'pt-BR' })
+    const ptPage = await newAuthorizedPage(browser, { viewport: { width: 1680, height: 1000 }, locale: 'pt-BR' })
     try {
       await openSeededSession(ptPage)
       // The previous case's last pick, the file manager, is the default the main half opens.

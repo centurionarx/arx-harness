@@ -17,6 +17,7 @@ import { BrowserAuthClient, type AuthBoundary, type AuthRevocationHandoff } from
 import { assertCompositionManifest, parseBootManifest } from '@arx-ai/arx-client-modules/src/client/manifest.ts'
 import { readClientAccessMode, verifiedComposition, type ClientAccessMode, type WebCompositionWindow } from './composition.ts'
 import { BootPage } from './boot-page.ts'
+import { admitLaunch, watchLaunch } from './access-gate.ts'
 import { getStaticModules } from './seed.ts'
 import { STATE_LABELS } from './loader-status.ts'
 import './base.css'
@@ -40,6 +41,7 @@ export class AppWebEntry {
   private unmount: (() => void) | undefined
   private pendingRevocation: AuthRevocationHandoff | undefined
   private awaitingLogout = false
+  private readonly gate = new AbortController()
   private readonly onHide = (): void => { this.releaseRevocation() }
   private readonly onRestore = (event: PageTransitionEvent): void => {
     if (this.accessMode === 'authenticated' && event.persisted && !this.awaitingLogout) location.reload()
@@ -89,6 +91,12 @@ export class AppWebEntry {
           this.closeAuthTree('logout-blocked', undefined, admission === 'storage-unavailable')
           return
         }
+      } else if ((globalThis as { __ARX_TRANSPORT__?: unknown }).__ARX_TRANSPORT__ === undefined
+        && !new URL(location.href).searchParams.has('fixture')) {
+        // A replaced transport and the fixture client reach no local Host, so no launch owns their access.
+        await admitLaunch(this.page, this.gate.signal)
+        if (epoch !== this.epoch) return
+        watchLaunch(this.gate.signal)
       }
       const moduleLoader = win.__ModuleLoader__
       if (moduleLoader === undefined) {
@@ -225,6 +233,7 @@ export class AppWebEntry {
   async dispose(): Promise<void> {
     BrowserAuthClient.clearRecoveryTransfer()
     this.epoch += 1
+    this.gate.abort()
     this.treeLifetime?.abort(); this.treeLifetime = undefined
     window.removeEventListener('pageshow', this.onRestore)
     window.removeEventListener('pagehide', this.onHide)
