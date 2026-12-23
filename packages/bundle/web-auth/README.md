@@ -65,7 +65,7 @@ The host confirms a stop only when the kernel reports the worker's control group
 The units expect these paths and accounts:
 
 - `/opt/arx/node/bin/node` and `/opt/arx/current/node_modules/@arx-ai/arx-web-auth` — Node and the installed package.
-- `/opt/arx/node/libexec/worker-node` — a copy of the same Node binary with mode 0711. The kernel then hides the worker's memory and environment from commands that run as the same user.
+- `/opt/arx/node/libexec/worker-node` — a copy of the same Node binary with mode 0711. The kernel then hides the worker's memory and environment from commands that run as the same user. A worker does not start when its user can read the file.
 - `/etc/arx/supervisor.json` — the configuration, readable by root alone.
 - the system user `arx-supervisor` and the system group `arx-relay`.
 
