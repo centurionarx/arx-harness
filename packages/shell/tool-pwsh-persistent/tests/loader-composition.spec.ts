@@ -172,8 +172,9 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     ))).toBe('arx> after')
 
     // Typographic double quotes also close a PowerShell string, and a tab is a completion key.
-    expect(text(await execute('special-characters', 'Write-Output \u201C<ok>\u201D\n\tWrite-Output \'a\tb\'')))
-      .toBe('<ok>\na\tb')
+    // PowerShell reports the tab's index because ConPTY renders a printed tab as spaces.
+    expect(text(await execute('special-characters', 'Write-Output \u201C<ok>\u201D\n\t(\'a\tb\').IndexOf([char]9)')))
+      .toBe('<ok>\n1')
 
     const multiline = text(await execute(
       'multiline',
