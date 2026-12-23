@@ -4,6 +4,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { Context } from '@arx-ai/cordis'
 import { describe, expect, it } from 'vitest'
+import WebSocket from 'ws'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiProxy } from '@arx-ai/arx-host-apiproxy/api'
@@ -195,6 +196,33 @@ describe('connection node half', () => {
     await ended
     expect(Buffer.concat(chunks).toString()).toContain('HTTP/1.1 403 Forbidden')
     await dispose()
+  })
+
+  it('logs the detail of a failed local downlink and sends the browser only a fixed text', async () => {
+    const ctx = new Context()
+    const upgrades: WebUpgradeRoute[] = []
+    ctx.provide('webServer', fakeHttpServer([], upgrades) as WebServer)
+    ctx.provide('apiProxy', { events: {
+      mux: async function * () { throw new Error('private source detail') },
+    } } as unknown as ApiProxy)
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    const server = createServer()
+    server.on('upgrade', (request, socket, head) => { void upgrades[0]!.handler(request, socket, head) })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const socket = new WebSocket(`ws://127.0.0.1:${String((server.address() as AddressInfo).port)}${MUX_EVENTS_PATH}`)
+      const closed = once(socket, 'close')
+      const [data] = await once(socket, 'message') as [Buffer]
+      expect(String(data)).toContain('Event stream failed')
+      expect(String(data)).not.toContain('private source detail')
+      await closed
+      expect(ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
+        .toEqual([['events.%s downlink failed: %s', 'mux', expect.stringMatching(/^Error: private source detail\n\s+at /) as string]])
+    } finally {
+      await fiber.dispose()
+      await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    }
   })
 
   it('refuses an untrusted Host on any /api path before the bridge runs', async () => {

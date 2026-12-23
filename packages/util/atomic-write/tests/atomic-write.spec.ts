@@ -441,20 +441,22 @@ describe('withFileLock', () => {
   })
 
   it.each([
-    ['belongs to another user outside Windows', 'darwin', 'EPERM'],
-    ['answers the signal check with another error', process.platform, 'EINVAL'],
-  ] as const)('keeps a lock whose owner exists but %s', async (_case, simulated, code) => {
+    ['whose owner another user runs outside Windows', 'darwin', 'EPERM'],
+    ['whose signal check fails with another error', 'win32', 'EINVAL'],
+  ] as const)('keeps a lock %s', async (_case, simulated, code) => {
     platform(simulated)
+    // Another creation time at the pid: reading it after a Windows error other than EPERM would take the lock over.
+    state.windowsStarts.set(NO_SUCH_PID, '2')
     const dir = await scratch()
     const target = join(dir, 'document')
-    const content = await lockRecord({ pid: NO_SUCH_PID })
+    const content = await lockRecord({ pid: NO_SUCH_PID, windowsStart: '1' })
     await writeFile(`${target}.lock`, content)
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
       throw Object.assign(new Error(`${code}: injected signal check failure`), { code })
     })
 
     await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out/)
-    expect(kill).toHaveBeenCalled()
+    expect(kill).toHaveBeenCalledWith(NO_SUCH_PID, 0)
     expect(await readFile(`${target}.lock`, 'utf8')).toBe(content)
   })
 

@@ -445,7 +445,7 @@ export interface ConnectionConfig {
 }
 ```
 
-Source: [`packages/client/connection/src/index.ts:55`](../packages/client/connection/src/index.ts)
+Source: [`packages/client/connection/src/index.ts:56`](../packages/client/connection/src/index.ts)
 
 <a id="arx-aiarx-client-hmr"></a>
 
@@ -618,7 +618,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
+Source: [`packages/e2b/e2b/src/index.ts:69`](../packages/e2b/e2b/src/index.ts)
 
 <a id="arx-aiarx-experimental-agent-team"></a>
 
@@ -3598,7 +3598,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:74`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:75`](../packages/web/web/src/index.ts)
 
 <a id="arx-aiarx-web-app"></a>
 

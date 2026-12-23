@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Context } from '@arx-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
 import Journal from '../src/index.ts'
+import { holdAgainstRename } from '../../../util/atomic-write/tests/fixtures/win32-reader.ts'
 let ctx: Context | undefined, root: string | undefined
 afterEach(async () => { await ctx?.fiber.dispose(); ctx = undefined; if (root !== undefined)
   await rm(root, { recursive: true, force: true }); root = undefined })
@@ -40,6 +41,12 @@ describe('protected authority outside restored data', () => {
     await expect(load(path)).rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE' })
     const raw = await readFile(join(path, 'authority.jsonl'), 'utf8')
     expect(raw).toContain('fixture-first')
+    // The documented recovery: the watermark takes the sequence and hash of the journal's last record.
+    const last = JSON.parse(raw.trimEnd().split('\n').at(-1)!) as { sequence: number; hash: string; previousHash: string }
+    expect(last).toMatchObject({ sequence: 1, previousHash: '0'.repeat(64) })
+    await writeFile(watermark, JSON.stringify({ sequence: last.sequence, hash: last.hash }))
+    ctx = await load(path)
+    expect(ctx.identityAuthorityJournal.head).toEqual({ sequence: 1, hash: first.hash })
   })
   it('rejects restored-root placement and public directory permissions', async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-policy-')))
@@ -59,6 +66,41 @@ describe('protected authority outside restored data', () => {
       await expect(load(path, true)).rejects.toMatchObject({ code: 'AUTH_CONFIGURATION', cause: { message: expect.stringContaining('S-1-1-0') as string } })
       execFileSync('icacls', [path, '/remove:g', '*S-1-1-0'])
     }
+  })
+  it('initializes a private root under a parent that other accounts can read', async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-shared-parent-')))
+    const shared = join(root, 'shared')
+    await mkdir(shared)
+    // Windows children inherit the entry, so the root is private only when it is created with its own entries.
+    if (process.platform === 'win32')
+      execFileSync('icacls', [shared, '/grant', '*S-1-1-0:(OI)(CI)(R)'])
+    else
+      await chmod(shared, 0o755)
+    const path = join(shared, 'authority')
+    ctx = await load(path, true)
+    await ctx.identityAuthorityJournal.append(0, { operationId: 'shared-parent', kind: 'owner', payload: {} })
+    await ctx.fiber.dispose()
+    ctx = undefined
+    // A restart checks the access of the root, the journal and the watermark.
+    ctx = await load(path)
+    expect(ctx.identityAuthorityJournal.head.sequence).toBe(1)
+  })
+  it.runIf(process.platform === 'win32')('publishes the watermark after a scanner that briefly blocks its replacement', async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-scanner-')))
+    const path = join(root, 'authority'), watermark = join(path, 'watermark.json')
+    ctx = await load(path, true)
+    const release = await holdAgainstRename(watermark)
+    try {
+      const pending = ctx.identityAuthorityJournal.append(0, { operationId: 'scanned', kind: 'owner', payload: {} })
+      pending.catch(() => {})
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(JSON.parse(await readFile(watermark, 'utf8'))).toMatchObject({ sequence: 0 })
+      release()
+      const record = await pending
+      expect(JSON.parse(await readFile(watermark, 'utf8'))).toEqual({ sequence: 1, hash: record.hash })
+      expect(ctx.identityAuthorityJournal.head.sequence).toBe(1)
+    }
+    finally { release() }
   })
   it('captures caller payload before queuing and prevents mutation of cached records', async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'arx-journal-immutable-')))
