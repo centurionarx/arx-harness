@@ -191,9 +191,27 @@ describe('native owned worker boundary with genuine authority and host frames', 
       const response = await boundary.fetch(post('session.rename', { sessionId, title: 'Renamed after refused shared writes' }))
       expect(response.status).toBe(200)
       const answers = await Promise.all(broker.mock.results.map(result => result.value as Promise<Response>))
-      expect(answers.map(({ status }) => status).filter(status => status !== 200)).toEqual([403, 403])
+      expect(answers.map(({ status }) => status).filter(status => status !== 200)).toEqual([401, 401])
     } finally { append.mockRestore(); broker.mockRestore() }
     expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after refused shared writes')
+  })
+
+  it('keeps a live lease for shared work after control refused one session under it', async () => {
+    const history = worker.ownedWorkerHistory
+    const opener = await releasedCapability()
+    const appendBatch = history.appendBatch.bind(history)
+    const append = vi.spyOn(history, 'appendBatch').mockImplementationOnce(async (...args) => {
+      // A child session that the worker created itself is unknown to control.
+      await expect(history.readCreationHeader(SessionId(randomUUID()))).rejects.toThrow('refused')
+      await history.runBound(opener, ownScope(), () => appendBatch(...args))
+    })
+    const broker = vi.spyOn(harness.ctx.isolatedProjectRuntime, 'broker')
+    try {
+      expect((await boundary.fetch(post('session.rename', { sessionId, title: 'Renamed after a refused session' }))).status).toBe(200)
+      const answers = await Promise.all(broker.mock.results.map(result => result.value as Promise<Response>))
+      expect(answers.map(({ status }) => status).filter(status => status !== 200)).toEqual([403, 401])
+    } finally { append.mockRestore(); broker.mockRestore() }
+    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after a refused session')
   })
 
   it('does not repeat a refused fork allocation, because each one is another session', async () => {

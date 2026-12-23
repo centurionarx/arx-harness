@@ -120,7 +120,7 @@ describe('private broker over genuine Node HTTP lifecycle', () => {
     const noType = await wire('POST', body(), { [WORKER_CAPABILITY_HEADER]: capability })
     expect(noType.status).toBe(415)
     const noCapability = await wire('POST', body(), { 'content-type': 'application/json' })
-    expect(noCapability.status).toBe(403)
+    expect(noCapability.status).toBe(401)
     expect(noCapability.text).toBe('{"error":"Worker operation refused"}')
   })
 
