@@ -24,8 +24,8 @@ The host no longer trusts worker messages. A script that leaves its vm context c
 - The relay sends frames with `process.stdout.write` and exits in a write callback. A synchronous `writeSync` on the child's stdout wrote only part of a 2 MB message on Linux.
 - JSON permits U+2028 and U+2029 inside strings, and `node:readline` ends a line at both, so the host escapes them.
 - Each frame starts with a newline, because a program that inherits the child's stdout can leave a partial line. A program that writes into the middle of a frame damages it, and the run ends as `error` instead of waiting for a lost message.
-- The confined process can write to the shared stdout without the relay, stop the relay, or both. The host therefore parses only lines that start as a frame, processes one chunk per event-loop turn, copies an incomplete line into one buffer, limits the input that the child leaves unread, and contains every exception of a message listener. Before these rules, one crafted line ended the harness process, and a flood of empty lines blocked its event loop for 10 seconds.
-- `maxMessageBytes` defaults to 4 MiB, because `JSON.parse` blocks the event loop: one 64 MiB line of empty objects took 26 seconds. A continuous flood of 4 MiB messages delays the loop by up to 0.4 seconds each.
+- The confined process can write to the shared stdout without the relay, stop the relay, or both. The host therefore parses only lines that start as a frame, waits after each chunk for the time that the chunk took, copies an incomplete line into one buffer, stops a child that leaves messages of 256 MiB unread, and contains every exception of a message listener. Before these rules, one crafted line ended the harness process, and a flood of empty lines blocked its event loop for 10 seconds.
+- `maxMessageBytes` defaults to 4 MiB, because `JSON.parse` blocks the event loop: one 64 MiB line of empty objects took 26 seconds. A continuous flood of 4 MiB messages delays the loop by up to 0.4 seconds each and leaves it free for the same time after each one.
 
 ### What the barrier does not do
 

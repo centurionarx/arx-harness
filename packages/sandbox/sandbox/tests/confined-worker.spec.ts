@@ -169,7 +169,8 @@ describe('ConfinedWorker', () => {
     `, { maxMessageBytes: 50_000 })
     await exit
     expect(messages).toEqual(['small'])
-    expect(errors).toEqual([new Error('confined worker sent a message over 50000 bytes')])
+    expect(errors).toEqual([new Error('confined worker sent a message over 50000 bytes, the limit for one result, log entry, or request')])
+    expect((errors[0] as Error).stack).toBe((errors[0] as Error).message)
   })
 
   it.each([
@@ -187,23 +188,35 @@ describe('ConfinedWorker', () => {
 
   it('stops the worker when a listener throws, instead of ending this process', async () => {
     const { worker, errors, exit } = start('parentPort.postMessage(1); parentPort.on("message", () => {})')
-    worker.on('message', () => { throw new RangeError('listener') })
+    const cause = new RangeError('listener')
+    worker.on('message', () => { throw cause })
     await exit
-    expect(errors).toEqual([new Error('confined worker sent a damaged message')])
+    expect(errors).toEqual([new Error('confined worker message could not be processed: RangeError: listener', { cause })])
   })
 
-  it('stops a worker that leaves more input unread than the limit', async () => {
+  it('delivers large messages that are posted together', async () => {
+    const { worker, messages, exit } = start('parentPort.on("message", message => parentPort.postMessage(message.length))', { maxMessageBytes: 1000 })
+    const large = 'x'.repeat(5_000_000)
+    for (let index = 0; index < 4; index += 1) worker.postMessage(large)
+    await vi.waitFor(() => { expect(messages).toEqual([5_000_000, 5_000_000, 5_000_000, 5_000_000]) }, 20_000)
+    await worker.terminate()
+    await exit
+  })
+
+  it('stops a worker that no longer reads its messages', async () => {
     // The replacement for the relay never reads its stdin.
     sandbox.wrap = () => [process.execPath, '-e', 'console.log(JSON.stringify({ message: 1 })); setInterval(() => {}, 1000)']
-    const { worker, messages, errors, exit } = start('', { maxMessageBytes: 1_000_000 })
+    const { worker, messages, errors, exit } = start('')
     await vi.waitFor(() => { expect(messages).toEqual([1]) }, 10_000)
-    worker.postMessage('x'.repeat(2_000_000))
+    const large = 'x'.repeat(70 * 1024 * 1024)
+    for (let index = 0; index < 4; index += 1) worker.postMessage(large)
+    await new Promise((resolve) => { setTimeout(resolve, 50) })
     expect(errors).toEqual([])
     worker.postMessage('one more')
     worker.postMessage('after the violation')
     expect(errors).toEqual([])
     await exit
-    expect(errors).toEqual([new Error('confined worker left over 1000000 bytes unread')])
+    expect(errors).toEqual([new Error('confined worker stopped reading its messages')])
   })
 
   it('leaves the event loop free while a worker floods its output', async () => {

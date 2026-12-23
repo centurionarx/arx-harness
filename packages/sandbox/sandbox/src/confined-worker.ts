@@ -5,8 +5,8 @@
  * its messages stay the same as in a thread of the host.
  *
  * The confined process is not trusted: a program in it can write anything to the shared stdout and stop
- * reading stdin. Output is read as JSON lines with a size limit, one chunk per event-loop turn, unread
- * input has a limit too, and a violation stops the worker with an `error` event. Every message reaches
+ * reading stdin. Output is read as JSON lines with a size limit and at most half of this process's
+ * time, unread input has a limit too, and a violation stops the worker with an `error` event. Every message reaches
  * the consumer as `unknown`: the consumer must validate it. The process has the same limits as a
  * confined shell command: the policy governs file writes, not reads, network access, or the start of
  * other programs.
@@ -49,15 +49,22 @@ export interface ConfinedWorkerSpec {
   workerData: unknown
   /** Time between the polite and the forced termination of the process tree, in milliseconds (at least 1). */
   graceMs: number
-  /**
-   * Longest accepted output line, and most input the child may leave unread before the next message,
-   * in bytes; more stops the worker with an error.
-   */
+  /** Longest accepted output line in bytes; a longer one stops the worker with an error. */
   maxMessageBytes: number
 }
 
 /** How the relay's lines start. Other lines come from programs that share the child's stdout. */
 const FRAME_START = /^\{"(?:message|error)":/
+
+/**
+ * Most memory, in bytes, that messages unread by the child may hold when another one is sent. It
+ * protects this process from a child that requests answers and stops reading; the answers of
+ * concurrent large requests stay far below it.
+ */
+const MAX_UNREAD_BYTES = 256 * 1024 * 1024
+
+/** Approximate memory of one queued write besides its data, so that many tiny messages count too. */
+const QUEUED_WRITE_BYTES = 512
 
 /** Diagnostic bytes of the child's stderr kept for the failure message. */
 const STDERR_TAIL_BYTES = 4096
@@ -73,6 +80,11 @@ function encode(value: unknown): string {
   return `${JSON.stringify(value).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')}\n`
 }
 
+/** An error whose stack is its message: the stack of this process says nothing about the worker, and a model may read it. */
+function workerError(message: string, cause?: unknown): Error {
+  return Object.assign(new Error(message, cause === undefined ? {} : { cause }), { stack: message })
+}
+
 /** One worker in a confined child process. See the module description for the trust rules. */
 export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [unknown]; exit: [number] }> implements WorkerHandle {
   private readonly child: SubprocessHandle
@@ -81,6 +93,7 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
   /** Holds the incomplete line in its first {@link lineBytes} bytes; one buffer, so tiny writes cost no more than their bytes. */
   private line = Buffer.alloc(0)
   private lineBytes = 0
+  private unreadBytes = 0
   /** Set by the first frame, which proves that the runner started the relay. */
   private started = false
   private terminating = false
@@ -107,10 +120,11 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
     const { stdout } = this.child
     stdout?.on('error', () => { /* The pipe broke; `done` reports the exit. */ })
     stdout?.on('data', (chunk: Buffer) => {
-      // One chunk per event-loop turn: a child that floods its stdout must not occupy this process.
+      // Wait as long as the chunk took: a child that floods its stdout must not occupy this process.
+      const begin = performance.now()
       stdout.pause()
-      setImmediate(() => { stdout.resume() })
       this.read(chunk)
+      setTimeout(() => { stdout.resume() }, performance.now() - begin)
     })
     this.child.done.then(
       ({ exitCode, signal }) => { this.finish(exitCode ?? 1, `exit code ${exitCode ?? signal}`) },
@@ -120,12 +134,14 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
   }
 
   postMessage(message: unknown): void {
-    const { stdin } = this.child
-    if (stdin !== undefined && stdin.writableLength > this.maxMessageBytes) {
-      this.fail(`left over ${this.maxMessageBytes} bytes unread`)
+    if (this.unreadBytes > MAX_UNREAD_BYTES) {
+      this.fail('stopped reading its messages')
       return
     }
-    stdin?.write(encode(message))
+    const line = Buffer.from(encode(message))
+    const bytes = line.length + QUEUED_WRITE_BYTES
+    this.unreadBytes += bytes
+    this.child.stdin?.write(line, () => { this.unreadBytes -= bytes })
   }
 
   async terminate(): Promise<void> {
@@ -145,10 +161,10 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
   }
 
   /** Stop the worker and report why, outside the caller's stack as `Worker` does. */
-  private fail(detail: string): void {
+  private fail(detail: string, cause?: unknown): void {
     if (this.terminating) return
     this.close()
-    process.nextTick(() => { this.emit('error', new Error(`confined worker ${detail}`)) })
+    process.nextTick(() => { this.emit('error', workerError(`confined worker ${detail}`, cause)) })
   }
 
   /** Split stdout into lines. A message listener may call {@link terminate}, which ends delivery. */
@@ -159,7 +175,7 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
       const part = chunk.subarray(start, end === -1 ? undefined : end)
       const bytes = this.lineBytes + part.length
       if (bytes > this.maxMessageBytes) {
-        this.fail(`sent a message over ${this.maxMessageBytes} bytes`)
+        this.fail(`sent a message over ${this.maxMessageBytes} bytes, the limit for one result, log entry, or request`)
         return
       }
       if (bytes > this.line.length) {
@@ -179,22 +195,26 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
   /** Deliver one frame, or stop the worker when its line is not what the relay writes. */
   private receive(line: string): void {
     this.started = true
+    let frame: RelayFrame
     try {
-      const frame = JSON.parse(line) as RelayFrame
-      if ('message' in frame) {
-        this.emit('message', frame.message)
-        return
-      }
-      if (typeof frame.error === 'string') {
-        // The text already holds the worker's stack; the stack of this process would mislead.
-        this.emit('error', Object.assign(new Error(frame.error), { stack: frame.error }))
-        return
-      }
+      frame = JSON.parse(line) as RelayFrame
     } catch {
-      // The line is not JSON, or a listener could not process the message. An exception that left
-      // this stream callback would end the process.
+      // JSON.parse rejected the line: another program wrote into the frame.
+      this.fail('sent a damaged message')
+      return
     }
-    this.fail('sent a damaged message')
+    if ('message' in frame) this.deliver('message', frame.message)
+    else if (typeof frame.error === 'string') this.deliver('error', workerError(frame.error))
+    else this.fail('sent a damaged message')
+  }
+
+  /** Emit to listeners that read untrusted values. An exception that left the stream callback would end this process. */
+  private deliver(event: 'message' | 'error', value: unknown): void {
+    try {
+      this.emit(event, value)
+    } catch (error) {
+      this.fail(`message could not be processed: ${String(error)}`, error)
+    }
   }
 
   private finish(code: number, detail: string): void {

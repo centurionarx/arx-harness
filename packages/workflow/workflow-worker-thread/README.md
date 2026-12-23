@@ -20,7 +20,7 @@ That process follows the parent session's file policy, which the engine reads fr
 
 Under a confined policy the engine never falls back to a thread. `start()` throws `SANDBOX_UNAVAILABLE` when the sandbox or subprocess service is missing or no backend is usable, and the run settles as `error` with the same message when the runner cannot start the process.
 
-The confined process has the limits of a confined shell command. The policy governs file writes. It does not prevent the script from reading files, using the network, or starting other programs, which inherit the barrier. Programs that the script leaves running in its process tree stop with the run.
+The confined process has the limits of a confined shell command. The policy governs file writes. It does not prevent the script from reading files, using the network, or starting other programs, which inherit the barrier. Programs that the script leaves running in its process group stop with the run.
 
 In every mode:
 
@@ -90,7 +90,7 @@ The host keeps a ledger of forwarded child starts. A graceful worker supplies th
 | `maxItemsPerCall` | `4096` | Items accepted by one `parallel()` or `pipeline()` call. |
 | `syncTimeoutMs` | `5000` | VM timeout for the script's initial synchronous slice. |
 | `disposeGraceMs` | `5000` | Bound before force-settlement/termination and for public disposal; also the time between the polite and the forced stop of a confined process. |
-| `maxMessageBytes` | `4194304` | Longest message accepted from a confined worker, which includes the script's result, and most input the worker may leave unread; more ends the run as `error`. |
+| `maxMessageBytes` | `4194304` | Longest message accepted from a confined worker, which bounds the script's result, one log entry, and one child request; a longer one ends the run as `error`. |
 
 An owning consumer may set `WorkflowStartRequest.subagentProvider` and `WorkflowStartRequest.maxTotalAgents` for one run. These are engine-level policy, not script hooks or model-facing options; the ordinary `workflow` tool leaves both unset. A per-run total-child cap may lower but never raise the configured `maxTotalAgents` ceiling.
 
@@ -114,7 +114,7 @@ Independent of the parent request cache and of sibling children. Each child can 
 
 #### What the model sees
 
-Through [`arx-tool-workflow`](../tool-workflow/README.md), success exposes only the materialized final JSON value and child count in that consumer's wrapper. This engine supplies stable errors including `workflow script does not parse: <error>`, `invalid meta: <violations>`, `agent() requires a non-empty prompt string`, `agent() could not start a child: <error>`, `child agent run failed: <error>`, the [confinement error](../../sandbox/sandbox/README.md#model-experience), `workflow worker broke the engine protocol: <detail>`, and its exact `parallel()`, `pipeline()`, `phase()`, option, schema, and JSON-boundary validation messages. Intermediate child outputs are available to the script but not the parent model.
+Through [`arx-tool-workflow`](../tool-workflow/README.md), success exposes only the materialized final JSON value and child count in that consumer's wrapper. This engine supplies stable errors including `workflow script does not parse: <error>`, `invalid meta: <violations>`, `agent() requires a non-empty prompt string`, `agent() could not start a child: <error>`, `child agent run failed: <error>`, the [confinement error](../../sandbox/sandbox/README.md#model-experience), `workflow worker broke the engine protocol: <detail>`, `workflow worker failed: confined worker sent a message over <maxMessageBytes> bytes, the limit for one result, log entry, or request`, `workflow worker failed: confined worker <other violation>`, and its exact `parallel()`, `pipeline()`, `phase()`, option, schema, and JSON-boundary validation messages. Intermediate child outputs are available to the script but not the parent model.
 
 #### Token effect
 

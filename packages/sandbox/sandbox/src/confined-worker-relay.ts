@@ -1,5 +1,5 @@
 /**
- * Program that the confined child process of {@link startConfinedWorker} runs. Its main thread owns
+ * Program that the confined child process of `ConfinedWorker` runs. Its main thread owns
  * the protocol: it reads JSON lines from stdin, runs the requested entry in a worker thread, and
  * writes JSON lines to stdout. The first input line is the {@link RelayStart} value; every later line
  * is one message for the worker. The process exits when the worker exits or stdin ends, so it cannot
