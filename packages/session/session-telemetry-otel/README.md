@@ -49,6 +49,6 @@ None; this package neither assembles nor sends a provider request.
 
 ## Known Limitations and Deferred Work
 
-- **Upstream 0.x packages** — `@opentelemetry/sdk-logs` is stable, but the OTLP exporter packages still publish 0.x versions, whose minor releases can change the API. Those changes affect only this package; the seam contract does not change.
+- **Upstream 0.x packages** — `@opentelemetry/sdk-logs` is stable, but the OTLP exporter packages and `@opentelemetry/api-logs` still publish 0.x versions, whose minor releases can change the API. Those changes affect only this package; the seam contract does not change.
 - **Live-collector behavior belongs to the SDK exporter** — authentication, TLS, throttling, and other real OTLP deployment behavior follow the upstream SDK rather than a package-owned compatibility layer.
 - **Feedback-time snapshot** — `FEEDBACK_ONLY` retains no telemetry-owned copy before feedback. It reads and redacts the current canonical log when feedback is recorded; a crash before feedback uploads nothing, and policy changes before feedback affect what that replay exports.
