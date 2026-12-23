@@ -410,13 +410,26 @@ describe('BashRow terminal card', () => {
     expect(view.getByText('List files')).toBeTruthy()
   })
 
-  it('a non-terminal bash call (background start) renders the summary row alone', () => {
+  it('expands a background start to its command and acknowledgement, without error styling', () => {
     const view = render(<BashRow {...rowProps(settled({
-      callView: { card: 'generic', title: 'sleep 30', kind: 'execute' },
+      content: [{ type: 'text', text: 'Started background job bash-1' }],
+      callView: { card: 'generic', title: 'ls -la', kind: 'execute' },
       resultView: { card: 'generic' },
     }))} />)
     expect(view.getByText('List files')).toBeTruthy()
-    expect(view.queryByText(/a\.ts/)).toBeNull()
+    expect(view.queryByText(/"command": "ls -la"/)).toBeNull()
+
+    fireEvent.click(view.getByRole('button', { name: /List files/ }))
+
+    expect(view.getByText(/"command": "ls -la"/)).toBeTruthy()
+    expect(view.getByText('Started background job bash-1')).toBeTruthy()
+    expect(view.container.querySelector('[data-error]')).toBeNull()
+  })
+
+  it('a call with neither arguments nor result text has nothing to expand', () => {
+    const view = render(<BashRow {...rowProps(settled({
+      call: null, content: [], callView: { card: 'generic', title: 'ls -la', kind: 'execute' }, resultView: { card: 'generic' },
+    }))} />)
     expect(view.container.querySelector('[data-sample="bash"]')?.getAttribute('role')).toBeNull()
   })
 

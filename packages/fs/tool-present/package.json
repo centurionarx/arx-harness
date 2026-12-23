@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-present",
   "description": "Declare validated current files as durable session deliverables",
-  "version": "1.0.148",
+  "version": "1.0.149",
   "publishConfig": {
     "access": "public"
   },
