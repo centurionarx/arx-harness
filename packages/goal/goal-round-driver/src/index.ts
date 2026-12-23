@@ -38,7 +38,12 @@ interface RoundAttempt extends RoundIdentity {
 interface DriverState {
   readonly agent: Agent
   attempt: RoundAttempt | undefined
-  competingQueued: boolean
+  /**
+   * The round whose rejection ended the running activity. That activity had
+   * used the wake of every message that waits with the round, so the driver
+   * wakes them when the agent is idle.
+   */
+  rejectedRound: UserMessage | undefined
   needsCheckpoint: boolean
   /**
    * A goal pause or clear cancelled the running activity. Until the next idle
@@ -90,7 +95,7 @@ export function apply(ctx: Context): void {
     const state: DriverState = {
       agent,
       attempt: undefined,
-      competingQueued: false,
+      rejectedRound: undefined,
       needsCheckpoint: false,
       goalCancelledActivity: false,
       requested: false,
@@ -107,13 +112,14 @@ export function apply(ctx: Context): void {
     return ctx.goals.get(state.agent)
   }
 
-  /** Whether this exact lifecycle is quiescent with no competing prompt. */
+  /** Whether this exact lifecycle is quiescent. */
   function readyToDrive(state: DriverState): boolean {
     return ctx.fiber.state === FiberState.ACTIVE
+      // A stopping program closes agent wakes before it unloads this plugin.
+      && ctx.root.fiber.state !== FiberState.UNLOADING
       && !state.stopping
       && ctx.agents.get(state.agent.id) === state.agent
       && state.agent.status === 'idle'
-      && !state.competingQueued
   }
 
   /** Recheck every condition that an awaited checkpoint may have changed. */
@@ -153,10 +159,34 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /**
+   * Start the turn of a user message that a rejected round left waiting. A
+   * follow-up claims the head of the queue before it returns, so the round is
+   * queued only for its wake and then removed. A step claims all steered input
+   * together with the round, so the last steered input is sent again instead.
+   */
+  function wakeWaitingMessage(agent: Agent, round: UserMessage): void {
+    if (agent.inbox.nextTurn.length > 0) {
+      agent.followup(round)
+      agent.inbox.remove(round.id)
+      return
+    }
+    const last = agent.inbox.nextStep.at(-1)
+    if (last === undefined || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
+    agent.inbox.remove(last.id)
+    agent.steer(last)
+  }
+
   /** Process admitted work at quiescence, then reserve at most one next round. */
   async function drive(state: DriverState): Promise<void> {
-    const { agent } = state
+    const { agent, rejectedRound } = state
     if (!readyToDrive(state)) return
+
+    if (rejectedRound !== undefined) {
+      state.rejectedRound = undefined
+      wakeWaitingMessage(agent, rejectedRound)
+      if (!readyToDrive(state)) return
+    }
 
     if (state.needsCheckpoint) {
       state.needsCheckpoint = false
@@ -242,6 +272,10 @@ export function apply(ctx: Context): void {
     let run: Promise<void>
     try {
       run = ctx.agents.withoutInitiator(async () => {
+        // A wake publishes `running` before it returns. Sent while listeners
+        // still receive `idle`, it would reach the later ones first and leave
+        // them with `idle` for a running agent.
+        await Promise.resolve()
         while (state.requested && !state.stopping) {
           state.requested = false
           try {
@@ -282,7 +316,7 @@ export function apply(ctx: Context): void {
     ctx.on('agent/session-start', ({ agent }) => {
       const state = stateFor(agent)
       state.attempt = undefined
-      state.competingQueued = false
+      state.rejectedRound = undefined
       state.needsCheckpoint = false
       state.goalCancelledActivity = false
       discardUnownedRounds(agent)
@@ -290,12 +324,14 @@ export function apply(ctx: Context): void {
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
       if (status === 'idle') {
-        state.competingQueued = false
-        const attempt = state.attempt
+        const { attempt, goalCancelledActivity } = state
         const goal = currentGoal(state)
-        const goalCancelledActivity = state.goalCancelledActivity
         state.goalCancelledActivity = false
-        if (!goalCancelledActivity
+        if (state.rejectedRound !== undefined) {
+          // No one cancelled a newer round that waited behind the rejected one.
+          state.attempt = undefined
+          discardUnownedRounds(agent)
+        } else if (!goalCancelledActivity
           && (attempt?.phase === 'queued' || attempt?.phase === 'claimed' || attempt?.cancelled)
           && goal?.phase === 'active' && goal.activation === 'armed') {
           state.attempt = undefined
@@ -321,7 +357,6 @@ export function apply(ctx: Context): void {
       const state = stateFor(agent)
       const attempt = state.attempt
       if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) return
-      state.competingQueued = true
       if (attempt?.phase === 'queued') attempt.stale = true
     })
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
@@ -350,6 +385,8 @@ export function apply(ctx: Context): void {
           }
           return
         case 'turn/end':
+          // A stop that overtakes the rejection leaves the inbox parked.
+          if (event.data.reason.kind !== 'blocked') state.rejectedRound = undefined
           if (event.data.reason.kind === 'max-tokens') {
             disarm(state)
             return
@@ -401,6 +438,7 @@ export function apply(ctx: Context): void {
           state.attempt = undefined
         }
         restoreOtherClaimed(agent, messages, submitted.id)
+        state.rejectedRound = submitted
         requestDrive(state)
         return { kind: 'reject' }
       }
@@ -422,6 +460,7 @@ export function apply(ctx: Context): void {
       }
       if (decision.kind === 'reject') {
         state.attempt = undefined
+        state.rejectedRound = submitted
         const goal = currentGoal(state)
         if (goal !== undefined && goal.id === source.goalId && goal.revision === source.revision
           && goal.phase === 'active' && goal.activation === 'armed') {
@@ -442,6 +481,7 @@ export function apply(ctx: Context): void {
       if (!valid) {
         state.attempt = undefined
         restoreOtherClaimed(agent, decision.messages, submitted.id)
+        state.rejectedRound = submitted
         requestDrive(state)
         return { kind: 'reject' }
       }

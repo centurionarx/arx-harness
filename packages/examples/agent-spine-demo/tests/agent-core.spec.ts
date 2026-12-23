@@ -7,6 +7,7 @@ import Loader from '@arx-ai/cordis-plugin-loader'
 import { renderPrompt, TOOL_ORDER_REST } from '@arx-ai/arx-system-prompt'
 import * as agentCore from '../src/index.ts'
 import { agentEvents, type Agent } from '@arx-ai/arx-agent'
+import { foldGoal } from '@arx-ai/arx-goal'
 import { SessionId } from '@arx-ai/arx-session'
 import LocalBashExecutor from '@arx-ai/arx-bash-local'
 import LocalFileSystem from '@arx-ai/arx-fs-local'
@@ -205,6 +206,25 @@ describe('arx-agent-spine-demo bundle', () => {
     expect((await ctx.systemPrompt.assemble()).sections.find(section => section.name === 'tool:goal')?.text)
       .toContain('at least 5 consecutive goal rounds')
     await ctx.fiber.dispose()
+  })
+
+  it('stops while the goal driver settles its checkpoint', async () => {
+    // Each lap stops the program one microtask later, so that some lap stops it
+    // between the settled checkpoint and the first goal round.
+    for (let lead = 0; lead < 24; lead += 1) {
+      const ctx = await mount({
+        workspaceContext: false,
+        agents: [{ id: SessionId('stopped-goal'), provider: 'mock', model: 'mock' }],
+        goals: {},
+      })
+      const agent = ctx.agents.list()[0]
+      if (agent === undefined) throw new Error('stopped goal test has no live agent')
+      ctx.goals.create(agent, { objective: 'stop at the checkpoint' })
+      for (let turn = 0; turn < lead; turn += 1) await Promise.resolve()
+      await ctx.fiber.dispose()
+      expect(agent.status).toBe('idle')
+      expect(foldGoal(agent.session.events).goal?.phase).toBe('active')
+    }
   })
 
   it('accepts an explicit false goal composition without mounting it', async () => {
