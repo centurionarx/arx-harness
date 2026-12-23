@@ -824,7 +824,7 @@ export abstract class SettingsProvider extends Service {
     // namespace queue for every later caller.
     const run = previous.catch(() => undefined).then(async () => {
       if (this.isStopped()) {
-        throw new Error(`settings service was disposed before the queued "${ns}" ${verb} ran`)
+        throw new Error(`settings service was disposed before it ran the queued ${verb} of "${ns}"`)
       }
       if (this.registrations.get(ns) !== registration) {
         throw new Error(`settings namespace "${ns}" registration was disposed before the queued ${verb} ran`)
@@ -995,8 +995,8 @@ export abstract class SettingsProvider extends Service {
           kept: before !== undefined,
         })
         // `failingEntry` found the entry inside the candidate, so it is an object.
-        // The entry is set to a copy of the previous value: the published
-        // value is frozen, and a dict resolver writes into the object it resolves.
+        // The entry is set to a copy: the previous value is part of a published,
+        // frozen value, and a dict resolver writes into the object it resolves.
         candidate = applyPathOp(candidate as Record<string, unknown>, before === undefined
           ? { op: 'unset', path: entry }
           : { op: 'set', path: entry, value: structuredClone(before) })

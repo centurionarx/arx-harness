@@ -25,7 +25,7 @@ import { childEnv, spawnSubprocess } from './spawn.ts'
 import type { LocalSubprocessHandle, SpawnInternals } from './spawn.ts'
 import { createProcessInspector } from './process-inspector.ts'
 import type { ProcessInspector } from './process-inspector.ts'
-import { LocalTerminalHandle } from './terminal.ts'
+import { deliverOutputBeforeEnd, LocalTerminalHandle } from './terminal.ts'
 
 /**
  * Local subprocess service: detached process trees, Node-shaped stdio
@@ -173,6 +173,7 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     }
     const inspector = this.terminalInspector ?? createProcessInspector()
     const terminal = nodePty.spawn(file, [...spec.argv.slice(1)], options)
+    if (process.platform !== 'win32') deliverOutputBeforeEnd(terminal)
     const handle = new LocalTerminalHandle(terminal, inspector, spec.graceMs)
     this.terminals.add(handle)
     const release = async (): Promise<void> => {
