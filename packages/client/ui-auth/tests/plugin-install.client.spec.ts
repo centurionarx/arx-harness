@@ -629,6 +629,11 @@ describe('owner browser install', () => {
     t.answer('GET', '/user/projects/' + p + '/workspaces', { workspaces: [] })
     t.answer('GET', '/user/projects/' + p + '/sessions', { sessions: [] }); await settle()
     expect(t.handle.store.getSnapshot()).toMatchObject({ workspaces: [], busy: false, error: 'WORKSPACE_STOP_UNCONFIRMED' })
+    t.face.deleteWorkspace(w as never); await settle()
+    t.fail('DELETE', path, new AuthHttpError(503, 'AUTH_QUIESCENCE_FAILED')); await settle()
+    t.fail('GET', '/user/projects/' + p + '/workspaces', new AuthHttpError(500, 'BOOM'))
+    t.answer('GET', '/user/projects/' + p + '/sessions', { sessions: [] }); await settle()
+    expect(t.handle.store.getSnapshot()).toMatchObject({ busy: false, error: 'WORKSPACE_STOP_UNCONFIRMED' })
   })
 
   it.each([['ungroup', '/grouping'], ['deleteWorkspace', '']] as const)('applies %s to a workspace and reloads the project only while it is still selected', async (command, suffix) => {

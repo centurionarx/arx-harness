@@ -265,8 +265,11 @@ function installUser(ctx: Context, publicFace: () => PublicInjected, projectRunt
         }
         if (!same(epoch)) return
         actions.closeHistory()
-        await refreshProject(epoch)
-        if (unconfirmed) throw new AuthHttpError(503, 'WORKSPACE_STOP_UNCONFIRMED')
+        const refreshed = refreshProject(epoch)
+        if (!unconfirmed) { await refreshed; return }
+        // A failed refresh must not hide that the workspace is already deleted.
+        await Promise.allSettled([refreshed])
+        throw new AuthHttpError(503, 'WORKSPACE_STOP_UNCONFIRMED')
       }) },
     }
   }
