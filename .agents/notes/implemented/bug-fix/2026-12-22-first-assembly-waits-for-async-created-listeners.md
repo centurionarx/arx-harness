@@ -30,7 +30,7 @@ One shipped listener had this defect. `arx-file-reference-local` installs its pr
 
 ## Consequences
 
-- A listener that never settles holds every turn of its agent. Cancelling releases only the current turn; the next turn waits again, until the listener settles or the agent is disposed. No request is sent without the contribution. A listener that awaits its own agent's turn waits for itself in the same way.
+- A listener that never settles holds every turn of its agent. Cancelling releases only the current turn; the next turn waits again, until the listener settles or the agent is disposed. A listener that awaits its own agent's turn waits for itself in the same way.
 - The wait lies between the claim and `step/start`. A cancellation in that interval drops the claimed batch, as it already does during prompt assembly and `agent/pre-step`; a slow listener makes the interval longer.
 - A listener that starts a turn synchronously during the `agent/created` dispatch can assemble before later listeners ran, as before; `agent/session-start` remains the first supported point to drive the agent.
 - Unit tests in `arx-agent`, `arx-agent-loop`, and `arx-file-reference-local` pin the wait, the rejection, and the cancellation. The `async-created-tool` ACP snapshot pins the first request header of the assembled application with a tool installed after the prompt was claimed.
