@@ -1,10 +1,12 @@
 # `@arx-ai/arx-web-auth`
 
-The isolated project worker of the authenticated Web deployment, and the supervisor that starts it. One worker process serves one workspace of one user: it receives its assignment once from the supervisor, boots the arx composition with [`worker.patch.yml`](worker.patch.yml) over [`arx-base`](../base/README.md), and answers the [isolated runtime protocol](../../host/isolated-project-runtime/README.md) on the same socket. The supervisor is the program `arx-web-auth-supervisor` with systemd units in [`systemd/`](systemd), and a library (`@arx-ai/arx-web-auth/supervisor`) for other hosts. The [runnable example](../../../examples/web-auth-supervisor/README.md) composes control, the supervisor and worker processes without isolation.
+The authenticated Web deployment as three programs: [control](#control) with accounts, session history and the pages; the [supervisor](#supervisor), which starts and stops workers and holds the provider credentials; and one isolated worker for each open workspace of a user. The [systemd units](#systemd-units) run them on one Linux machine, and the [installation guide](../../../docs/cookbook/deploying-web-auth.md) gives the order of the steps. The [runnable example](../../../examples/web-auth-supervisor/README.md) composes the parts without isolation.
 
-The program isolates nothing itself; the [units](#systemd-units) do. Any other service manager must give the process its own system user, mounts, private network namespace and resource limits, and must bind the workspace volume at the same absolute path that control records as the session cwd. The agent's commands run as the same system user as the worker. Unless the service manager restricts process tracing or the command sandbox hides the worker, they can read its memory; see [Trust](#trust).
+A worker process serves one workspace of one user: it receives its assignment once from the supervisor, boots the arx composition with [`worker.patch.yml`](worker.patch.yml) over [`arx-base`](../base/README.md), and answers the [isolated runtime protocol](../../host/isolated-project-runtime/README.md) on the same socket. The supervisor and control are also libraries (`@arx-ai/arx-web-auth/supervisor`, `@arx-ai/arx-web-auth/control`) for other hosts.
 
-## Process interface
+The worker program isolates nothing itself; the [units](#systemd-units) do. Any other service manager must give the process its own system user, mounts, private network namespace and resource limits, and must bind the workspace volume at the same absolute path that control records as the session cwd. The agent's commands run as the same system user as the worker. Unless the service manager restricts process tracing or the command sandbox hides the worker, they can read its memory; see [Trust](#trust).
+
+## Worker process interface
 
 `arx-web-auth-worker` takes no arguments. It reads:
 
@@ -43,12 +45,33 @@ The deadlines depend on each other. `startTimeoutMs` bounds the start of a proce
 
 The configuration contains the provider credentials and control's credential. Only the supervisor's own system user may read it.
 
+## Control
+
+`arx-web-auth-control <configuration>` mounts [`control.cordis.yml`](control.cordis.yml): the [identity database](../../identity/web-identity-sqlite/README.md) and its [journal](../../identity/identity-authority-journal/README.md), [project storage](../../identity/project-storage/README.md), the session history, the [isolated runtime](../../host/isolated-project-runtime/README.md) that calls the supervisor, and three HTTP servers on loopback. It runs no agent and no command, and it has no provider credential.
+
+| Server | Serves |
+| --- | --- |
+| `user` | The pages and the API of the users. |
+| `admin` | The page of the administrator, under another host name. It has no project route, and a login of one site is not valid on the other. |
+| `historyPort` | The history route of the supervisor and nothing else. |
+
+The servers have no TLS. The HTTPS proxy of the operator must keep the `Host` header, forward WebSocket upgrades, not buffer responses, and connect from a different loopback address for each client, because control counts login attempts per peer address and trusts no forwarding header. [`nginx.conf`](systemd/nginx.conf) does this.
+
+With a second argument, the path of a file with a password, the program creates the journal, the database and the administrator account, and ends. The administrator must change this password at the first login. A repeated call leaves an existing administrator unchanged. A normal start never creates a journal or a database: it refuses to start when one is missing, because that means lost data. The journal is what stops an old backup of the database from reviving removed accounts.
+
+The configuration is one JSON object, [`controlConfigSchema`](src/control.ts). It contains the identity key, the credential for the supervisor and the mail key, so only control's own system user may read it. `RUNTIME_DIRECTORY` names a private directory, in memory where possible, into which the program writes these keys as files with mode 0600, because the providers accept only files.
+
+A restart of control ends every running turn, because the supervisor must restart with it. Logins and stored history remain. An open page then shows that it could not check the session, and works again after a reload.
+
 ## systemd units
 
 [`systemd/`](systemd) holds the units and the polkit rule of a Linux deployment with systemd 255 or later and cgroup v2. They are files to copy, not an installer, and nothing in the package enables them.
 
 | Unit | Purpose |
 | --- | --- |
+| `arx-control.service` | Control. It alone reads its configuration and writes accounts and history. |
+| `arx-control-initialize.service` | The first start of a deployment, with the administrator's first password. It never runs beside control. |
+| `arx-supervisor.service.d/control.conf` | Drop-in that stops and starts the supervisor together with control. |
 | `arx-supervisor.service` | The supervisor. It alone reads the configuration, through `LoadCredential`. A missed watchdog or a failure restarts it, and systemd stops every worker first. |
 | `arx-worker@<volume>.socket`, `.service` | One worker for one workspace volume. The supervisor starts the socket; the first connection starts the service. |
 | `arx-relay.socket` | The supervisor's relay socket, open to the group `arx-relay` alone. |
@@ -57,6 +80,7 @@ The configuration contains the provider credentials and control's credential. On
 | `arx-worker@.service.d/internet.conf` | Drop-in that gives the workers this socket. Without it, workers have no network. |
 | `arx-squid.service`, `squid.conf` | The [internet proxy](#internet-access) with the site list. |
 | `arxworkers.slice` | Contains the workers and nothing else. |
+| `nginx.conf` | HTTPS for the two sites, as a sample for the operator's proxy. |
 | `50-arx-supervisor.rules` | Lets the user `arx-supervisor` start and stop worker instances and no other unit. |
 
 A worker has a dynamic system user, no capabilities, a private network namespace without a route, its own volume at `/var/lib/arx/volumes/<volume>`, and no view of other volumes, of `/etc/arx` or of other users' processes. The volume lives in `/var/lib/arx-worker/<volume>` on the machine. Its home is private and new for every process. Memory, processes and CPU are limited; change the values with a drop-in.
@@ -68,16 +92,20 @@ The units expect these paths and accounts:
 - `/opt/arx/node/bin/node` and `/opt/arx/current/node_modules/@arx-ai/arx-web-auth` — Node and the installed package.
 - `/opt/arx/node/libexec/worker-node` — a copy of the same Node binary with mode 0711. The kernel then hides the worker's memory and environment from commands that run as the same user. A worker does not start when its user can read the file.
 - `/etc/arx/supervisor.json` — the configuration, readable by root alone.
-- the system user `arx-supervisor` and the system group `arx-relay`.
+- `/etc/arx/control.json` — the configuration of control, readable by root alone.
+- `/etc/arx/supervisor-ca.pem` — the certificate that control accepts for the supervisor, or its issuer.
+- the system users `arx-control` and `arx-supervisor` and the system group `arx-relay`.
 
-The configuration is one JSON object:
+Control keeps its data in `/var/lib/arx-control`, the journal in `/var/lib/arx-authority`, and an empty directory per workspace in `/var/lib/arx/volumes`.
+
+The configuration of the supervisor is one JSON object:
 
 - `listen` — `host` and `port` for control.
 - `tls` — `cert` and `key` of that address as PEM text.
 - `systemd` — `socketDirectory` is `/run/arx-worker`, `controlGroup` is `/sys/fs/cgroup/arxworkers.slice`, and `commandTimeoutMs` must exceed twice the `TimeoutStopSec` of the worker unit.
 - `supervisor` — [`supervisorConfigSchema`](src/supervisor.ts); `relaySocket` is `/run/arx-relay.sock` and `egressSocket` is `/run/arx-egress.sock`, the paths inside a worker. `egressSocket` belongs to the drop-in for [internet access](#internet-access): set both or neither.
 
-An invalid configuration ends the program before it starts or stops anything, and the message names the field without its value. To stop the deployment, stop `arx-supervisor.service` and `arx-relay.socket` together: a connection to the open relay socket starts the supervisor again.
+An invalid configuration ends the program before it starts or stops anything, and the message names the field without its value. To stop the deployment, stop `arx-control.service`, `arx-supervisor.service` and `arx-relay.socket` together: a connection to the open relay socket starts the supervisor again.
 
 ## Internet access
 
@@ -112,7 +140,7 @@ Treat everything the worker sends as written by the agent. Commands share its lo
 
 #### What the model sees
 
-The base composition with this persona and without the Web, subagent and workflow tools; commands, files and searches run in the assigned volume.
+The base composition with this persona, with the [guidance for clickable file names](../../client/ui-deliverables/README.md), and without the Web, subagent and workflow tools; commands, files and searches run in the assigned volume.
 
 ##### Persona
 
@@ -122,7 +150,7 @@ You are a coding agent powered by the {{model}} model. Your working directory is
 
 #### Token effect
 
-Fixed: one persona sentence, minus the schemas and the guidance of the tools that the worker does not mount.
+Fixed: one persona sentence and the file name guidance, minus the schemas and the guidance of the tools that the worker does not mount.
 
 #### KV Cache effect
 
@@ -131,6 +159,8 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 ## Known Limitations and Deferred Work
 
 - **The units are not exercised in CI** — tests cover the program, its `systemctl` calls and the polkit rule. The isolation itself needs a machine with systemd and is checked by hand.
+- **One machine** — the history server listens on loopback, so control and the supervisor run on the same machine.
+- **Files of a deleted workspace remain** — control removes its own records; the operator removes the directory in `/var/lib/arx-worker`.
 - **Volumes have no size limit** — one workspace can fill the file system that holds `/var/lib/arx-worker`. The operator sets a quota there.
 - **Model limits are not a spending limit** — they count requests, not tokens or money, and restart from zero with the supervisor. Do not open a deployment to unknown users until each of them has a spending limit.
 - **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.

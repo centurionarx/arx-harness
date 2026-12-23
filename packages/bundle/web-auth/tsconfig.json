@@ -36,6 +36,9 @@
       "path": "../../core/agent-default-model"
     },
     {
+      "path": "../../credentials/credentials"
+    },
+    {
       "path": "../../feedback/message-feedback"
     },
     {

@@ -1652,6 +1652,9 @@ importers:
       '@arx-ai/arx-api-gateway':
         specifier: workspace:^
         version: link:../../api/gateway
+      '@arx-ai/arx-api-remotes':
+        specifier: workspace:^
+        version: link:../../api/remotes
       '@arx-ai/arx-app-boot':
         specifier: workspace:^
         version: link:../../boot/app-boot
@@ -1661,12 +1664,114 @@ importers:
       '@arx-ai/arx-client-connection':
         specifier: workspace:^
         version: link:../../client/connection
+      '@arx-ai/arx-client-locale':
+        specifier: workspace:^
+        version: link:../../client/locale
+      '@arx-ai/arx-client-modules':
+        specifier: workspace:^
+        version: link:../../client/modules
+      '@arx-ai/arx-client-runtime':
+        specifier: workspace:^
+        version: link:../../client/runtime
+      '@arx-ai/arx-client-slots':
+        specifier: workspace:^
+        version: link:../../client/slots
+      '@arx-ai/arx-client-ui-attachment':
+        specifier: workspace:^
+        version: link:../../client/ui-attachment
+      '@arx-ai/arx-client-ui-auth':
+        specifier: workspace:^
+        version: link:../../client/ui-auth
+      '@arx-ai/arx-client-ui-brand-official':
+        specifier: workspace:^
+        version: link:../../client/ui-brand-official
+      '@arx-ai/arx-client-ui-commands':
+        specifier: workspace:^
+        version: link:../../client/ui-commands
+      '@arx-ai/arx-client-ui-conversation':
+        specifier: workspace:^
+        version: link:../../client/ui-conversation
+      '@arx-ai/arx-client-ui-deliverables':
+        specifier: workspace:^
+        version: link:../../client/ui-deliverables
+      '@arx-ai/arx-client-ui-file-preview':
+        specifier: workspace:^
+        version: link:../../client/ui-file-preview
+      '@arx-ai/arx-client-ui-goal':
+        specifier: workspace:^
+        version: link:../../client/ui-goal
+      '@arx-ai/arx-client-ui-input-trigger':
+        specifier: workspace:^
+        version: link:../../client/ui-input-trigger
+      '@arx-ai/arx-client-ui-jobs':
+        specifier: workspace:^
+        version: link:../../client/ui-jobs
+      '@arx-ai/arx-client-ui-layout':
+        specifier: workspace:^
+        version: link:../../client/ui-layout
+      '@arx-ai/arx-client-ui-message-feedback':
+        specifier: workspace:^
+        version: link:../../client/ui-message-feedback
+      '@arx-ai/arx-client-ui-model-selection':
+        specifier: workspace:^
+        version: link:../../client/ui-model-selection
+      '@arx-ai/arx-client-ui-plan':
+        specifier: workspace:^
+        version: link:../../client/ui-plan
+      '@arx-ai/arx-client-ui-reference':
+        specifier: workspace:^
+        version: link:../../client/ui-reference
+      '@arx-ai/arx-client-ui-renderer':
+        specifier: workspace:^
+        version: link:../../client/ui-renderer
+      '@arx-ai/arx-client-ui-settings':
+        specifier: workspace:^
+        version: link:../../client/ui-settings
+      '@arx-ai/arx-client-ui-sidebar':
+        specifier: workspace:^
+        version: link:../../client/ui-sidebar
+      '@arx-ai/arx-client-ui-skill':
+        specifier: workspace:^
+        version: link:../../client/ui-skill
+      '@arx-ai/arx-client-ui-theme':
+        specifier: workspace:^
+        version: link:../../client/ui-theme
+      '@arx-ai/arx-client-ui-tool':
+        specifier: workspace:^
+        version: link:../../client/ui-tool
+      '@arx-ai/arx-client-ui-trajectory':
+        specifier: workspace:^
+        version: link:../../client/ui-trajectory
+      '@arx-ai/arx-client-ui-turn-outline':
+        specifier: workspace:^
+        version: link:../../client/ui-turn-outline
+      '@arx-ai/arx-client-ui-user-questions':
+        specifier: workspace:^
+        version: link:../../client/ui-user-questions
+      '@arx-ai/arx-credentials':
+        specifier: workspace:^
+        version: link:../../credentials/credentials
+      '@arx-ai/arx-credentials-local':
+        specifier: workspace:^
+        version: link:../../credentials/credentials-local
       '@arx-ai/arx-file-preview':
         specifier: workspace:^
         version: link:../../fs/file-preview
       '@arx-ai/arx-file-reference-local':
         specifier: workspace:^
         version: link:../../context/file-reference-local
+      '@arx-ai/arx-host-frontend-static':
+        specifier: workspace:^
+        version: link:../../host/frontend-static
+      '@arx-ai/arx-host-web-identity-api':
+        specifier: workspace:^
+        version: link:../../host/web-identity-api
+      '@arx-ai/arx-host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
+      '@arx-ai/arx-identity-authority-journal':
+        specifier: workspace:^
+        version: link:../../identity/identity-authority-journal
       '@arx-ai/arx-isolated-project-runtime':
         specifier: workspace:^
         version: link:../../host/isolated-project-runtime
@@ -1676,6 +1781,12 @@ importers:
       '@arx-ai/arx-project-storage':
         specifier: workspace:^
         version: link:../../identity/project-storage
+      '@arx-ai/arx-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@arx-ai/arx-session-persistence-jsonl':
+        specifier: workspace:^
+        version: link:../../session/session-persistence-jsonl
       '@arx-ai/arx-session-reference':
         specifier: workspace:^
         version: link:../../context/session-reference
@@ -1694,9 +1805,24 @@ importers:
       '@arx-ai/arx-storage-json':
         specifier: workspace:^
         version: link:../../storage/storage-json
+      '@arx-ai/arx-system-prompt':
+        specifier: workspace:^
+        version: link:../../core/system-prompt
+      '@arx-ai/arx-typert-registry':
+        specifier: workspace:^
+        version: link:../../typert/registry
+      '@arx-ai/arx-web-frontend':
+        specifier: workspace:^
+        version: link:../../../apps/web
       '@arx-ai/arx-web-identity':
         specifier: workspace:^
         version: link:../../identity/web-identity
+      '@arx-ai/arx-web-identity-resend':
+        specifier: workspace:^
+        version: link:../../identity/web-identity-resend
+      '@arx-ai/arx-web-identity-sqlite':
+        specifier: workspace:^
+        version: link:../../identity/web-identity-sqlite
       '@arx-ai/arx-workspace':
         specifier: workspace:^
         version: link:../../workspace/workspace
@@ -1710,9 +1836,6 @@ importers:
       '@arx-ai/arx-loader-smoke':
         specifier: workspace:^
         version: link:../../test-support/loader-smoke
-      '@arx-ai/arx-session':
-        specifier: workspace:^
-        version: link:../../core/session
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
