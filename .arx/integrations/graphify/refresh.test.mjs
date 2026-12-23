@@ -20,7 +20,9 @@ function temporary(t) {
 }
 
 function launch(cwd, python, env = {}) {
-  const result = spawnSync(process.execPath, [entry], { cwd, env: { ...process.env, ARX_GRAPHIFY_PYTHON: python, ...env }, encoding: 'utf8', timeout: 10_000 });
+  // A pnpm bin shim, such as the one that starts run-gates, exports a NODE_PATH that resolves this checkout's
+  // dependencies from any directory. Without it, the child sees only what the temporary root holds.
+  const result = spawnSync(process.execPath, [entry], { cwd, env: { ...process.env, NODE_PATH: undefined, ARX_GRAPHIFY_PYTHON: python, ...env }, encoding: 'utf8', timeout: 10_000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   assert.equal(result.status, 1);
