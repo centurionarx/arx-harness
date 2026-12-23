@@ -1,4 +1,4 @@
-# Agent Note: Web goldens do not depend on the capture date
+# Agent Note: Web expected outputs do not depend on the capture date
 
 Status: implemented
 
