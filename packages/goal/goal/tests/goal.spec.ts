@@ -10,7 +10,7 @@ import GoalService, {
   decodeGoalChange,
   foldGoal,
 } from '@arx-ai/arx-goal'
-import type { GoalChangeMeta, GoalRef, GoalSnapshotChangeMeta } from '@arx-ai/arx-goal'
+import type { GoalChangeMeta, GoalRef, GoalSnapshotChangeMeta, GoalView } from '@arx-ai/arx-goal'
 
 interface StubAgent {
   agent: Agent
@@ -337,6 +337,53 @@ describe('GoalService mutations', () => {
     ctx.agents.announce(child.agent)
     const childGoal = ctx.goals.create(child.agent, { objective: 'owned child' })
     expect(ctx.goals.pause(child.agent, childGoal)).toMatchObject({ phase: 'paused' })
+    expect(childCancel).not.toHaveBeenCalled()
+  })
+
+  it('cancels the running turn of a runtime root only when a clear commits on an active goal', async () => {
+    const { ctx, agent } = await harness()
+    const cancels: unknown[][] = []
+    const live = agent as { status: Agent['status']; cancel: Agent['cancel'] }
+    live.cancel = (...args) => {
+      // The tombstone has already committed when the cancellation starts.
+      expect(ctx.goals.get(agent)).toBeUndefined()
+      cancels.push(args)
+    }
+    const clearNotices: (true | undefined)[] = []
+    ctx.on('goal/changed', ({ change }) => {
+      if (change.operation === 'clear') clearNotices.push(change.cancelsRunningTurn)
+    })
+
+    ctx.goals.clear(agent, ctx.goals.create(agent, { objective: 'idle root' }))
+    expect(cancels).toEqual([])
+
+    live.status = 'running'
+    const stops: ((goal: GoalView) => GoalView)[] = [
+      goal => ctx.goals.pauseKeepingTurn(agent, goal),
+      goal => ctx.goals.block(agent, goal, { code: 'test-blocker', message: 'Blocked for the test.' }),
+      goal => ctx.goals.complete(agent, goal),
+    ]
+    for (const stop of stops) {
+      ctx.goals.clear(agent, stop(ctx.goals.create(agent, { objective: 'already stopped' })))
+    }
+    expect(cancels).toEqual([])
+
+    const goal = ctx.goals.edit(agent, ctx.goals.create(agent, { objective: 'running root' }), { objective: 'edited' })
+    expect(() => ctx.goals.clear(agent, { id: goal.id, revision: 1 }))
+      .toThrow(expect.objectContaining({ code: 'GOAL_STALE_REVISION' }))
+    expect(cancels).toEqual([])
+    ctx.goals.clear(agent, goal)
+    expect(cancels).toEqual([[{ kind: 'user' }, { keepInbox: true }]])
+    // Idle clear, three stopped-phase clears, active clear: only the last announces a cancellation.
+    expect(clearNotices).toEqual([undefined, undefined, undefined, undefined, true])
+
+    const child = stubAgent(`goal-child-${Math.random()}`)
+    const childCancel = vi.fn()
+    Object.assign(child.agent, { status: 'running', cancel: childCancel })
+    ctx.agents.enter(child.agent, agent)
+    ctx.agents.announce(child.agent)
+    ctx.goals.clear(child.agent, ctx.goals.create(child.agent, { objective: 'owned child' }))
+    expect(ctx.goals.get(child.agent)).toBeUndefined()
     expect(childCancel).not.toHaveBeenCalled()
   })
 

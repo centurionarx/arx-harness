@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-client-ui-layout",
   "description": "Shell plugin: three-column AppFrame with drag handles, ctx.layout viewing-state service (navigation + panels)",
-  "version": "1.0.147",
+  "version": "1.0.152",
   "publishConfig": {
     "access": "public"
   },

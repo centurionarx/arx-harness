@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-host-directory-picker",
   "description": "Abstract workspace-directory picking seam (ctx.directoryPicker) for the arx Harness web GUI host",
-  "version": "1.0.147",
+  "version": "1.0.152",
   "publishConfig": {
     "access": "public"
   },

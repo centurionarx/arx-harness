@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as vm from 'node:vm'
-import { materializeFromRealm, MaterializeError, renderThrown } from '../src/realm.ts'
+import { materializeFromRealm, MaterializeError, renderFailure, renderThrown } from '../src/realm.ts'
 
 /** Evaluate an expression inside a fresh vm realm and hand back the raw realm value. */
 function inRealm(expression: string): unknown {
@@ -141,5 +141,64 @@ describe('renderThrown', () => {
   it('is total: a value whose accessors/toString throw renders as a fixed label', () => {
     expect(renderThrown({ get stack() { throw new Error('nope') } })).toBe('[unrenderable thrown value]')
     expect(renderThrown({ [Symbol.toPrimitive]() { throw new Error('nope') } })).toBe('[unrenderable thrown value]')
+  })
+})
+
+describe('renderFailure', () => {
+  /** Run a script body under the filename the engine gives workflow scripts and return what it throws. */
+  function thrownBy(body: string): unknown {
+    try {
+      new vm.Script(body, { filename: 'workflow:demo' }).runInNewContext()
+    } catch (error: unknown) {
+      return error
+    }
+    throw new Error('the script did not throw')
+  }
+
+  it('keeps the message and the script frames, and drops host frames', () => {
+    const thrown = thrownBy("function check() {\n  throw new TypeError('bad input')\n}\ncheck()")
+    expect(renderThrown(thrown)).toContain('realm.spec.ts')
+    expect(renderFailure(thrown)).toBe([
+      'TypeError: bad input',
+      '    at check (workflow:demo:2:9)',
+      '    at workflow:demo:4:1',
+    ].join('\n'))
+  })
+
+  it('keeps async and eval frames that name the script', () => {
+    const stack = [
+      'Error: late',
+      '    at async workflow:demo:3:1',
+      '    at async step (workflow:demo:5:2)',
+      '    at eval (eval at <anonymous> (workflow:demo:6:1), <anonymous>:1:7)',
+      '    at async Promise.all (index 0)',
+      '    at run (/srv/workflow:demo/engine.js:9:9)',
+    ].join('\n')
+    expect(renderFailure({ name: 'Error', message: 'late', stack })).toBe(stack.split('\n').slice(0, 4).join('\n'))
+  })
+
+  it('renders an error without script frames as its message alone', () => {
+    expect(renderFailure(new Error('host failure'))).toBe('Error: host failure')
+    expect(renderFailure({ message: 'no name' })).toBe('no name')
+    expect(renderFailure(new Error(''))).toBe('Error')
+  })
+
+  it('does not repeat a message line that looks like a script frame', () => {
+    const thrown = thrownBy("throw new Error('outer: inner\\n    at workflow:demo:9:9')")
+    expect(renderFailure(thrown)).toBe('Error: outer: inner\n    at workflow:demo:9:9\n    at workflow:demo:1:7')
+  })
+
+  it('uses the current message when the stack was captured with another one', () => {
+    expect(renderFailure({ name: 'Error', message: 'new', stack: 'Error: old\n    at workflow:demo:1:7' }))
+      .toBe('Error: new\n    at workflow:demo:1:7')
+  })
+
+  it('renders thrown values that are not errors, and never throws itself', () => {
+    expect(renderFailure('plain')).toBe('plain')
+    expect(renderFailure(42)).toBe('42')
+    expect(renderFailure(undefined)).toBe('undefined')
+    expect(renderFailure(null)).toBe('null')
+    expect(renderFailure({ code: 42 })).toBe('[object Object]')
+    expect(renderFailure({ get message() { throw new Error('nope') } })).toBe('[unrenderable thrown value]')
   })
 })
