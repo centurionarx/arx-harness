@@ -62,4 +62,5 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 - **Linux only** — the process needs an inherited listening descriptor and a Unix-domain relay socket.
 - **User settings do not persist** — no settings provider is mounted, so a saved default model lasts as long as the process.
 - **Local records last as long as `ARX_HOME`** — message feedback and other stored records live in the worker's own directory and are lost when the deployment removes it. Session history is in control and is not affected.
+- **A damaged `ARX_HOME` stops later workers of its workspace** — if a command replaces a link under `profiles/node_modules` with a directory, the next worker refuses to boot and names the path. The operator clears the directory, or the deployment gives each process a fresh one.
 - **`workspace.list` names one workspace** — the worker knows only its own; control merges the answers of a user's workers.
