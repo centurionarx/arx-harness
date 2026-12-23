@@ -77,6 +77,12 @@ The manager derives three internal residency conditions from Agent quiescence an
 
 The manager reserves the child identity, resolves the durable descriptor, calls `ctx.agents.create()` (or `ctx.agents.resume()` for cold resume) through a private activation-owner scope, installs the returned `AgentHandle` in the Activation, establishes any continuable-parent ownership, and then submits the prompt. Cold resume never dispatches through a provider because the persisted Session already holds the initial prefix and the folded descriptor is the whole reconstruction input.
 
+### Live-child limit
+
+The config field `maxLiveContinuablesPerRoot` (a positive safe integer, default 10) limits how many continuable children may be live at once below one root agent. The root is the topmost live agent in the caller's lineage. Each child records its root at admission and its own children inherit it, so children started by other subagents share the root's limit even after a one-shot subagent between them has finished. Separate root sessions, including an ordinary fork and its source, do not share a limit. A child counts from admission until its disposal settles, including while it only waits for its own children. The manager checks the limit in the same synchronous step that registers the materialization, so concurrent starts cannot exceed it.
+
+At the limit, `startContinuable()` and a `followup()` that would cold-resume a stored child reject with `SubagentError` code `LIVE_LIMIT`. Nothing is queued, no child is created or resumed, and live children are not touched. A `followup()` to a live child is always admitted, because it adds no child. The [live-limit Agent Note](../../../.agents/notes/implemented/feature/2026-12-22-live-continuable-subagent-limit.md) owns the default and the rejected alternatives.
+
 ### Settlement delivery
 
 When a resident Activation settles, the manager tells the child's durable direct parent, in the parent's own turn stream, that the child produced everything it is going to. Delivery is unconditional for every child whose id a caller actually received: it does not consider whether the child called `report`, because the endings that most need an account — a token ceiling, a model failure, cancellation, teardown — are exactly the ones where the child never got to choose. A materialization rolled back before its first accepted message stays silent, since that caller was told the child was not established. The message carries the epoch's stop reason, its final assistant content when it produced any, and durable provenance `{ kind: 'subagent-settled', form: 'notice', senderSessionId: <child-id> }` — a different source kind from a child-authored `subagent-report`, so a transcript never credits the child with words the runtime wrote.
@@ -123,6 +129,26 @@ One notice per settled Activation in the parent's request, sized by the child's 
 
 Append-only in the parent: the notice follows its reusable request prefix. Reaching an idle parent starts one independent model request; reaching a busy one does not.
 
+### Live-limit refusal
+
+#### What the model sees
+
+At the live-child limit, the delegation tool's result is the error below. For a refused `send_message`, `no subagent was started` reads `the message was not delivered to subagent "<child-id>"`.
+
+##### The live-limit refusal
+
+```markdown
+Error: background subagent limit reached (limit: 10, counting every live background subagent in this session, including those started by other subagents); no subagent was started, and the live subagents keep working. Do the work yourself, or retry after one of them finishes
+```
+
+#### Token effect
+
+One short tool result per refused call; nothing while the limit is not reached.
+
+#### KV Cache effect
+
+Append-only: the refusal is an ordinary tool result after the reusable request prefix.
+
 ### Child delegation-scope statement
 
 #### What the model sees
@@ -149,6 +175,8 @@ Prefix-stable within a child: the statement never changes during the child's lif
 - **No host-user continuation** — `followup()` requires the exact live direct parent. Only `interrupt()` accepts a durable parent-address user authority, because stopping a turn is idempotent and delivers no content; a future host adapter needs a concrete authenticated interaction before the seam gains a user delivery capability.
 - **Continuation messages never steer** — parent-to-child continuation messages enqueue later child turns. Child-to-parent reports are independent next-step input and may extend the parent's open turn.
 - **Wake gap during cancellation convergence** — a waking follow-up accepted after the interrupt signal is issued but before the active driver becomes idle remains queued until another waking send. Issue #1838 owns the agent-loop wake latch, which also affects ordinary session cancellation.
+- **The live-child limit covers continuable children only** — foreground delegations are bounded by the agent loop's `maxParallelToolCalls`, one-shot background delegations by the job registry's per-owner limit, and workflow agents by the workflow engine's own limit.
+- **An interrupted child with queued messages keeps its place** — its Activation stays live until a later message resumes the queue, so it counts against the live-child limit until then.
 - **Process-local residency** — the Activation inbox and ownership graph do not coordinate two harness processes; concurrent access to one persistence store still requires a durable mailbox and cross-process lease protocol.
 - **No replay of accepted-but-unlogged messages** — only messages written to the child Session log are reconstructable with the source that supplied them. A crash may lose an accepted initial prompt or follow-up that never reached the log; a later authorized message can cold-resume the child, but the lost message is not replayed automatically.
 - **No durable report mailbox** — reports require a live direct parent and provide acceptance identity rather than exactly-once delivery or a read receipt.

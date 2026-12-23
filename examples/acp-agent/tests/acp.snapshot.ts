@@ -64,6 +64,9 @@ const SUBAGENT_LIST_AGENTS_CONFIG = fileURLToPath(
 const SUBAGENT_DURABILITY_FAILURE_CONFIG = fileURLToPath(
   new URL('../subagent-durability-failure.cordis.yml', import.meta.url),
 )
+const SUBAGENT_LIVE_LIMIT_CONFIG = fileURLToPath(
+  new URL('../subagent-live-limit.cordis.yml', import.meta.url),
+)
 const SUBAGENT_CONTINUABLE_INHERITANCE_CONFIG = fileURLToPath(
   new URL('../subagent-continuable-inheritance.cordis.yml', import.meta.url),
 )
@@ -597,6 +600,18 @@ const SCENARIOS: Scenario[] = [
     pinsChildToolSchemas: [1],
     pinsChildSystemPrompts: [1],
     configPath: SUBAGENT_DURABILITY_FAILURE_CONFIG,
+  },
+  // Authored live-limit transcript: with one place per root, the second
+  // background start is refused with an actionable error while the first child
+  // keeps running and later delivers its settlement notice.
+  {
+    name: 'subagent-live-limit',
+    hasModelTurn: true,
+    recorded: false,
+    overridden: true,
+    pinsChildToolSchemas: [1],
+    pinsChildSystemPrompts: [1],
+    configPath: SUBAGENT_LIVE_LIMIT_CONFIG,
   },
   // Authored policy-inheritance transcript: the root session is switched to
   // read-only at creation (the UI Access switch equivalent), and the

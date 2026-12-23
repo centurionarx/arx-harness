@@ -12,8 +12,6 @@ export interface MockServer {
   readonly finishedResponses: number
   /** Responses that emitted `close`, after finishing or when their connection closed. */
   readonly closedResponses: number
-  /** Connections the server accepted that are still open. */
-  readonly openConnections: number
   /** Resolves when the first accepted connection closes, whether or not a request on it reached the handler. */
   connectionClosed: Promise<void>
 }
@@ -47,7 +45,6 @@ export async function mockServer(script: {
   let startedResponses = 0
   let finishedResponses = 0
   let closedResponses = 0
-  let openConnections = 0
   const connectionClosed = Promise.withResolvers<undefined>()
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     startedResponses += 1
@@ -78,11 +75,7 @@ export async function mockServer(script: {
     })
   })
   server.on('connection', (socket) => {
-    openConnections += 1
-    socket.on('close', () => {
-      openConnections -= 1
-      connectionClosed.resolve(undefined)
-    })
+    socket.on('close', () => { connectionClosed.resolve(undefined) })
   })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -97,6 +90,5 @@ export async function mockServer(script: {
     get startedResponses() { return startedResponses },
     get finishedResponses() { return finishedResponses },
     get closedResponses() { return closedResponses },
-    get openConnections() { return openConnections },
   }
 }

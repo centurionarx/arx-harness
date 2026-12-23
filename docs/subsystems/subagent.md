@@ -123,6 +123,8 @@ persisted Session
 
 `SubagentRuntime.startContinuable()` reserves the stable child id, snapshots the versioned `subagent/descriptor` payload, asks the named provider for its detached `ContinuableCreateSpec`, creates the child Agent through a private activation-owner scope, establishes any continuable-parent ownership, and submits the initial prompt. It resolves with `{ childId, messageId }` when inbox acceptance yields the message id — without waiting for the turn to start or for the message to enter the Session log. Every failure before that acceptance rejects with neither id, disposing any created handle and rolling back the Activation and parent ownership.
 
+One root agent may have at most `maxLiveContinuablesPerRoot` live continuable children, counting every nesting level. At that limit, a start or a cold resume rejects with `LIVE_LIMIT` before a child exists ([live-child limit](../../packages/subagent/subagent/README.md#live-child-limit)).
+
 `SubagentRuntime.followup()` is the sole continuation-message operation, and routing depends only on Activation residency:
 
 | Activation state | `followup` |
