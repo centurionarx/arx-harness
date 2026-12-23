@@ -234,6 +234,12 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([expect.objectContaining({ name: 'RangeError', message: 'm'.repeat(16_384), stack: 's'.repeat(16_384) })])
   })
 
+  it('reports an error whose name is not text', async () => {
+    const { errors, exit } = start('throw Object.assign(new Error("real cause"), { name: 5 })')
+    await exit
+    expect(errors).toEqual([expect.objectContaining({ name: '5', message: 'real cause' })])
+  })
+
   it('stops the worker when a listener throws, instead of ending this process', async () => {
     const { worker, errors, exit } = start('parentPort.postMessage(1); parentPort.on("message", () => {})')
     const cause = new RangeError('listener')

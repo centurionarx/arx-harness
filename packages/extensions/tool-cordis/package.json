@@ -36,22 +36,28 @@
     "@arx-ai/arx-cordis-host-runner": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/arx-llm": "workspace:^",
+    "@arx-ai/arx-sandbox": "workspace:^",
+    "@arx-ai/arx-sandbox-policy": "workspace:^",
     "@arx-ai/arx-scope": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-system-prompt": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
+    "@arx-ai/arx-user-approval": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   },
   "devDependencies": {
-    "@arx-ai/cordis-plugin-loader": "workspace:^",
     "@arx-ai/arx-agent": "workspace:^",
     "@arx-ai/arx-cordis-host-runner": "workspace:^",
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/arx-llm": "workspace:^",
+    "@arx-ai/arx-sandbox": "workspace:^",
+    "@arx-ai/arx-sandbox-policy": "workspace:^",
     "@arx-ai/arx-scope": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-system-prompt": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
-    "@arx-ai/cordis": "workspace:^"
+    "@arx-ai/arx-user-approval": "workspace:^",
+    "@arx-ai/cordis": "workspace:^",
+    "@arx-ai/cordis-plugin-loader": "workspace:^"
   }
 }

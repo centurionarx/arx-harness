@@ -243,6 +243,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    * @param packageId - Immutable Package version to activate.
    * @param mode - Whether to run the current version or switch versions.
    * @param signal - Tool-call cancellation signal while the activation request is being created.
+   * @param approved - Whether the user already approved this activation, so that its Client code needs no second approval.
    * @returns The successful activation identity or an actionable refusal.
    */
   async run(
@@ -251,6 +252,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     packageId: CordisDynamicPackageId,
     mode: CordisDynamicRunMode,
     signal?: AbortSignal,
+    approved?: boolean,
   ): Promise<DynamicCordisRunResponse> {
     const plan = this.resolvePlan(agent, pluginId, packageId, mode)
     if (!plan.ok) return plan.response
@@ -275,7 +277,8 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     }
 
     const requestId = ApprovalRequestId(this.registry.mintApprovalRequestId())
-    const requiresApproval = !plan.plugin.clientVersionUpdatesApproved
+    const requiresApproval = approved !== true
+      && !plan.plugin.clientVersionUpdatesApproved
       && !plan.plugin.approvedClientPackages.has(packageId)
     attempt.approvalRequestId = requestId
     attempt.requiresApproval = requiresApproval

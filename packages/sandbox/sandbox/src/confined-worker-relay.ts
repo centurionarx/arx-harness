@@ -149,8 +149,9 @@ function start({ entry, workerData, resourceLimits, captureOutput, busyReportMs 
   }
   worker.on('message', (message: unknown) => { forward(worker, { message }) })
   worker.on('error', (thrown: unknown) => {
-    const { message, name, stack } = thrown instanceof Error ? thrown : new Error(String(thrown))
-    forward(worker, { error: message, name, stack: stack ?? message })
+    const error: { message: string; name: unknown; stack?: string } = thrown instanceof Error ? thrown : new Error(String(thrown))
+    const { message, name, stack } = error
+    forward(worker, { error: message, name: String(name), stack: stack ?? message })
   })
   worker.on('exit', (code) => {
     exitCode = code
