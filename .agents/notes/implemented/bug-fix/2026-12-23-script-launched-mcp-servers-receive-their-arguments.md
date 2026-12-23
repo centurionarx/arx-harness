@@ -4,11 +4,11 @@ Status: implemented
 
 ## Problem
 
-[`arx-mcp-client`](../../../../packages/mcp/mcp-client/README.md) starts a stdio server through the MCP SDK, which spawns it with `cross-spawn`. On Windows many servers start through a `.cmd` file, `npx` among them. `cross-spawn` 7.0.6 did not quote every argument for such a file, so some arguments with quotation marks reached the server altered. No test started a server through a script.
+[`arx-mcp-client`](../../../../packages/mcp/mcp-client/README.md) starts a stdio server through the MCP SDK, which spawns it with `cross-spawn`. On Windows many servers start through a `.cmd` file, `npx` among them. `cross-spawn` 7.0.6 did not escape quotation marks inside an argument correctly for such a file, so some of those arguments reached the server altered. No test checked the arguments that a script-launched server receives.
 
 ## Decision
 
-- `pnpm-lock.yaml` resolves every `cross-spawn` consumer to 7.1.2, which quotes the command and the arguments of batch files. The MCP SDK already accepts the version, so no manifest or override changes. An npm installation resolves the newest accepted version by itself; the lockfile decides the version in this workspace and in the bundled Python runtime.
+- `pnpm-lock.yaml` resolves every `cross-spawn` consumer to 7.1.2, which escapes the command and the arguments of batch files by their own rules. The MCP SDK already accepts the version, so no manifest or override changes. An npm installation resolves the newest accepted version by itself; the lockfile decides the version in this workspace and in the bundled Python runtime.
 - [`stdio-arguments.spec.ts`](../../../../packages/mcp/mcp-client/tests/stdio-arguments.spec.ts) starts a real process through a `.cmd` file on Windows and a shell script elsewhere, and compares the arguments it receives. The native Windows CI job runs the Windows half.
 - The README states two rules that 7.1.2 applies on Windows: `command` names one program without arguments, and a batch file rejects an argument that contains a line break.
 
