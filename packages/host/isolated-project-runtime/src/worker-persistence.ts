@@ -29,6 +29,10 @@ export interface WorkerPersistenceConfig {
   workspaceId: string
   /** Operator-assigned worker mount path, never supplied by browser RPC. */
   volumePath: string
+  /**
+   * Permit an HTTP control origin on a loopback host. Only for a disposable test fixture, or for a worker whose
+   * private network namespace contains only its own processes.
+   */
   fixtureLoopback?: boolean
   requestTimeoutMs: number
   maxResponseBytes: number

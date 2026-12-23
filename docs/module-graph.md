@@ -119,6 +119,7 @@ flowchart TD
     pkg_base["base"]
     pkg_headless["headless"]
     pkg_web_app["web-app"]
+    pkg_web_auth["web-auth"]
   end
   subgraph group_client["packages/client"]
     pkg_client_connection["client-connection"]
@@ -382,6 +383,7 @@ flowchart TD
   pkg_scope --> pkg_invariants
   pkg_cmdline --> pkg_invariants
   pkg_base --> pkg_invariants
+  pkg_web_auth --> pkg_invariants
   pkg_client_slots --> pkg_invariants
   pkg_client_ui_primitives --> pkg_invariants
   pkg_client_ui_slots --> pkg_invariants
@@ -1699,6 +1701,7 @@ flowchart TD
 | [`scope`](../packages/core/scope) | `core` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`cmdline`](../packages/boot/cmdline) | `boot` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`base`](../packages/bundle/base) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
+| [`web-auth`](../packages/bundle/web-auth) | `bundle` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`client-slots`](../packages/client/slots) | `client` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`client-ui-primitives`](../packages/client/ui-primitives) | `client` | [`invariants`](../packages/runtime-diagnostics/invariants) |
 | [`client-ui-slots`](../packages/client/ui-slots) | `client` | [`invariants`](../packages/runtime-diagnostics/invariants) |

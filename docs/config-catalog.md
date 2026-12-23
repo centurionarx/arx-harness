@@ -445,7 +445,7 @@ export interface ConnectionConfig {
 }
 ```
 
-Source: [`packages/client/connection/src/index.ts:53`](../packages/client/connection/src/index.ts)
+Source: [`packages/client/connection/src/index.ts:56`](../packages/client/connection/src/index.ts)
 
 <a id="arx-aiarx-client-hmr"></a>
 
@@ -1923,6 +1923,12 @@ export interface Config {
   appendBytes: number
   /** SQLite write reservation wait in milliseconds. */
   busyTimeoutMs: number
+  /**
+   * Most live workspaces one user may own across all projects. Creation beyond it is refused; lowering it
+   * keeps existing workspaces. An open page keeps one worker per workspace running, so the supervisor's
+   * machine limit must cover this value for every concurrently active user.
+   */
+  maxWorkspacesPerUser: number
 }
 ```
 
@@ -4095,3 +4101,4 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@arx-ai/arx-typert-generator` ([`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts))
 - `@arx-ai/arx-typert-protocol` ([`packages/typert/protocol/src/index.ts`](../packages/typert/protocol/src/index.ts))
 - `@arx-ai/arx-typert-registry` ([`packages/typert/registry/src/index.ts`](../packages/typert/registry/src/index.ts))
+- `@arx-ai/arx-web-auth` ([`packages/bundle/web-auth/src/index.ts`](../packages/bundle/web-auth/src/index.ts))

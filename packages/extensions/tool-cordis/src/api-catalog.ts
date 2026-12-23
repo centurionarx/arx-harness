@@ -1547,9 +1547,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async createWorkspace(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary>',
-        description: 'Create an owned workspace volume with an opaque server id.',
+        description: 'Create an owned workspace volume with an opaque server id. Creations of one user apply one at a time, so concurrent requests cannot exceed `maxWorkspacesPerUser`; workspaces removed from grouping still count.',
         parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'projectId', description: 'Owned project.' }, { name: 'name', description: 'Display name, never a host path.' }],
         returns: 'User-safe workspace metadata.',
+        throws: ['WebIdentityError `WORKSPACE_LIMIT` (409) when the user already owns the configured maximum.'],
       },
       {
         signature: 'async workspaces(authority: RequestAuthority, projectId: ProjectId, cursor?: string): Promise<WorkspacesPage>',
@@ -3195,6 +3196,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Render one index.html body: the structured injection table first, then the raw `tapIndex` transforms over the result.',
         parameters: [{ name: 'html', description: 'the raw index.html body.' }],
         returns: 'the transformed body.',
+      },
+    ],
+  },
+  {
+    key: 'workerAssignment',
+    summary: 'Values that `worker.patch.yml` reads from `ctx.workerAssignment`.',
+    description: 'Values that `worker.patch.yml` reads from `ctx.workerAssignment`.',
+    methods: [
+      {
+        signature: 'providers: Record<string, Record<string, unknown>>',
+        description: 'Profiles whose endpoint is the relay and whose credential is the relay token.',
+        parameters: [],
       },
     ],
   },

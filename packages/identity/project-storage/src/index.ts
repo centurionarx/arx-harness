@@ -36,6 +36,12 @@ export interface Config {
   appendBytes: number
   /** SQLite write reservation wait in milliseconds. */
   busyTimeoutMs: number
+  /**
+   * Most live workspaces one user may own across all projects. Creation beyond it is refused; lowering it
+   * keeps existing workspaces. An open page keeps one worker per workspace running, so the supervisor's
+   * machine limit must cover this value for every concurrently active user.
+   */
+  maxWorkspacesPerUser: number
 }
 
 export type { StoredSessionSummary, HistoryCommit, HistoryPage, HistoryArtifactPage,
@@ -77,8 +83,15 @@ function contained(parent: string, child: string): boolean {
   const path = relative(parent, child)
   return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`))
 }
-function scopeKey(scope: OwnerScope): string {
-  return createHash('sha256').update(JSON.stringify([scope.userId, scope.projectId, scope.workspaceId])).digest('hex')
+/**
+ * Name of the directory under `volumeRoot` that holds one workspace's files. A supervisor derives the same name
+ * from the scope to select the mount. The name is 30 lowercase hexadecimal characters (120 bits), so that it fits
+ * a Linux user name, which holds at most 31, with a one-letter prefix.
+ * @param scope - Complete ownership identity of the workspace.
+ * @returns The directory name, without any path separator.
+ */
+export function workspaceVolumeName(scope: OwnerScope): string {
+  return createHash('sha256').update(JSON.stringify([scope.userId, scope.projectId, scope.workspaceId])).digest('hex').slice(0, 30)
 }
 async function privateDirectory(path: string): Promise<void> {
   try {
@@ -118,10 +131,11 @@ export class ProjectStorage extends Service {
     historyPageBytes: z.number().step(1).min(1).max(128 * 1024).required(),
     appendBytes: z.number().step(1).min(1).required(),
     busyTimeoutMs: z.number().step(1).min(0).max(2_147_483_647).required(),
+    maxWorkspacesPerUser: z.number().step(1).min(1).required(),
   })
   private db: DatabaseSync | undefined
   private readonly tails = new Map<SessionId, Promise<unknown>>()
-  private readonly orderTails = new Map<string, Promise<unknown>>()
+  private readonly userTails = new Map<string, Promise<unknown>>()
   private closed = false
   private readonly indexPath: string
   private readonly logRoot: string
@@ -239,15 +253,48 @@ export class ProjectStorage extends Service {
     return result
   }
 
+  /** Run `action` after every earlier queued action of the same user has settled. */
+  private async forUser<T>(user: string, action: () => Promise<T>): Promise<T> {
+    const task = (this.userTails.get(user) ?? Promise.resolve()).then(action, action)
+    this.userTails.set(user, task)
+    try { return await task }
+    finally { if (this.userTails.get(user) === task) this.userTails.delete(user) }
+  }
+
+  /** Keep the workspaces the authority still owns; deleted ones stay in the index and are dropped here. */
+  private async owned(authority: RequestAuthority, ids: readonly WorkspaceId[]): Promise<WorkspaceId[]> {
+    const live: WorkspaceId[] = []
+    for (const workspaceId of ids) {
+      try {
+        await this.scope(authority, { kind: 'workspace', workspaceId })
+        live.push(workspaceId)
+      } catch (error) {
+        if (!(error instanceof WebIdentityError) || error.status !== 403) throw error
+      }
+    }
+    return live
+  }
+
   /**
-   * Create an owned workspace volume with an opaque server id.
+   * Create an owned workspace volume with an opaque server id. Creations of one user apply one at a time, so
+   * concurrent requests cannot exceed `maxWorkspacesPerUser`; workspaces removed from grouping still count.
    * @param authority - Issued USER authority.
    * @param projectId - Owned project.
    * @param name - Display name, never a host path.
    * @returns User-safe workspace metadata.
+   * @throws WebIdentityError `WORKSPACE_LIMIT` (409) when the user already owns the configured maximum.
    */
   async createWorkspace(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary> {
-    await this.ctx.webIdentity.authorizeOwner(authority, { kind: 'project', projectId }, ModuleId('storage'))
+    const { userId } = await this.ctx.webIdentity.authorizeOwner(authority, { kind: 'project', projectId }, ModuleId('storage'))
+    return await this.forUser(userId, () => this.createWorkspaceNow(authority, projectId, name))
+  }
+
+  private async createWorkspaceNow(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary> {
+    const existing = this.database().prepare('SELECT workspace FROM workspaces WHERE user=?').all(authority.principal.userId)
+      .map(value => String(value.workspace) as WorkspaceId)
+    if ((await this.owned(authority, existing)).length >= this.config.maxWorkspacesPerUser) {
+      throw new WebIdentityError('WORKSPACE_LIMIT', 409, 'Workspace limit reached')
+    }
     const scope = await this.ctx.webIdentity.createWorkspace(authority, projectId)
     await this.provision(authority, scope.workspaceId)
     const createdAt = Date.now()
@@ -294,17 +341,8 @@ export class ProjectStorage extends Service {
     const rank = (id: string): number => { const index = saved.indexOf(id); return index === -1 ? saved.length : index }
     const ids = this.database().prepare('SELECT workspace FROM workspaces WHERE user=? AND grouped=1 ORDER BY rowid').all(user)
       .map(value => String(value.workspace) as WorkspaceId)
-    const order: WorkspaceId[] = []
-    for (const workspaceId of ids.map((id, index) => ({ id, index })).sort((a, b) => rank(a.id) - rank(b.id) || a.index - b.index)
-      .map(entry => entry.id)) {
-      try {
-        await this.scope(authority, { kind: 'workspace', workspaceId })
-        order.push(workspaceId)
-      } catch (error) {
-        if (!(error instanceof WebIdentityError) || error.status !== 403) throw error
-      }
-    }
-    return order
+    return await this.owned(authority, ids.map((id, index) => ({ id, index }))
+      .sort((a, b) => rank(a.id) - rank(b.id) || a.index - b.index).map(entry => entry.id))
   }
 
   /**
@@ -316,12 +354,7 @@ export class ProjectStorage extends Service {
    * @returns The complete stored display order.
    */
   async moveWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId): Promise<WorkspaceId[]> {
-    const user = authority.principal.userId
-    const task = (this.orderTails.get(user) ?? Promise.resolve()).catch(() => {})
-      .then(() => this.moveWorkspaceNow(authority, workspaceId, beforeWorkspaceId))
-    this.orderTails.set(user, task)
-    try { return await task }
-    finally { if (this.orderTails.get(user) === task) this.orderTails.delete(user) }
+    return await this.forUser(authority.principal.userId, () => this.moveWorkspaceNow(authority, workspaceId, beforeWorkspaceId))
   }
 
   private async moveWorkspaceNow(authority: RequestAuthority, workspaceId: WorkspaceId,
@@ -398,7 +431,7 @@ export class ProjectStorage extends Service {
     volumePath: string }> {
     const scope = await this.scope(authority, { kind: 'workspace', workspaceId }, 'storage')
     signal?.throwIfAborted()
-    const volumePath = resolve(this.volumeRoot, scopeKey(scope))
+    const volumePath = resolve(this.volumeRoot, workspaceVolumeName(scope))
     await privateDirectory(volumePath)
     await this.ctx.webIdentity.revalidate(authority)
     signal?.throwIfAborted()
@@ -573,7 +606,7 @@ export class ProjectStorage extends Service {
     return this.exclusive(id, async () => {
       const scope = await this.scope(authority, { kind: 'session', sessionId: id })
       const stored = await this.ctx.sessionPersistence.load(id)
-      const volumePath = resolve(this.volumeRoot, scopeKey(scope))
+      const volumePath = resolve(this.volumeRoot, workspaceVolumeName(scope))
       const location = this.ctx.sessionPersistence.locate(stored.meta)
       if (stored.meta.cwd !== volumePath || location?.kind !== 'jsonl' || !contained(this.logRoot, location.path)) {
         deny('History mapping differs')
@@ -804,7 +837,7 @@ export class ProjectStorage extends Service {
         throw error
       }
       if (artifact === undefined) throw new WebIdentityError('HISTORY_UNAVAILABLE', 404, 'History unavailable')
-      if (artifact.meta.cwd !== resolve(this.volumeRoot, scopeKey(indexed.scope))) deny('History mapping differs')
+      if (artifact.meta.cwd !== resolve(this.volumeRoot, workspaceVolumeName(indexed.scope))) deny('History mapping differs')
       const source = Buffer.from(artifact.content)
       let end = source.length
       let result: HistoryArtifactPage

@@ -6,7 +6,7 @@ The adapter carries existing ApiProxy requests and event frames to an operator-c
 
 ## Configuration
 
-`endpoint` is a credential-free HTTPS origin, configured together with `credentialRef`. The adapter resolves only that reference through the existing credential provider for each operation. Browser cookies, bearer credentials and Origin headers are excluded from worker requests. `fixtureLoopback` permits HTTP only for an explicitly configured disposable loopback fixture.
+`endpoint` is a credential-free HTTPS origin, configured together with `credentialRef`. The adapter resolves only that reference through the existing credential provider for each operation. Browser cookies, bearer credentials and Origin headers are excluded from worker requests. `fixtureLoopback` permits HTTP to a loopback host. On this adapter it is only for a disposable test fixture. On the worker's history provider (`./worker`) it is also for a worker whose private network namespace contains only its own processes and whose loopback port forwards to the supervisor's Unix socket, as [`arx-web-auth`](../../bundle/web-auth/README.md) does; on a shared network namespace another process could take the port and receive history and capabilities.
 
 `requestTimeoutMs`, `cancellationTimeoutMs`, `supervisorStopTimeoutMs`, `maxRequestBytes` and `maxResponseBytes` are required. `requestTimeoutMs` bounds a whole unary exchange but only the response headers of an event stream; afterwards the lease and the downlink signal end the stream. A workspace-scoped unary exchange and the sub-stream attach that precedes it share one `requestTimeoutMs`: a slow attach shortens the time left for the exchange. Unary responses and individual SSE frames obey the response byte limit. Redirects are refused.
 

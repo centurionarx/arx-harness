@@ -32,6 +32,8 @@ The [SQLite provider](../../packages/identity/web-identity-sqlite/README.md) own
 
 `OwnedWorkerPersistence` (`ctx.ownedWorkerHistory`) mediates the existing persistence seam through a control-issued worker capability. It binds the assigned owner/project/workspace before admitting session creation, durable append, unpublished inspection, preparation or bounded artifact reads. Its coordinator stores the real event log outside worker content, closes an interrupted cold turn before publication and preserves explicit fork lineage; aborting a browser request does not prove that the corresponding worker operation has quiesced.
 
+`WorkerComposition` (`ctx.workerAssignment`) carries the values of one worker's assignment into its composition: provider profiles whose endpoint is the supervisor's relay, the default model and the history scope. The [isolated worker program](../../packages/bundle/web-auth/README.md) provides it before any row mounts, and only that program's composition patch reads it.
+
 ## Isolated execution
 
 `IsolatedProjectRuntime` uses a fixed operator endpoint and credential reference, existing ApiProxy envelopes, a closed USER method policy and operation-scoped supervisor receipts. A missing endpoint, missing ownership or an unconfirmed cancellation leaves execution closed; the adapter has no shared-host fallback. The worker receives only its assigned resource and mediated persistence operations. The [native authority decision](../../.agents/notes/proposed/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md) owns the control/worker separation and preview-origin rationale.
@@ -322,11 +324,13 @@ async createProject(authority: RequestAuthority, name: string): Promise<ProjectS
 async projects(authority: RequestAuthority, cursor?: string): Promise<ProjectsPage>
 
 /**
- * Create an owned workspace volume with an opaque server id.
+ * Create an owned workspace volume with an opaque server id. Creations of one user apply one at a time, so
+ * concurrent requests cannot exceed `maxWorkspacesPerUser`; workspaces removed from grouping still count.
  * @param authority - Issued USER authority.
  * @param projectId - Owned project.
  * @param name - Display name, never a host path.
  * @returns User-safe workspace metadata.
+ * @throws WebIdentityError `WORKSPACE_LIMIT` (409) when the user already owns the configured maximum.
  */
 async createWorkspace(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary>
 
@@ -796,6 +800,14 @@ authenticateRequest(request: Request | IncomingMessage, options?: { readonly mut
 ```
 
 Source: [`packages/identity/web-identity/src/index.ts`](../../packages/identity/web-identity/src/index.ts)
+
+<a id="ctxworkerassignment--workercomposition"></a>
+
+### `ctx.workerAssignment` — `WorkerComposition`
+
+Values that `worker.patch.yml` reads from `ctx.workerAssignment`.
+
+Source: [`packages/bundle/web-auth/src/index.ts`](../../packages/bundle/web-auth/src/index.ts)
 
 <a id="web-identity-events"></a>
 

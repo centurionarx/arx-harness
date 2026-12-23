@@ -21,6 +21,8 @@ flowchart LR
   svc_projectStorage["ctx.projectStorage<br/>Owner-scoped project and history control plane"]
   svc_isolatedProjectRuntime["ctx.isolatedProjectRuntime<br/>Owned worker admission and quiescence"]
   svc_ownedWorkerHistory["ctx.ownedWorkerHistory<br/>Worker session persistence adapter"]
+  pkg_web_auth["web-auth"]
+  svc_workerAssignment["ctx.workerAssignment<br/>Isolated worker assignment values"]
   pkg_attachment["attachment"]
   svc_attachments["ctx.attachments<br/>Durable binary attachment storage"]
   pkg_attachment_local["attachment-local"]
@@ -344,6 +346,7 @@ flowchart LR
   pkg_typert_registry --> svc_typert
   pkg_user_questions --> svc_userQuestions
   pkg_web --> svc_web
+  pkg_web_auth --> svc_workerAssignment
   pkg_web_fetch_http --> svc_web
   pkg_web_identity --> svc_identityAuthorityJournal
   pkg_web_identity --> svc_webIdentity
@@ -500,6 +503,7 @@ flowchart LR
 | `ctx.projectStorage` | `core` | [`project-storage`](../packages/identity/project-storage) | - | [`isolated-project-runtime`](../packages/host/isolated-project-runtime) | - | The control plane keeps owner indices and committed session history outside workers; opaque resource identifiers do not substitute for current request authority. |
 | `ctx.isolatedProjectRuntime` | `core` | [`isolated-project-runtime`](../packages/host/isolated-project-runtime) | - | - | - | Admission validates current owner capabilities and fixed operator endpoints; supervisor receipts and actual worker termination complete revocation quiescence. |
 | `ctx.ownedWorkerHistory` | `core` | [`isolated-project-runtime`](../packages/host/isolated-project-runtime) | - | - | - | OwnedWorkerPersistence mediates worker history through a control-issued capability; authoritative owner indices and JSONL artifacts remain outside the worker filesystem. |
+| `ctx.workerAssignment` | `core` | [`web-auth`](../packages/bundle/web-auth) | - | - | - | The worker program provides the relay endpoints, default model and history scope of its one assignment before any row mounts; the worker composition patch reads them. |
 | `ctx.attachments` | `seam` | [`attachment`](../packages/attachment/attachment) | [`attachment-local`](../packages/attachment/attachment-local) | `host-runtime`, [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content. |
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | Adapters register provider implementations; the loop and compaction call the provider-neutral stream service. |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Owns isolated per-session replay folds; pressure consumers share immutable revisioned measurements. |

@@ -669,6 +669,11 @@
       "ignoreDependencies": [
         "@arx-ai/.+"
       ]
+    },
+    "packages/bundle/web-auth": {
+      "ignoreDependencies": [
+        "@arx-ai/.+"
+      ]
     }
   }
 }

@@ -1641,6 +1641,79 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/loader
 
+  packages/bundle/web-auth:
+    dependencies:
+      '@arx-ai/arx-agent-default-model':
+        specifier: workspace:^
+        version: link:../../core/agent-default-model
+      '@arx-ai/arx-api-gateway':
+        specifier: workspace:^
+        version: link:../../api/gateway
+      '@arx-ai/arx-app-boot':
+        specifier: workspace:^
+        version: link:../../boot/app-boot
+      '@arx-ai/arx-base':
+        specifier: workspace:^
+        version: link:../base
+      '@arx-ai/arx-client-connection':
+        specifier: workspace:^
+        version: link:../../client/connection
+      '@arx-ai/arx-code-runtime-worker-thread':
+        specifier: workspace:^
+        version: link:../../code-runtime/code-runtime-worker-thread
+      '@arx-ai/arx-file-preview':
+        specifier: workspace:^
+        version: link:../../fs/file-preview
+      '@arx-ai/arx-file-reference-local':
+        specifier: workspace:^
+        version: link:../../context/file-reference-local
+      '@arx-ai/arx-isolated-project-runtime':
+        specifier: workspace:^
+        version: link:../../host/isolated-project-runtime
+      '@arx-ai/arx-message-feedback':
+        specifier: workspace:^
+        version: link:../../feedback/message-feedback
+      '@arx-ai/arx-session-reference':
+        specifier: workspace:^
+        version: link:../../context/session-reference
+      '@arx-ai/arx-session-stats':
+        specifier: workspace:^
+        version: link:../../session/session-stats
+      '@arx-ai/arx-session-turn-outline':
+        specifier: workspace:^
+        version: link:../../session/session-turn-outline
+      '@arx-ai/arx-storage':
+        specifier: workspace:^
+        version: link:../../storage/storage
+      '@arx-ai/arx-storage-domain':
+        specifier: workspace:^
+        version: link:../../storage/storage-domain
+      '@arx-ai/arx-storage-json':
+        specifier: workspace:^
+        version: link:../../storage/storage-json
+      '@arx-ai/arx-web-identity':
+        specifier: workspace:^
+        version: link:../../identity/web-identity
+      '@arx-ai/arx-workspace':
+        specifier: workspace:^
+        version: link:../../workspace/workspace
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@arx-ai/arx-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-loader-smoke':
+        specifier: workspace:^
+        version: link:../../test-support/loader-smoke
+      '@arx-ai/arx-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@arx-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/client/connection:
     dependencies:
       '@arx-ai/schemastery':
