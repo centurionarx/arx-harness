@@ -14,9 +14,10 @@ export function ErrorMessage(props: { code: string | undefined; t: TranslateNS<'
     : props.code === 'FORBIDDEN' ? 'forbidden'
       : props.code === 'QUOTA_EXCEEDED' ? 'quota'
         : props.code === 'WORKSPACE_LIMIT' ? 'workspaceLimit'
-          : props.code.includes('TOKEN') || props.code.includes('INVITATION') ? 'tokenInvalid'
-            : props.code.includes('LOGIN') || props.code.includes('CREDENTIAL') ? 'invalid'
-              : props.code.includes('SESSION') || props.code === 'AUTH_REQUIRED' ? 'expired' : 'error'
+          : props.code === 'WORKSPACE_STOP_UNCONFIRMED' ? 'workspaceStopUnconfirmed'
+            : props.code.includes('TOKEN') || props.code.includes('INVITATION') ? 'tokenInvalid'
+              : props.code.includes('LOGIN') || props.code.includes('CREDENTIAL') ? 'invalid'
+                : props.code.includes('SESSION') || props.code === 'AUTH_REQUIRED' ? 'expired' : 'error'
   return <p className={css.error} role="alert">{props.t(key)}</p>
 }
 

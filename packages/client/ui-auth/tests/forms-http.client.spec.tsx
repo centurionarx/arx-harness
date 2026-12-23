@@ -109,7 +109,8 @@ describe('account presentation under the same generic slot and identity contract
   })
   it('projects only sanitized known failure codes through the real locale service', async () => {
     const current = await accountPresentation(), t = current.ctx.locale.bind('auth')
-    for (const [code, key] of [['FORBIDDEN', 'forbidden'], ['QUOTA_EXCEEDED', 'quota'], ['WORKSPACE_LIMIT', 'workspaceLimit'], ['AUTH_LOGIN_INVALID', 'invalid'],
+    for (const [code, key] of [['FORBIDDEN', 'forbidden'], ['QUOTA_EXCEEDED', 'quota'], ['WORKSPACE_LIMIT', 'workspaceLimit'],
+      ['WORKSPACE_STOP_UNCONFIRMED', 'workspaceStopUnconfirmed'], ['AUTH_LOGIN_INVALID', 'invalid'],
       ['AUTH_CREDENTIAL_INVALID', 'invalid'], ['AUTH_SESSION_ENDED', 'expired'], ['AUTH_REQUIRED', 'expired'],
       ['INVITATION_INVALID', 'tokenInvalid'], ['unknown untrusted message', 'error']] as const) {
       const result = render(<ErrorMessage code={code} t={t} />)

@@ -615,6 +615,22 @@ describe('owner browser install', () => {
     expect(t.calls.some(call => call.path === '/user/projects/' + p + '/sessions')).toBe(false)
   })
 
+  it('refreshes the project and reports a deleted workspace whose stop was not confirmed, and only fails otherwise', async () => {
+    const t = owner()
+    const p = uuid(), w = uuid(), path = '/user/workspaces/' + w
+    t.face.selectProject(p); await settle()
+    t.calls.length = 0
+    t.face.deleteWorkspace(w as never); await settle()
+    t.fail('DELETE', path, new AuthHttpError(403, 'OWNER_FORBIDDEN')); await settle()
+    expect(t.calls).toEqual([])
+    expect(t.handle.store.getSnapshot().error).toBe('OWNER_FORBIDDEN')
+    t.face.deleteWorkspace(w as never); await settle()
+    t.fail('DELETE', path, new AuthHttpError(503, 'AUTH_QUIESCENCE_FAILED')); await settle()
+    t.answer('GET', '/user/projects/' + p + '/workspaces', { workspaces: [] })
+    t.answer('GET', '/user/projects/' + p + '/sessions', { sessions: [] }); await settle()
+    expect(t.handle.store.getSnapshot()).toMatchObject({ workspaces: [], busy: false, error: 'WORKSPACE_STOP_UNCONFIRMED' })
+  })
+
   it.each([['ungroup', '/grouping'], ['deleteWorkspace', '']] as const)('applies %s to a workspace and reloads the project only while it is still selected', async (command, suffix) => {
     const t = owner()
     const p = uuid(), w = uuid()
