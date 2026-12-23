@@ -337,6 +337,27 @@ describe('a worker that keeps running after its writer lease was cancelled keeps
     expect(await f.stored()).toEqual(events)
   })
 
+  it('refuses an append whose lease ended during it like one of an ended lease, so that it can repeat under another lease', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    const closed = new AbortController(), opened = f.supervisor.acceptedSignal()
+    const ended = f.runtime.streamMux(f.authority, closed.signal)[Symbol.asyncIterator]().next()
+    await opened
+    const { capability } = [...f.supervisor.operations.values()].at(-1)!
+    await f.start(capability)
+    const storage = f.h.ctx.projectStorage, append = storage.executionAppend.bind(storage)
+    const held = vi.spyOn(storage, 'executionAppend').mockImplementationOnce(async (...args) => {
+      const commit = await append(...args)
+      closed.abort()
+      await vi.waitFor(() => { expect(f.supervisor.cancelled).toHaveLength(1) })
+      return commit
+    })
+    try { expect((await f.send(capability, 'append', f.worker, rest)).status).toBe(403) } finally { held.mockRestore() }
+    expect(await ended).toEqual({ done: true, value: undefined })
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
   it('appends the rest of the turn after the caller aborted the writer request', async () => {
     const f = await writing()
     const live = await f.retained()

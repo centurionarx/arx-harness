@@ -14,7 +14,7 @@ import { json } from 'node:stream/consumers'
 import { setTimeout as delay } from 'node:timers/promises'
 import { credentialRef } from '@arx-ai/arx-credentials'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
-import type { SessionEvent, SessionId } from '@arx-ai/arx-session'
+import type { SessionId } from '@arx-ai/arx-session'
 import type { RequestAuthority } from '@arx-ai/arx-web-identity'
 import * as BrokerHttp from '../../packages/host/isolated-project-runtime/src/broker-http.ts'
 import { FIXTURE_CREDENTIAL, storageHarness } from '../../packages/identity/project-storage/tests/harness.ts'
@@ -42,16 +42,18 @@ function runs(pid: number): boolean {
   catch { return false } // The process belongs to this user, so only its absence fails the probe.
 }
 
-/** A user message of the form `run: <command>` makes this model call bash once and then answer. */
+/** A user message of the form `run: <command>`, or `run 3 times: <command>`, makes this model call bash that often and then answer. */
 function scriptedModel(credentials: Set<string | undefined>, requests: ModelRequest[]): RequestListener {
   return (request, response) => {
     void (async () => {
       credentials.add(request.headers.authorization)
       const { messages, tools } = await json(request) as ModelRequest
       if (tools !== undefined) requests.push({ messages, tools })
-      const asked = messages.findLastIndex(message => JSON.stringify(message.content).includes('run: '))
-      const command = tools === undefined || messages.slice(asked).some(message => message.role === 'tool') ? undefined
-        : /run: (.*?)"/.exec(JSON.stringify(messages[asked]?.content))?.[1]
+      const order = /run(?: (\d+) times)?: (.*?)"/
+      const asked = messages.findLastIndex(message => message.role === 'user' && order.test(JSON.stringify(message.content)))
+      const [, times = 1, script] = order.exec(JSON.stringify(messages[asked]?.content)) ?? []
+      const answered = messages.slice(asked).filter(message => message.role === 'tool').length
+      const command = tools === undefined || answered >= Number(times) ? undefined : script
       const send = (delta: object, finish: string | null): void => {
         response.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'small',
           choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
@@ -123,13 +125,13 @@ export async function supervisorScenario(): Promise<string> {
       const { workspaceId } = await control.ctx.projectStorage.createWorkspace(authority, project.projectId, 'Workspace')
       const { sessionId } = await call(authority, 'session.create', { workspaceId }) as { sessionId: SessionId }
       const { volumePath } = await control.ctx.projectStorage.provision(authority, workspaceId)
-      const events = async () => (await control.ctx.projectStorage.read(authority, sessionId)).content.trim().split('\n')
-        .map(line => JSON.parse(line) as SessionEvent)
+      const events = async () => (await control.ctx.sessionPersistence.readFrom(sessionId, 0)).events
       const turns = async () => (await events()).filter(event => event.type === 'turn/start').length
       let earlier = 0
-      const prompt = async (command: string): Promise<void> => {
+      const prompt = async (command: string, times = 1): Promise<void> => {
         earlier = await turns()
-        await call(authority, 'session.prompt', { sessionId, mode: 'queue', content: [{ type: 'text', text: 'run: ' + command }] })
+        await call(authority, 'session.prompt', { sessionId, mode: 'queue',
+          content: [{ type: 'text', text: `run${times === 1 ? '' : ` ${String(times)} times`}: ${command}` }] })
       }
       /** Wait for the end of the prompted turn, and return what its tool answered, as control stored it. */
       const answer = async (): Promise<string> => {
@@ -152,7 +154,30 @@ export async function supervisorScenario(): Promise<string> {
         await rm(join(volumePath, 'pid'))
         return pid
       }
-      return { authority, userId, sessionId, workspaceId, volumePath, turn, running, answer }
+      /**
+       * Prompt a turn of several commands. Until it ends, open a page with its event stream and a file suggestion, and
+       * reload it after a moment.
+       */
+      const reloading = async (command: string, times: number): Promise<string> => {
+        const loads = async (page: AbortController): Promise<void> => {
+          const stream = (async () => { for await (const frame of runtime.streamMux(authority, page.signal)) void frame })()
+          // Either answered or abandoned with the page.
+          const files = call(authority, 'fileReferences/list', { args: { agentId: sessionId, query: '' } }, page.signal).catch(() => {})
+          await delay(150)
+          page.abort()
+          await Promise.all([stream, files])
+        }
+        await prompt(command, times)
+        let ended = false
+        const last = answer().finally(() => { ended = true })
+        const reloads = (async () => { while (!ended) await loads(new AbortController()) })()
+        await Promise.all([last, reloads])
+        const log = await events(), turn = log.slice(log.findLastIndex(event => event.type === 'turn/start'))
+        const end = turn.at(-1)
+        return `${String(turn.filter(event => event.type === 'tool/result').length)} of ${String(times)} commands answered, `
+          + `turn ${end?.type === 'turn/end' ? end.data.reason.kind : 'open'}`
+      }
+      return { authority, userId, sessionId, workspaceId, volumePath, turn, running, reloading, answer }
     }
     const a = await open(0), b = await open(1)
     const secrets = `env | grep -c -e '${credential}' -e '${key.slice('Bearer '.length)}'`
@@ -186,6 +211,9 @@ export async function supervisorScenario(): Promise<string> {
     await writeFile(join(b.volumePath, 'go'), '')
     receipt.push(`- User B leaves a page that loads the history during a command: request ${left}, command still running ${String(survived)}, `
       + `its answer: ${await b.answer()}.`)
+    const before = worker.child.pid
+    receipt.push(`- User B reloads the open page again and again during a turn: ${await b.reloading('sleep 0.2; echo step', 12)}, `
+      + `same worker ${String(live.get(volume)?.child.pid === before)}.`)
     // The worker of B dies during a command, and the session continues in the next one.
     const lost = await b.running('sleep 600')
     process.kill(-(worker.child.pid as number), 'SIGKILL')
@@ -195,10 +223,10 @@ export async function supervisorScenario(): Promise<string> {
 
     // The second turn of A is still running a command when the administrator blocks A.
     const pid = await a.running('sleep 600')
-    const before = runs(pid)
+    const running = runs(pid)
     await control.ctx.webIdentity.setStatus(control.master as RequestAuthority, a.userId, 'BLOCKED')
     receipt.push(
-      `- The administrator blocks A during a command: running before ${String(before)}, after ${String(runs(pid))}; `
+      `- The administrator blocks A during a command: running before ${String(running)}, after ${String(runs(pid))}; `
         + `${String(live.size)} worker process left.`,
       `- User A sends another request: ${await call(a.authority, 'session.history', { sessionId: a.sessionId })
         .then(() => 'answered', (error: unknown) => 'refused with ' + String((error as { status?: number }).status))}.`,

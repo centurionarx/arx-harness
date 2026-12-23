@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { workspaceVolumeName } from '@arx-ai/arx-project-storage'
 import type { OwnerScope } from '@arx-ai/arx-web-identity'
-import { isPassiveProjectMethod } from '@arx-ai/arx-isolated-project-runtime'
+import { leavesNoWork } from '@arx-ai/arx-isolated-project-runtime'
 import { WORKER_CAPABILITY_HEADER } from '@arx-ai/arx-isolated-project-runtime/broker-contract'
 import { WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH, WORKER_SETTLED_PATH, workerAssignmentSchema } from './index.ts'
 import type { WorkerAssignment } from './index.ts'
@@ -79,6 +79,8 @@ interface Worker {
   readonly ready: Promise<string>
   /** Requests that are being answered now. */
   open: number
+  /** Requests received so far. An answer about the worker's state is stale once this has changed. */
+  uses: number
   lastUsed: number
   /** Set once the worker must not receive another request; the process may still run. */
   retired: boolean
@@ -89,6 +91,8 @@ interface Operation {
   readonly id: string
   /** Whether nothing of the operation remains once its request has ended in the worker. */
   readonly passive: boolean
+  /** Whether the worker received its capability, so that the worker can still write history while it is registered. */
+  readonly scoped: boolean
   readonly controller: AbortController
   readonly done: Promise<void>
   /** Worker that this operation started, or that received its request. */
@@ -211,7 +215,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
   }
 
   const start = (volume: string, scope: OwnerScope, capability: string, starter: string): Worker => {
-    const worker: Worker = { volume, userId: scope.userId, relayToken: randomBytes(32).toString('base64url'), starter, open: 0,
+    const worker: Worker = { volume, userId: scope.userId, relayToken: randomBytes(32).toString('base64url'), starter, open: 0, uses: 0,
       lastUsed: Date.now(), retired: false, starting: host.start(volume),
       ready: Promise.resolve().then(() => assign(worker, scope, capability)) }
     workers.set(volume, worker)
@@ -227,7 +231,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
       const signal = AbortSignal.timeout(config.probeTimeoutMs)
       const request = httpRequest({ socketPath: await untilAborted(worker.ready, signal), path, agent: false, signal })
       request.end()
-      const [response] = await once(request, 'response') as [IncomingMessage]
+      const [response] = await once(request, 'response', { signal }) as [IncomingMessage]
       response.resume()
       return response.statusCode === 204
     } catch { return false } // Start, connection and timeout failures: each has its own handling, and none is an answer.
@@ -240,8 +244,9 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
   const isIdle = async (worker: Worker): Promise<boolean> => {
     if (worker.open > 0 || worker.retired) return false
     if (![...operations.values()].some(operation => operation.worker === worker)) return true
-    // A request may arrive while the worker answers.
-    return await affirms(worker, WORKER_IDLE_PATH) && worker.open === 0 && !worker.retired
+    // A request may arrive, and even end, while the worker answers.
+    const { uses } = worker
+    return await affirms(worker, WORKER_IDLE_PATH) && worker.uses === uses && !worker.retired
   }
   const armIdleTimer = (worker: Worker): void => {
     clearTimeout(worker.idleTimer)
@@ -249,6 +254,12 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
     worker.idleTimer = setTimeout(() => {
       void isIdle(worker).then((idle) => { if (idle) stopInBackground(worker, 'is idle'); else armIdleTimer(worker) })
     }, config.idleWorkerMs)
+  }
+
+  const use = (worker: Worker): Worker => {
+    worker.open += 1
+    worker.uses += 1
+    return worker
   }
 
   /** Worker of the workspace, started when none runs; the request counts as open on it when this resolves. */
@@ -263,9 +274,10 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
           // A stop that is under way or failed earlier frees a place without ending anyone's work.
           const retired = [...workers.values()].filter(({ retired }) => retired)
           if ((await Promise.allSettled(retired.map(stop))).some(({ status }) => status === 'fulfilled')) continue
-          const candidates = [...workers.values()].sort((a, b) => a.lastUsed - b.lastUsed)
-          const idle = await Promise.all(candidates.map(isIdle))
-          const victim = candidates.find((candidate, index) => idle[index] && candidate.open === 0)
+          const candidates = [...workers.values()].sort((a, b) => a.lastUsed - b.lastUsed).map(worker => ({ worker, uses: worker.uses }))
+          const idle = await Promise.all(candidates.map(({ worker }) => isIdle(worker)))
+          // The answers arrive at different times, so a worker can have received a request since its own.
+          const victim = candidates.find(({ worker, uses }, index) => idle[index] && worker.uses === uses)?.worker
           if (victim === undefined) { log('every worker place is in use'); throw new Refusal(503) }
           await stop(victim)
           continue
@@ -273,8 +285,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
         worker = start(volume, scope, capability, operation.id)
         operation.worker = worker
       }
-      worker.open += 1
-      return worker
+      return use(worker)
     }
   }
 
@@ -283,8 +294,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
     const own = [...workers.values()].filter(worker => worker.userId === userId && !worker.retired)
     const [worker] = own
     if (worker === undefined || (path === '/api/skill.list' && own.length > 1)) throw new Refusal(503)
-    worker.open += 1
-    return worker
+    return use(worker)
   }
 
   /** Forward one request; resolves with whether the worker declared that no work remains. */
@@ -292,7 +302,9 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
     outgoing: ServerResponse): Promise<boolean> => {
     const { signal } = operation.controller
     const upstream = httpRequest({ socketPath, path: incoming.url, method: incoming.method,
-      headers: pick(incoming.headers, REQUEST_HEADERS), agent: false, signal })
+      // The worker would otherwise close the connection with its answer, which fails the write of the request's end when the
+      // answer comes first. This side closes it after both have ended.
+      headers: { ...pick(incoming.headers, REQUEST_HEADERS), connection: 'keep-alive' }, agent: false, signal })
     const answered = once(upstream, 'response', { signal }) as Promise<[IncomingMessage]>
     const [[response]] = await Promise.all([answered, pipeline(incoming, upstream, { signal })])
     outgoing.writeHead(response.statusCode as number, { ...pick(response.headers, RESPONSE_HEADERS), 'x-arx-operation-id': operation.id })
@@ -309,7 +321,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
     const projectId = header(incoming, 'x-arx-project-id'), workspaceId = header(incoming, 'x-arx-workspace-id')
     const path = new URL(incoming.url as string, 'http://control.invalid').pathname
     let finish!: () => void
-    const operation: Operation = { id, passive: path.startsWith('/api/events.') || isPassiveProjectMethod(path.replace('/api/', '')),
+    const operation: Operation = { id, passive: leavesNoWork(path.replace('/api/', '')), scoped: projectId !== undefined && workspaceId !== undefined,
       controller: new AbortController(),
       done: new Promise((resolve) => { finish = resolve }) }
     const { signal } = operation.controller
@@ -338,6 +350,9 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
           armIdleTimer(worker)
         }
       }
+    } catch (error) {
+      // A cancelled or abandoned request did not fail.
+      throw signal.aborted ? new Refusal(503) : error
     } finally {
       // Nothing ran for it, so there is nothing to cancel.
       if (operation.worker === undefined) operations.delete(id)
@@ -362,10 +377,10 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
       const worker = operations.has(id) ? operation.worker : undefined
       if (worker !== undefined) {
         // ponytail: a worker cannot attribute its work to an operation. An active request may have started a turn, and a
-        // worker without other operations may hold pending questions, so both stop the whole worker. Upgrade path: the
-        // worker tracks the turn of each operation.
+        // worker without another capability can neither save its history nor hold anyone's work, so both stop the whole
+        // worker. Upgrade path: the worker tracks the turn of each operation.
         const settled = operation.passive && await affirms(worker, WORKER_SETTLED_PATH + id)
-        const others = [...operations.values()].filter(other => other !== operation && other.worker === worker)
+        const others = [...operations.values()].filter(other => other !== operation && other.scoped && other.worker === worker)
         if (settled && others.length > 0) operations.delete(id)
         else await stop(worker)
       }

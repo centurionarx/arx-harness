@@ -93,8 +93,9 @@ export async function bridge(
     // Backpressure: a false return means the socket buffer is full — wait for drain
     // instead of buffering unboundedly (slow/suspended SSE consumers). 'close' also
     // resolves so a mid-wait disconnect can't park this loop forever; the close
-    // handler above aborts the handler stream, which then ends the iteration.
-    if (!res.write(chunk)) {
+    // handler above aborts the handler stream, which then ends the iteration. A response
+    // that is already destroyed emits neither event again, so its rest is read and dropped.
+    if (!res.destroyed && !res.write(chunk)) {
       await new Promise<void>((resolve) => {
         const done = (): void => {
           res.off('drain', done)

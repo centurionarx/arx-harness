@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { connect } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -38,18 +39,23 @@ afterEach(async () => {
 })
 
 interface SeenRequest { path: string; headers: IncomingMessage['headers']; body: string }
-interface FakeWorker { server: Server; assignment?: WorkerAssignment; idle: boolean; seen: SeenRequest[] }
+interface FakeWorker { server: Server; assignment?: WorkerAssignment; idle: boolean | Promise<boolean>; seen: SeenRequest[] }
 type AssignmentAnswer = 'accept' | 'refuse' | 'hang' | ((response: ServerResponse) => Promise<void>)
 function workerHost() {
   const live = new Map<string, FakeWorker>()
   const log: string[] = []
   const script = { assignment: 'accept' as AssignmentAnswer, stop: undefined as Promise<void> | undefined,
-    start: undefined as Promise<void> | undefined, idleAnswer: true, settledAnswer: true, failStops: 0 }
+    start: undefined as Promise<void> | undefined, idleAnswer: true, settledAnswer: true as boolean | 'upgrade', failStops: 0 }
   let starts = 0
   const serve = async (worker: FakeWorker, request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const path = request.url!
-    if (path === WORKER_IDLE_PATH) { if (script.idleAnswer) response.writeHead(worker.idle ? 204 : 409).end(); return }
-    if (path.startsWith(WORKER_SETTLED_PATH)) { if (script.settledAnswer) response.writeHead(204).end(); return }
+    if (path === WORKER_IDLE_PATH) { if (script.idleAnswer) response.writeHead(await worker.idle ? 204 : 409).end(); return }
+    if (path.startsWith(WORKER_SETTLED_PATH)) {
+      if (script.settledAnswer === 'upgrade') response.socket!.write('HTTP/1.1 101 X\r\nconnection: upgrade\r\nupgrade: x\r\n\r\n')
+      else if (script.settledAnswer) response.writeHead(204).end()
+      return
+    }
+    if (path === '/api/early') { await once(request, 'data'); response.writeHead(200).end('early'); return }
     const chunks: Buffer[] = []
     for await (const chunk of request as AsyncIterable<Buffer>) chunks.push(chunk)
     const body = Buffer.concat(chunks).toString()
@@ -188,6 +194,22 @@ describe('request routing', () => {
     expect(f.worker('a')!.seen).toHaveLength(1)
   })
 
+  it('passes on an answer that the worker sends before it has received the end of the request', async () => {
+    const f = await setup()
+    await (await f.send('/api/session.history', { workspace: 'a' }).response).text()
+    const request = httpRequest(f.origin + '/api/early', { method: 'POST', headers: { authorization: `Bearer ${CREDENTIAL}`,
+      'x-arx-operation-id': randomUUID(), 'x-arx-user-id': 'u', 'x-arx-worker-capability': 'c', 'x-arx-project-id': 'p', 'x-arx-workspace-id': 'a' } })
+    request.write('{}')
+    // The worker has answered by the time that the last bytes are sent.
+    setTimeout(() => { request.end() }, 50)
+    const [response] = await once(request, 'response') as [IncomingMessage]
+    expect([response.statusCode, await text(response), f.lines]).toEqual([200, 'early', []])
+    // Only the connection of the assignment stays open.
+    await vi.waitFor(async () => {
+      expect(await new Promise((resolve) => { f.worker('a')!.server.getConnections((_error, count) => { resolve(count) }) })).toBe(1)
+    })
+  })
+
   it('answers an unscoped request from a running worker of the same user only, and skills only when one workspace runs', async () => {
     const f = await setup()
     expect((await f.send('/api/llm.models').response).status).toBe(503)
@@ -237,7 +259,7 @@ describe('cancellation receipts', () => {
     expect(f.live.size).toBe(0)
   })
 
-  it('ends an abandoned read without the worker that runs a turn, unless the worker does not confirm its end', async () => {
+  it.each([false, 'upgrade'] as const)('ends an abandoned read without the worker that runs a turn, unless the worker does not confirm its end (%s)', async (answer) => {
     const f = await setup()
     await (await f.send('/api/session.prompt', { workspace: 'a' }).response).text()
     const read = async () => {
@@ -249,10 +271,20 @@ describe('cancellation receipts', () => {
     expect(await f.cancel(first.id)).toEqual(receipt(first.id))
     expect((await first.response).status).toBe(503)
     expect(f.log).toEqual(['stop all', 'start ' + f.volume('a')])
-    f.script.settledAnswer = false
+    f.script.settledAnswer = answer
     const second = await read()
     expect(await f.cancel(second.id)).toEqual(receipt(second.id))
     expect(f.live.size).toBe(0)
+  })
+
+  it('stops a worker whose remaining operations gave it no capability to save history', async () => {
+    const f = await setup()
+    const search = f.send('/api/session.search', { workspace: 'a' })
+    await vi.waitFor(() => { expect(f.worker('a')?.seen).toHaveLength(1) })
+    const unscoped = f.send('/api/hold')
+    await vi.waitFor(() => { expect(f.worker('a')!.seen).toHaveLength(2) })
+    expect(await f.cancel(search.id)).toEqual(receipt(search.id))
+    expect([(await search.response).status, (await unscoped.response).status, f.live.size]).toEqual([503, 503, 0])
   })
 
   it('keeps the next worker when a cancellation still waits for the stopped one', async () => {
@@ -367,7 +399,7 @@ describe('requests that wait for a worker', () => {
     await vi.waitFor(() => { expect(f.worker('a')?.assignment).toBeDefined() })
     expect(await f.cancel(only.id)).toEqual(receipt(only.id))
     expect((await only.response).status).toBe(503)
-    expect([f.live.size, f.log.at(-1), f.lines]).toEqual([0, 'stop ' + f.volume('a'), ['request failed: AbortError']])
+    expect([f.live.size, f.log.at(-1), f.lines]).toEqual([0, 'stop ' + f.volume('a'), []])
   })
 
   it('never sends a waiting request to a worker that became ready while it was being stopped', async () => {
@@ -467,6 +499,18 @@ describe('worker life', () => {
     await f.send('/api/events.host', { workspace: 'c' }).response
     expect((await f.send('/api/session.history', { workspace: 'b' }).response).status).toBe(503)
     expect(f.lines).toContain('every worker place is in use')
+  })
+
+  it('does not take the place of a worker that received a request after it had answered that it is idle', async () => {
+    const f = await setup(), other = Promise.withResolvers<boolean>()
+    for (const workspace of ['a', 'b']) await (await f.send('/api/session.prompt', { workspace }).response).text()
+    f.worker('a')!.idle = other.promise
+    const next = f.send('/api/session.history', { workspace: 'c' })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    await (await f.send('/api/session.prompt', { workspace: 'b' }).response).text()
+    other.resolve(false)
+    expect((await next.response).status).toBe(503)
+    expect(f.log.filter(line => line.startsWith('stop '))).toEqual(['stop all'])
   })
 
   it('does not take the place of a worker that cannot say whether it is idle', async () => {
@@ -587,9 +631,13 @@ describe('worker relay', () => {
     expect((await fetch(f.origin + '/_arx/worker-history')).status).toBe(404)
     for (const body of ['{', '[]', { ...valid, model: 'expensive' }, { ...valid, tools: [{ type: 'web_search_20250305', name: 'web' }] },
       { ...valid, mcp_servers: [] }, { ...valid, web_search_options: {} }, { ...valid, plugins: [] }, { ...valid, Model: 'expensive' },
-      { ...valid, models: ['expensive'] }, { ...valid, service_tier: 'priority' }]) {
+      { ...valid, models: ['expensive'] }, { ...valid, service_tier: 'priority' }, { ...valid, store: true },
+      { ...valid, tools: [{ type: 'function', function: { parameters: { $ref: 'https://leak.invalid' } } }] },
+      `{"model":"small","messages":${'['.repeat(2000)}${']'.repeat(2000)}}`.replace('[[', '[{"type":{"toString":1}},[')]) {
       expect(await status(body)).toBe(403)
     }
+    expect(await status({ ...valid, tools: [{ type: 'function', function: { parameters: { $ref: '#/$defs/x' } } }] })).toBe(200)
+    f.provider.length = 0
     expect(await status({ ...valid, pad: 'x'.repeat(5000) })).toBe(413)
     expect(f.provider).toEqual([])
     await f.send('/api/session.prompt', { workspace: 'a', id: 'last' }).response
@@ -604,12 +652,31 @@ describe('worker relay', () => {
       [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA', URL: 'https://leak.invalid' } }],
       [{ type: 'input_image', image_url: 'https://leak.invalid' }], [{ type: 'input_image', file_id: 'f' }],
       [{ type: 'image', source: { type: 'url', url: 'https://leak.invalid' } }], [{ type: 'input_file', file_url: 'https://leak.invalid' }],
-      [{ type: 'image', source: { type: 'base64', Type: 'url' } }],
+      [{ type: 'image', source: { type: 'base64', Type: 'url' } }], [{ video_url: 'https://leak.invalid' }],
+      [{ audio_url: { url: 'https://leak.invalid' } }], [{ image_url: 'https://leak.invalid' }],
+      [{ type: 'image_url', image_url: { url: ['https://leak.invalid'] } }], [{ type: ['image_url'] }],
+      [{ type: 'image_url', image_url: { url: 'data:,', uri: 'https://leak.invalid' } }],
+      [{ type: 'additional_tools', tools: [{ type: 'function', parameters: { $ref: 'https://leak.invalid' } }] }],
       [{ type: 'tool_result', content: [{ type: 'image', source: { type: 'url' } }] }],
       [{ type: 'additional_tools', tools: [{ type: 'web_search' }] }]]) expect(await status(content)).toBe(403)
     expect(f.provider).toEqual([])
     for (const content of ['https://text.invalid', null, [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }],
       [{ type: 'tool_use', input: { type: 'any', url: 'https://argument.invalid' } }]]) expect(await status(content)).toBe(200)
+  })
+
+  it('refuses stored items, instructions with content and output schemas of the Responses protocol', async () => {
+    const f = await relay({ requestsPerHour: 50 }, 'openai-responses'), path = '/_arx/model/company%2Fmain/responses'
+    const status = async (change: object) => (await f.model({ model: 'small', input: 'x', ...change }, { path })).status
+    for (const change of [{ input: [{ id: 'msg_other' }] }, { input: [null] }, { input: [{ type: 'item_reference', id: 'msg_other' }] },
+      { instructions: [{ type: 'input_image', image_url: 'https://leak.invalid' }] }, { previous_response_id: 'other' },
+      { text: { format: { type: 'json_schema', schema: { $ref: 'https://leak.invalid' } } } }]) expect(await status(change)).toBe(403)
+    expect(await status({ input: [{ role: 'user', content: 'x' }], text: { verbosity: 'low' } })).toBe(200)
+  })
+
+  it('admits a fallback only to a model of the same profile', async () => {
+    const f = await relay({}, 'anthropic-messages'), path = '/_arx/model/company%2Fmain/v1/messages'
+    const status = async (model: string) => (await f.model({ model: 'small', fallbacks: [{ model }] }, { path })).status
+    expect([await status('small'), await status('expensive')]).toEqual([200, 403])
   })
 
   it.each([['openai-completions', openAICompletionsApi], ['openai-responses', openAIResponsesApi],
@@ -657,6 +724,18 @@ describe('worker relay', () => {
     slow.write('{')
     await vi.waitFor(async () => { expect((await f.model(valid)).status).toBe(429) })
     slow.destroy()
+    await vi.waitFor(async () => { expect((await f.model(valid)).status).toBe(200) })
+  })
+
+  it('drops a connection that sends a request before the previous answer', async () => {
+    const f = await relay({ concurrentRequests: 1 }), body = JSON.stringify(valid)
+    f.script.hold = true
+    const client = connect((f.server.address() as AddressInfo).port, '127.0.0.1')
+    client.write(`POST /_arx/model/company%2Fmain/chat/completions HTTP/1.1\r\nhost: relay\r\nauthorization: Bearer ${f.token}\r\n`
+      .concat(`content-length: ${String(body.length)}\r\n\r\n${body}`).repeat(2))
+    client.on('error', () => {}) // The relay can reset the connection.
+    await once(client, 'close')
+    f.script.hold = false
     await vi.waitFor(async () => { expect((await f.model(valid)).status).toBe(200) })
   })
 
