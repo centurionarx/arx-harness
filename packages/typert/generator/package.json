@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-typert-generator",
   "description": "TypeScript project analyzer and model-driven Typert artifact generator",
-  "version": "1.0.152",
+  "version": "1.0.153",
   "publishConfig": {
     "access": "public"
   },

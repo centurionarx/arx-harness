@@ -1666,9 +1666,9 @@ export interface StdioConfig {
    * unique across live mcp-client instances.
    */
   serverName: string
-  /** Executable used to start the server. */
+  /** Name or path of the program or script that starts the server, without arguments. */
   command: string
-  /** Arguments passed directly, without shell interpolation. */
+  /** Arguments passed unchanged; a Windows `.cmd` or `.bat` command rejects a line break in one. */
   args: string[]
   /** Extra env vars merged on top of scrubbed ambient env. */
   env: Record<string, string>
