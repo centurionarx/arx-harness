@@ -344,7 +344,7 @@ describe('spawnSubprocess', () => {
 
   it.skipIf(process.platform === 'win32')('does not wait for a Linux group that has only zombie members', async () => {
     const pidFile = join(spillDir, `zombie-group-${Date.now()}.pid`)
-    const running = spawnSubprocess(spec(`sleep 60 & echo $! > ${pidFile}; echo leader-done`, { graceMs: 100 }), {
+    const running = spawnSubprocess(spec(`sleep 60 & echo $! > '${pidFile}'; echo leader-done`, { graceMs: 100 }), {
       platform: 'linux',
       linuxProcessGroupHasLiveMembers: () => false,
     })
@@ -363,7 +363,7 @@ describe('spawnSubprocess', () => {
   it.skipIf(process.platform === 'win32')('bounds inherited-pipe draining after the shell exits', async () => {
     const pidFile = join(spillDir, `pipe-holder-${Date.now()}.pid`)
     const started = Date.now()
-    const running = spawnSubprocess(spec(`sleep 60 & echo $! > ${pidFile}; echo shell-done`, { graceMs: 100 }))
+    const running = spawnSubprocess(spec(`sleep 60 & echo $! > '${pidFile}'; echo shell-done`, { graceMs: 100 }))
     const descendant = await waitForPidFile(pidFile)
     try {
       const result = await finish(running)
@@ -869,7 +869,7 @@ describe.skipIf(process.platform === 'win32')('tree-survivor escalation (termina
     // the direct child settles. The escalation must still reach it.
     const pidFile = join(spillDir, `survivor-${Date.now()}.pid`)
     const running = spawnSubprocess(spec(
-      `bash -c 'trap "" TERM; echo $$ > ${pidFile}; sleep 60' >/dev/null 2>&1 & disown; wait_placeholder=; exit 0`,
+      `bash -c 'trap "" TERM; echo $$ > "${pidFile}"; sleep 60' >/dev/null 2>&1 & disown; wait_placeholder=; exit 0`,
       { graceMs: 300 },
     ))
     const helper = await waitForPidFile(pidFile)
@@ -884,7 +884,7 @@ describe.skipIf(process.platform === 'win32')('tree-survivor escalation (termina
   it('a bounded waitForExit reports false while a survivor lives, true after escalation', async () => {
     const pidFile = join(spillDir, `survivor-wait-${Date.now()}.pid`)
     const running = spawnSubprocess(spec(
-      `bash -c 'trap "" TERM; echo $$ > ${pidFile}; sleep 60' >/dev/null 2>&1 & disown; exit 0`,
+      `bash -c 'trap "" TERM; echo $$ > "${pidFile}"; sleep 60' >/dev/null 2>&1 & disown; exit 0`,
       { graceMs: 200 },
     ))
     const helper = await waitForPidFile(pidFile)
@@ -907,7 +907,7 @@ describe.skipIf(process.platform === 'win32')('tree-survivor escalation (termina
     ;(ctx.subprocess as InstanceType<typeof LocalSubprocessRuntime>).internals = { spillDir }
     const pidFile = join(spillDir, `survivor-svc-${Date.now()}.pid`)
     const running = ctx.subprocess.spawn(spec(
-      `bash -c 'trap "" TERM; echo $$ > ${pidFile}; sleep 60' >/dev/null 2>&1 & disown; exit 0`,
+      `bash -c 'trap "" TERM; echo $$ > "${pidFile}"; sleep 60' >/dev/null 2>&1 & disown; exit 0`,
       { graceMs: 200 },
     ))
     const helper = await waitForPidFile(pidFile)

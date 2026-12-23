@@ -15,11 +15,11 @@ import type SubagentRuntime from '@arx-ai/arx-subagent'
 import type { SubagentRun } from '@arx-ai/arx-subagent'
 import type { WorkflowAgentEndInfo, WorkflowAgentInfo, WorkflowMeta, WorkflowResult, WorkflowRun, WorkflowRunId } from '@arx-ai/arx-workflow'
 import type { WorkerEntry } from './entry.ts'
-import { renderThrown } from './realm.ts'
+import { renderFailure, renderThrown } from './realm.ts'
 import type { ExecutionObserver } from './runtime.ts'
 import { HostToWorkerType, WorkerToHostType } from './protocol.ts'
 import type { HostToWorkerPayloads, WorkerToHostMessage } from './protocol.ts'
-import type { ChildResult, ChildStartRequest, WorkerInit } from './types.ts'
+import type { ChildResult, ChildStartRequest, ExecutionOutcome, WorkerInit } from './types.ts'
 
 /** One published child and its shared quiescent-disposal transaction. */
 interface ChildRecord {
@@ -86,9 +86,9 @@ export class WorkerRun implements WorkflowRun {
     // ambient environment and none of the host's loader flags.
     this.worker = new Worker(entry, { workerData: init, env: {}, execArgv: [] })
     this.worker.on('message', (message: WorkerToHostMessage) => { this.onMessage(message) })
-    this.worker.on('error', (error) => { this.onWorkerDeath(`workflow worker failed: ${renderThrown(error)}`, false) })
+    this.worker.on('error', (error) => { this.onWorkerError('workflow worker failed', error) })
     /* v8 ignore next -- messageerror: not constructible from the engine's own protocol (every payload is JSON data) */
-    this.worker.on('messageerror', (error) => { this.onWorkerDeath(`workflow worker message failed to deserialize: ${renderThrown(error)}`, false) })
+    this.worker.on('messageerror', (error) => { this.onWorkerError('workflow worker message failed to deserialize', error) })
     this.worker.on('exit', (code) => {
       this.workerGone = true
       this.onWorkerDeath(`workflow worker exited before the run settled (exit code ${code})`, true)
@@ -242,7 +242,7 @@ export class WorkerRun implements WorkflowRun {
         this.onChildDispose(message.callId)
         break
       case WorkerToHostType.Result:
-        this.onResult(message.result)
+        this.onResult(message)
         break
       /* v8 ignore next 2 -- closed engine-owned union; the arm only makes adding a message type a compile error */
       default:
@@ -303,9 +303,10 @@ export class WorkerRun implements WorkflowRun {
       })
     } catch (error: unknown) {
       const failure = this.childAdmissionFailure()
+      if (failure === undefined) this.logFailure('child start failed', renderThrown(error))
       this.post(HostToWorkerType.ChildStartError, {
         callId,
-        rendered: failure?.rendered ?? renderThrown(error),
+        rendered: failure?.rendered ?? renderFailure(error),
       })
       return
     }
@@ -336,12 +337,14 @@ export class WorkerRun implements WorkflowRun {
           if (snapshot === undefined) throw new TypeError('child result is not losslessly JSON-serializable')
           return () => { this.post(HostToWorkerType.ChildSettled, { callId, result: snapshot }) }
         } catch (error: unknown) {
-          const rendered = `workflow child result could not cross the worker boundary: ${renderThrown(error)}`
+          this.logFailure('child result could not cross the worker boundary', renderThrown(error))
+          const rendered = `workflow child result could not cross the worker boundary: ${renderFailure(error)}`
           return () => { this.post(HostToWorkerType.ChildFailed, { callId, rendered }) }
         }
       },
       (error: unknown) => {
-        const rendered = renderThrown(error)
+        this.logFailure('child result failed', renderThrown(error))
+        const rendered = renderFailure(error)
         return () => { this.post(HostToWorkerType.ChildFailed, { callId, rendered }) }
       },
     )
@@ -421,7 +424,7 @@ export class WorkerRun implements WorkflowRun {
     if (!this.controller.signal.aborted) this.controller.abort(reason)
   }
 
-  private onResult(result: WorkflowResult): void {
+  private onResult({ result, diagnostic }: ExecutionOutcome): void {
     // The owned worker session sends one Result. Keep a late duplicate or a
     // Result queued behind another terminal source completely side-effect-free.
     if (this.terminalClaimed) return
@@ -439,6 +442,7 @@ export class WorkerRun implements WorkflowRun {
     // tracked by childQuiescence and the holder's dispose().
     this.reapChildren('workflow settled')
     if (!cancellationWasRequested) {
+      if (diagnostic !== undefined) this.logFailure(`workflow "${this.meta.name}" failed`, diagnostic)
       this.settleResult(result)
       return
     }
@@ -451,6 +455,20 @@ export class WorkerRun implements WorkflowRun {
       return
     }
     this.settleResult(result)
+  }
+
+  /**
+   * Log a failure whose complete stack the caller-facing rendering omits, making this record its
+   * only copy. The log service retains `error` by default and drops `warn`.
+   */
+  private logFailure(summary: string, stack: string): void {
+    this.ctx.logger.error('workflow-worker-thread: %s: %s', summary, stack)
+  }
+
+  /** Log one worker error completely, then settle the run with its caller-facing rendering. */
+  private onWorkerError(summary: string, error: unknown): void {
+    this.logFailure(summary, renderThrown(error))
+    this.onWorkerDeath(`${summary}: ${renderFailure(error)}`, false)
   }
 
   /** Process an error/messageerror/exit signal; `exit` also performs the final disposal sweep. */

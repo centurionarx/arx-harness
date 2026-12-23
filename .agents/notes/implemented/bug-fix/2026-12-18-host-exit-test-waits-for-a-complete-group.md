@@ -10,7 +10,7 @@ Status: implemented
 
 - The test backgrounds `sleep`, has the shell write the helper's pid after the fork returns, and calls `terminateForHostExit()` only after that file exists. The shell then sits in `wait` and forks nothing more, so the one `SIGKILL` reaches every member.
 - The test also waits until the helper pid is gone, so it asserts that the descendant died and not only the direct child.
-- The package README names the macOS fork race as a known limitation. It affects both single group `SIGKILL`s: host-exit finalization, and the `terminate()` escalation after the grace, whose survivor `waitForExit()` then waits on. This change does not alter product code; a product fix for the escalation is a separate decision.
+- The package README names the macOS fork race as a known limitation of host-exit finalization, which sends one group `SIGKILL`. The `terminate()` escalation is not affected, because it [repeats its group `SIGKILL`](2026-12-22-escalation-repeats-the-group-sigkill.md) until the group is gone.
 
 ## Alternatives considered
 
