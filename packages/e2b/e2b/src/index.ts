@@ -29,17 +29,18 @@ export function quoteE2BShellArg(value: string): string {
 }
 
 /**
- * Settle one SDK file transfer no later than its caller's abort or the SDK's
- * request timeout. The SDK sends `files.read` and `files.write` with the signal
- * of a Request it then drops; Node links that signal to the given one only
- * weakly, so after a garbage collection neither would end a stalled transfer.
- * The connection of a transfer that was cut off that way closes when the server
- * ends it or its HTTP client's idle limit elapses.
- * @param transfer - The pending `files.read` or `files.write` call, started with `signal`.
+ * Settle one SDK request no later than its caller's abort or the SDK's request
+ * timeout. The SDK sends `files.read`, `files.write`, `Sandbox.create`, and
+ * `sandbox.kill` with the signal of a Request it then drops; Node links that
+ * signal to the given one only weakly, so after a garbage collection neither
+ * would end a stalled request. The connection of a request that was cut off
+ * that way closes when the server ends it or its HTTP client's idle limit
+ * elapses.
+ * @param request - The pending SDK call, started with `signal`.
  * @param signal - The caller's cancellation, if it has one.
- * @returns The transfer's own result; rejects with the abort reason once either limit is reached.
+ * @returns The call's own result; rejects with the abort reason once either limit is reached.
  */
-export async function settleE2BTransfer<T>(transfer: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+export async function settleE2BRequest<T>(request: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   const timeout = AbortSignal.timeout(new ConnectionConfig().requestTimeoutMs)
   const limit = signal === undefined ? timeout : AbortSignal.any([timeout, signal])
   const aborted = Promise.withResolvers<never>()
@@ -47,7 +48,7 @@ export async function settleE2BTransfer<T>(transfer: Promise<T>, signal: AbortSi
   if (limit.aborted) onAbort()
   else limit.addEventListener('abort', onAbort, { once: true })
   try {
-    return await Promise.race([transfer, aborted.promise])
+    return await Promise.race([request, aborted.promise])
   } finally {
     limit.removeEventListener('abort', onAbort)
   }
@@ -140,7 +141,7 @@ export class E2BRuntime extends Service {
         return
       }
       try {
-        await sandbox.kill()
+        await settleE2BRequest(sandbox.kill(), undefined)
       } catch (error: unknown) {
         if (!(error instanceof SandboxNotFoundError)) throw error
       }
@@ -174,11 +175,21 @@ export class E2BRuntime extends Service {
   }
 
   private async open(): Promise<Sandbox> {
-    const sandbox = await Sandbox.create({
+    const creation = Sandbox.create({
       apiKey: this.config.apiKey,
       timeoutMs: this.config.timeoutMs,
       lifecycle: { onTimeout: 'kill' },
     })
+    let sandbox: Sandbox
+    try {
+      sandbox = await settleE2BRequest(creation, undefined)
+    } catch (error: unknown) {
+      void creation.then(late => late.kill()).catch(() => {
+        // Setup already failed with its own error. A sandbox created after that
+        // has no other owner; E2B's configured sandbox timeout bounds a failed kill.
+      })
+      throw error
+    }
     try {
       await sandbox.files.makeDir(this.cwd)
       await sandbox.files.makeDir(this.runtimeRoot)
@@ -193,7 +204,7 @@ export class E2BRuntime extends Service {
       return sandbox
     } catch (error: unknown) {
       try {
-        await sandbox.kill()
+        await settleE2BRequest(sandbox.kill(), undefined)
       } catch (_sandboxSetupRollbackFailure) {
         // TODO(e2b-setup-rollback): Add retry state only if a real double failure
         // outlives E2B's configured sandbox timeout.

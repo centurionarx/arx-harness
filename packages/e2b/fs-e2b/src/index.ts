@@ -24,7 +24,7 @@ import {
   FileNotFoundError,
   FileType,
   quoteE2BShellArg,
-  settleE2BTransfer,
+  settleE2BRequest,
 } from '@arx-ai/arx-e2b'
 import type { EntryInfo, Sandbox } from '@arx-ai/arx-e2b'
 
@@ -101,7 +101,7 @@ async function openReadStream(
   const opening = sandbox.files.read(String(target.targetKey), { format: 'stream', ...signalOpts(signal) }) as
     Promise<ReadableStream<Uint8Array> | string>
   try {
-    const read = await settleE2BTransfer(opening, signal)
+    const read = await settleE2BRequest(opening, signal)
     if (typeof read === 'string') return new ReadableStream<Uint8Array>({ start(controller) { controller.close() } })
     // The SDK sends this read with the signal of a Request it then drops. Node
     // links that signal to the caller's only weakly, so after a garbage
@@ -118,7 +118,7 @@ async function openReadStream(
 }
 
 function readWhole(sandbox: Sandbox, target: FsTarget, signal: AbortSignal | undefined): Promise<Uint8Array> {
-  return settleE2BTransfer(sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) }), signal)
+  return settleE2BRequest(sandbox.files.read(String(target.targetKey), { format: 'bytes', ...signalOpts(signal) }), signal)
 }
 
 function entryType(entry: EntryInfo): FsInfo['type'] {
@@ -540,7 +540,7 @@ export class E2BFileSystem extends FileSystem {
       stagingDirectoryCreated = true
       await sandbox.commands.run(`chmod 700 -- ${quoteE2BShellArg(stagingDirectory)}`, commandOpts(signal))
       assertNotAborted(signal, 'write')
-      await settleE2BTransfer(sandbox.files.write(temporary, content, {
+      await settleE2BRequest(sandbox.files.write(temporary, content, {
         metadata: { [VERSION_METADATA_KEY]: versionId },
         ...signalOpts(signal),
       }), signal)

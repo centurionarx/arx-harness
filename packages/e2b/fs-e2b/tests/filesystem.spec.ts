@@ -546,6 +546,8 @@ describe('E2BFileSystem identity, metadata, and reads', () => {
     abort.abort()
     await expectCode(pending, 'FS_ABORTED')
     gate.resolve(undefined)
+    // The late transfer continues here; it must not change the target.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
     expect(new TextDecoder().decode(remote.nodes.get('/workspace/a')?.data)).toBe('a')
     expect(remote.nodes.has('/workspace/new')).toBe(false)
   })

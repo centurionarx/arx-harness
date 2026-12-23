@@ -100,6 +100,7 @@ class FakeSandbox {
   backgroundError: unknown
   envError: unknown
   statusError: unknown
+  statusReadGate: Promise<void> | undefined
   /** Holds state uploads; the abort never reaches them, as after a lost SDK signal. */
   writeGate: Promise<void> | undefined
   nextRemoveError: unknown
@@ -221,6 +222,7 @@ class FakeSandbox {
           await this.processGroupReadGate
           return this.processGroupReads.shift() ?? this.processGroupId
         }
+        await this.statusReadGate
         if (this.statusError !== undefined) {
           const error = this.statusError
           this.statusError = undefined
@@ -941,6 +943,30 @@ describe('E2BSubprocessHandle', () => {
     handle.terminate()
     await expect(handle.done).resolves.toEqual({ exitCode: null, signal: 'SIGTERM' })
     expect(fake.startOptions).toBeUndefined()
+  })
+
+  it.each(['process-group id', 'exit status'])('ends a stalled %s read at the SDK request timeout', async (kind) => {
+    const fake = new FakeSandbox()
+    if (kind === 'exit status') fake.statusReadGate = new Promise(() => {})
+    else fake.deferProcessGroupRead()
+    const limits: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const limit = new AbortController()
+      limits.push(limit)
+      return limit.signal
+    })
+    try {
+      const handle = testHandle(runtime(fake), spec(), '/runtime/stalled-read')
+      // The state upload takes the first limit, the process-group read the
+      // second, and the status read the third.
+      const expected = kind === 'exit status' ? 3 : 2
+      await vi.waitFor(() => { expect(limits).toHaveLength(expected) })
+      const reason = new DOMException('timed out', 'TimeoutError')
+      limits[expected - 1]!.abort(reason)
+      await expect(handle.done).rejects.toThrow('timed out')
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('kills through the provisional SDK handle before process-group publication', async () => {
