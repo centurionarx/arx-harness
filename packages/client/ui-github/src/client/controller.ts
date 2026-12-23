@@ -89,11 +89,14 @@ export class GithubController {
     this.mounted = null
     return this.cancel()
   }
-  /** Clear all facts on reconnect or credential metadata invalidation; refresh stays explicit. */
+  /**
+   * Clear all facts on reconnect or credential metadata invalidation; refresh stays explicit. Before the first
+   * read nothing is stale: the first connection also resets, before or after this plugin loads.
+   */
   invalidate(): void {
     this.read?.abort()
     void this.cancel()
-    this.publish({ ...empty(), phase: 'stale' })
+    this.publish({ ...empty(), phase: this.getSnapshot().phase === 'cold' ? 'cold' : 'stale' })
   }
   /** Explicitly read account, registered PAT flow, and the first repository page.
    * @returns Completion of the shared metadata refresh.

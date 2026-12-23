@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "op": "initialize" },
+    { "op": "newSession" },
+    { "op": "prompt", "text": "Run a program whose code is exactly: return 1. Then reply with exactly PROGRAM_REFUSED and stop." }
+  ]
+}

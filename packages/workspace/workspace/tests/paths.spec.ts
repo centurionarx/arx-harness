@@ -22,7 +22,6 @@ describe('isFullyQualifiedPath', () => {
     expect(isFullyQualifiedPath('//?/C:/work', win32)).toBe(true)
     // A bare UNC prefix passes this test; realpath then rejects it as missing.
     expect(isFullyQualifiedPath('\\\\', win32)).toBe(true)
-    // Each of these resolves against a process-wide current drive or directory.
     expect(isFullyQualifiedPath('C:work', win32)).toBe(false)
     expect(isFullyQualifiedPath('C:', win32)).toBe(false)
     expect(isFullyQualifiedPath('\\work', win32)).toBe(false)

@@ -37,7 +37,8 @@ jobs:
   # 'selfhosted' (repo Settings → Actions → Variables; writer-manageable
   # repository state — not PR-editable, no merge required) retargets all
   # three onto the in-house
-  # vm-backup pool and re-running the failed jobs is the entire switch —
+  # vm-backup pool, for pull requests from a branch of this repository, and
+  # re-running the failed jobs is the entire switch —
   # see .agents/notes/implemented/process/2026-07-26-ci-failover-runbook.md. The
   # in-house pool's readiness is proven on demand by dispatching ci-master.yml
   # with suite self-hosted-linux-drill (the serial-linux-selfhosted job). The Windows failover
@@ -48,6 +49,7 @@ jobs:
     runs-on: >-
       ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
+          && github.event.pull_request.head.repo.full_name == github.repository
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-24.04' }}
     name: node 24 / static
@@ -80,7 +82,7 @@ jobs:
       # compression and upload on the paid latency-critical path. Skipped
       # under failover — see the coverage lane's identical rationale.
       - uses: actions/cache/restore@v4
-        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
+        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.head.repo.full_name != github.repository
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
@@ -100,6 +102,7 @@ jobs:
     runs-on: >-
       ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
+          && github.event.pull_request.head.repo.full_name == github.repository
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-24.04' }}
     name: node 24 / coverage
@@ -141,7 +144,7 @@ jobs:
       # already serves warm installs, while restoring the hosted archive
       # would spend ~52 s pulling ~180 MB into that populated store.
       - uses: actions/cache/restore@v4
-        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
+        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.head.repo.full_name != github.repository
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
@@ -169,6 +172,7 @@ jobs:
     runs-on: >-
       ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
+          && github.event.pull_request.head.repo.full_name == github.repository
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-24.04' }}
     name: node 24 / snapshots and artifacts
@@ -178,7 +182,7 @@ jobs:
       # replayed sessions starved each other until a child's second turn missed
       # the harness's persistence wait and `dev:web` missed its readiness bound.
       # The failover pool is a shared 64-core VM and keeps the larger counts.
-      ARX_GATE_CONCURRENCY: ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && '8' || '4' }}
+      ARX_GATE_CONCURRENCY: ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && '8' || '4' }}
       ARX_NODE_COMPAT_SKIP_TYPECHECK: '1'
       ARX_OXLINT_THREADS: '8'
       ARX_PUBLINT_CONCURRENCY: '8'
@@ -188,8 +192,8 @@ jobs:
       # scenarios assert against — a live workflow run collapses its panel
       # seconds after starting, and a paced stream ends whether or not the
       # browser kept up. Those windows are what four workers were losing.
-      ARX_WEB_SNAPSHOT_WORKERS: ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && '6' || '2' }}
-      ARX_SNAPSHOT_MAX_CONCURRENCY: ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && '12' || '8' }}
+      ARX_WEB_SNAPSHOT_WORKERS: ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && '6' || '2' }}
+      ARX_SNAPSHOT_MAX_CONCURRENCY: ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && '12' || '8' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -217,7 +221,7 @@ jobs:
       # entry until it evicts, after which the store is cold. Skipped under failover
       # — the self-hosted VM's persistent store is already warm.
       - uses: actions/cache/restore@v4
-        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
+        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.head.repo.full_name != github.repository
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
@@ -226,7 +230,7 @@ jobs:
 
       # Skipped under failover: the VM's persistent browser cache is already warm.
       - uses: actions/cache/restore@v4
-        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
+        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.head.repo.full_name != github.repository
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
@@ -247,13 +251,13 @@ jobs:
           exit "$sandbox_status"
 
       - name: Install Playwright Chromium and hosted dependencies
-        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
+        if: vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' || github.event.pull_request.head.repo.full_name != github.repository
         run: pnpm --filter @arx-ai/arx-web-frontend exec playwright install --with-deps chromium
 
       # The persistent VM image owns Playwright's Linux system packages; do
       # not mutate the shared host with apt on every failover run.
       - name: Install Playwright Chromium on the failover VM
-        if: vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]'
+        if: vars.ARX_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
         run: pnpm --filter @arx-ai/arx-web-frontend exec playwright install chromium
 
       - name: Run compatibility, snapshot, and artifact gates
@@ -307,7 +311,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v6.3.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.10'
           cache: pip
@@ -425,8 +429,9 @@ jobs:
   # blocks the merge and the verdict waits for this, the slowest job. Under
   # normal operation it runs on the standard hosted runner; under
   # Windows failover (ARX_CI_FAILOVER_WINDOWS=selfhosted) it retargets onto the
-  # in-house self-hosted Windows pool. Dependabot PRs are excluded from the
-  # self-hosted pool and stay queued for the hosted runner — see the failover
+  # in-house self-hosted Windows pool. Dependabot PRs and PRs from another
+  # repository are excluded from the self-hosted pool and stay queued for the
+  # hosted runner — see the failover
   # runbook. This Windows switch is independent of the Linux
   # ARX_CI_FAILOVER_LINUX variable that retargets the three required Linux jobs
   # and the all-checks-passed verdict above.
@@ -435,6 +440,7 @@ jobs:
     runs-on: >-
       ${{ vars.ARX_CI_FAILOVER_WINDOWS == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
+          && github.event.pull_request.head.repo.full_name == github.repository
           && fromJSON('["self-hosted", "arx-win-ci", "windows"]')
           || 'windows-2025' }}
     name: windows node 24 / native complete
@@ -443,7 +449,7 @@ jobs:
       # Instrumented process and polling fixtures can exceed Vitest's defaults
       # under the complete lane's concurrent gate load.
       ARX_COVERAGE_TEST_TIMEOUT_MS: '30000'
-      ARX_WINDOWS_POOL: ${{ vars.ARX_CI_FAILOVER_WINDOWS == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && 'self-hosted' || 'hosted' }}
+      ARX_WINDOWS_POOL: ${{ vars.ARX_CI_FAILOVER_WINDOWS == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && 'self-hosted' || 'hosted' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -583,6 +589,7 @@ jobs:
     runs-on: >-
       ${{ vars.ARX_CI_FAILOVER_LINUX == 'selfhosted'
           && github.event.pull_request.user.login != 'dependabot[bot]'
+          && github.event.pull_request.head.repo.full_name == github.repository
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
     needs: [node-24, node-24-coverage, node-24-consumers, node-compat, python-sdk, python-runtime, windows, windows-native]

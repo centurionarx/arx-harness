@@ -74,6 +74,19 @@ export class BootPage {
     this.render()
   }
 
+  /**
+   * Replace the progress indicator with interactive content; {@link showLoading} restores it.
+   * @param content - element shown below the wordmark.
+   */
+  showContent(content: HTMLElement): void {
+    this.card.replaceChildren(this.wordmark, content)
+  }
+
+  /** Show the progress indicator again, reusing its nodes. */
+  showLoading(): void {
+    this.card.replaceChildren(this.wordmark, this.spinner, this.hint)
+  }
+
   /** Detach the page before or after the UI renderer takes the mount point. */
   dispose(): void {
     this.root.remove()
@@ -84,7 +97,7 @@ export class BootPage {
     const failed = [...this.states].filter(([, state]) => state === 'failed').map(([id]) => id)
     if (this.failure === undefined && failed.length === 0) {
       if (this.spinner.parentElement !== this.card) {
-        this.card.replaceChildren(this.wordmark, this.spinner, this.hint)
+        this.showLoading()
       }
       return
     }

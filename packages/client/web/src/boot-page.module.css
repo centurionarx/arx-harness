@@ -1,20 +1,24 @@
 /* The framework-free boot page cannot depend on theme delivery succeeding. */
 
-.boot {
+.boot,
+.accessDialog {
   --arx-boot-bg: #fff;
   --arx-boot-label-primary: #0f1115;
   --arx-boot-label-secondary: #61666b;
   --arx-boot-label-tertiary: #81858c;
   --arx-boot-border: rgb(0 0 0 / 10%);
   --arx-boot-brand: #0f1115;
+}
 
+.boot {
   height: 100%;
   display: grid;
   place-items: center;
   background: var(--arx-alias-bg-base, var(--arx-boot-bg));
 }
 
-:global(body[data-ds-dark-theme]) .boot {
+:global(body[data-ds-dark-theme]) .boot,
+:global(body[data-ds-dark-theme]) .accessDialog {
   --arx-boot-bg: #151517;
   --arx-boot-label-primary: #f9fafb;
   --arx-boot-label-secondary: #cfd3d6;
@@ -101,4 +105,73 @@
   line-height: 18px;
   color: var(--arx-alias-label-secondary, var(--arx-boot-label-secondary));
   white-space: pre-wrap;
+}
+
+.access {
+  width: min(420px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--arx-alias-label-primary, var(--arx-boot-label-primary));
+}
+
+.accessTitle {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.accessText {
+  margin: 0;
+  color: var(--arx-alias-label-secondary, var(--arx-boot-label-secondary));
+}
+
+.accessField {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.accessField,
+.accessButton {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--arx-alias-label-tertiary, var(--arx-boot-label-tertiary));
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.accessButton {
+  cursor: pointer;
+}
+
+.accessButton:hover {
+  border-color: var(--arx-alias-label-primary, var(--arx-boot-label-primary));
+}
+
+.accessField:focus-visible,
+.accessButton:focus-visible {
+  outline: 2px solid var(--arx-alias-label-primary, var(--arx-boot-label-primary));
+  outline-offset: 2px;
+}
+
+.accessDialog {
+  padding: 24px;
+  border: 1px solid var(--arx-boot-border);
+  border-radius: 12px;
+  background: var(--arx-alias-bg-base, var(--arx-boot-bg));
+}
+
+.accessDialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.accessDialog .access {
+  width: min(420px, calc(100vw - 96px));
 }

@@ -44,6 +44,15 @@ describe('Agent Team projection', () => {
     expect(agentTeamProjectionDefinition.wire.view(projected).members).toHaveLength(1)
   })
 
+  it('uses an ordinary fork as the lead of its own Team and ignores its source Team', () => {
+    const { origin: _origin, ...fork } = child
+    const state = agentTeamProjectionDefinition.init(fork, fork.seedLength ?? 0)
+    expect(agentTeamProjectionDefinition.apply(state, memberEvent())).toBe(state)
+    const projected = agentTeamProjectionDefinition.apply(state, memberEvent(TeamId(fork.id)))
+    expect(agentTeamProjectionDefinition.wire.view(projected)).toMatchObject({ teamId: fork.id, leadId: fork.id })
+    expect(projected.members).toHaveLength(1)
+  })
+
   it('ignores another Team with the same state reference', () => {
     const state = agentTeamProjectionDefinition.init(root, 0)
     expect(agentTeamProjectionDefinition.apply(state, memberEvent(TeamId('other')))).toBe(state)
