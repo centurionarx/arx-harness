@@ -37,7 +37,7 @@ The worker reaches nothing but the relay socket. It listens on a loopback port o
 - **Requests** — a scoped request starts the worker of its workspace when none runs. Control's credential never reaches a worker, and only listed headers pass in either direction. A request without a workspace goes to a running worker of the user, and is refused when there is none.
 - **Cancellation** — the confirmation waits until the work has stopped. Any request that did not declare itself quiescent may have started a turn, so its cancellation stops the whole worker. A request that leaves no running work, which is an event stream, a read, a new session or an answer to a question, ends alone while the worker has another request of the same workspace and confirms the end of this one. A page reload therefore does not end a turn: the worker's history calls move to a lease that is still live. Work of a page that was abandoned while it changed something else, such as a rename, still stops the worker. When the stop fails, the answer is 503 without a confirmation and the next request for that worker tries the stop again.
 - **Capacity** — `maxWorkers` bounds the processes of the machine. A new workspace takes the place of the longest unused worker whose agents are idle, and is refused with 503 when there is none. A user's session list needs a worker for each of the user's workspaces at the same time, so `maxWorkers` must cover the users expected at one time multiplied by control's `maxWorkspacesPerUser`. A worker without requests and with idle agents stops after `idleWorkerMs`.
-- **Model use** — the relay exchanges the worker's token for the operator's credential and forwards only the inference request of the configured protocol, for the models of the profile. A request, its messages and their content may have only the fields and types that the model adapters send, and the relay forwards the values that it checked, not the received bytes. It therefore refuses tool schemas that refer to an address, and tools that the provider runs itself, such as Web search or remote MCP servers, and images or documents by URL or stored file id: with these, the provider reaches sites that the deployment's network rules do not see. A new field of a model adapter needs an entry in [`relay.ts`](src/relay.ts). `requestsPerHour` and `concurrentRequests` apply to one user over all workspaces and count refused requests as well; a request over a limit receives 429. The hour is a fixed window, so twice the limit can run around its end. Error answers of a provider lose every occurrence of the configured credential.
+- **Model use** — the relay exchanges the worker's token for the operator's credential and forwards only the inference request of the configured protocol, for the models of the profile. A request, its messages and their content may have only the fields and types that the model adapters send, and the relay forwards the values that it checked, not the received bytes. It therefore refuses tool schemas that refer to an address, and tools that the provider runs itself, such as Web search or remote MCP servers, and images or documents by URL or stored file id: with these, the provider reaches sites that the deployment's network rules do not see. Requests of the Responses protocol always tell the provider not to store the answer. A new field of a model adapter needs an entry in [`relay.ts`](src/relay.ts). `requestsPerHour` and `concurrentRequests` apply to one user over all workspaces and count refused requests as well; a request over a limit receives 429. The hour is a fixed window, so twice the limit can run around its end. Error answers of a provider lose every occurrence of the configured credential.
 
 The deadlines depend on each other. `startTimeoutMs` bounds the start of a process and its boot, and control's `requestTimeoutMs` must exceed it, because the first request of a workspace waits for that start. `probeTimeoutMs` bounds each question to a running worker; no answer means busy, or not ended. Control's `cancellationTimeoutMs` must exceed the longest `WorkerHost.start` and `WorkerHost.stop` together plus `probeTimeoutMs`.
 
@@ -78,7 +78,7 @@ An invalid configuration ends the program before it starts or stops anything, an
 
 ## Trust
 
-Treat everything the worker sends as written by the agent. Commands share its loopback port and its system user, so they may obtain the relay token and the current history capability while the worker runs. With them they can send model requests, which the relay bounds per user, and read every session of this workspace, append events and create forks; stored events cannot be changed or deleted. They gain no access to another workspace, because control checks each capability against its scope. The relay token is absent from the environment of commands, and descriptor 3 is not inherited; both only make this harder.
+Treat everything the worker sends as written by the agent. Commands share its loopback port and its system user, so they may obtain the relay token and the current history capability while the worker runs. With them they can send model requests, which the relay bounds per user, and read every session of this workspace, append events and create forks; stored events cannot be changed or deleted. They gain no access to another workspace, because control checks each capability against its scope. The relay token is absent from the environment of commands, and descriptor 3 is not inherited; both only make this harder. A command that gains control of the worker process itself could also declare a request quiescent that left work running. Control then ends its lease, and that work can outlast a logout or a block until the supervisor stops the worker after `idleWorkerMs`. It still has no history access, because control refuses the ended lease.
 
 ## Model Experience
 
@@ -86,7 +86,7 @@ Treat everything the worker sends as written by the agent. Commands share its lo
 
 #### What the model sees
 
-The base composition with this persona and without the Web tools; commands, files and searches run in the assigned volume.
+The base composition with this persona and without the Web, subagent and workflow tools; commands, files and searches run in the assigned volume.
 
 ##### Persona
 
@@ -96,7 +96,7 @@ You are a coding agent powered by the {{model}} model. Your working directory is
 
 #### Token effect
 
-Fixed: one persona sentence, minus the schemas of the Web tools that the worker does not mount.
+Fixed: one persona sentence, minus the schemas and the guidance of the tools that the worker does not mount.
 
 #### KV Cache effect
 
@@ -110,6 +110,7 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 - **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.
 - **An idle stop ends background jobs** — a job that outlives its turn does not make an agent busy, so it ends with the worker after `idleWorkerMs` or when another workspace needs the place.
 - **No network** — Web search and fetch are not mounted, and package managers fail unless the deployment adds an egress path.
+- **No subagents and no workflows** — control stores only sessions that it allocated, and a child session gets its id in the worker. The tools that start children are therefore not mounted. Support needs an allocation of child sessions in control.
 - **Linux only** — the process needs an inherited listening descriptor and a Unix-domain relay socket.
 - **User settings do not persist** — no settings provider is mounted, so a saved default model lasts as long as the process.
 - **Local records last as long as `ARX_HOME`** — message feedback and other stored records live in the worker's own directory and are lost when the deployment removes it. Session history is in control and is not affected.

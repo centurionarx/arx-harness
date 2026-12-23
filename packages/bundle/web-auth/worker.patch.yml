@@ -33,6 +33,25 @@
 - id: tool-web
   disabled: true
 
+# Control stores only sessions that it allocated, so the first write of a child
+# session is refused and the child fails.
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-report
+  disabled: true
+- id: workflow-worker-thread
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-ralph
+  disabled: true
+
 - id: agent-default-model
   config: !!js ctx.workerAssignment.defaultModel
 

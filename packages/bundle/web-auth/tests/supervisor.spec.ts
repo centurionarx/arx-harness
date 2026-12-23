@@ -571,7 +571,7 @@ describe('worker relay', () => {
     }
     const controlOrigin = await listen(async (request, response) => {
       control.push({ url: request.url!, headers: request.headers, body: await json(request) })
-      response.writeHead(control.length === 1 ? 200 : 403, { 'content-type': 'application/json' }).end('{"value":"stored"}')
+      response.writeHead(control.length === 1 ? 200 : 401, { 'content-type': 'application/json' }).end('{"value":"stored"}')
     })
     const baseURL = await listen(async (request, response) => {
       const body = await text(request)
@@ -667,16 +667,20 @@ describe('worker relay', () => {
   it('refuses stored items, instructions with content and output schemas of the Responses protocol', async () => {
     const f = await relay({ requestsPerHour: 50 }, 'openai-responses'), path = '/_arx/model/company%2Fmain/responses'
     const status = async (change: object) => (await f.model({ model: 'small', input: 'x', ...change }, { path })).status
-    for (const change of [{ input: [{ id: 'msg_other' }] }, { input: [null] }, { input: [{ type: 'item_reference', id: 'msg_other' }] },
+    for (const change of [{ input: [{ id: 'msg_other' }] }, { input: [null] }, { input: [{ type: 'message', id: 'msg_other' }] },
+      { input: [{ role: 'user', id: 'msg_other' }] }, { store: true }, { input: [{ type: 'item_reference', id: 'msg_other' }] },
       { instructions: [{ type: 'input_image', image_url: 'https://leak.invalid' }] }, { previous_response_id: 'other' },
       { text: { format: { type: 'json_schema', schema: { $ref: 'https://leak.invalid' } } } }]) expect(await status(change)).toBe(403)
     expect(await status({ input: [{ role: 'user', content: 'x' }], text: { verbosity: 'low' } })).toBe(200)
+    expect(f.provider[0]!.body).toMatchObject({ store: false })
   })
 
-  it('admits a fallback only to a model of the same profile', async () => {
+  it('admits a fallback only to a model of the same profile, and no output schema', async () => {
     const f = await relay({}, 'anthropic-messages'), path = '/_arx/model/company%2Fmain/v1/messages'
     const status = async (model: string) => (await f.model({ model: 'small', fallbacks: [{ model }] }, { path })).status
     expect([await status('small'), await status('expensive')]).toEqual([200, 403])
+    const format = { type: 'json_schema', schema: { $ref: 'https://leak.invalid' } }
+    expect((await f.model({ model: 'small', output_config: { format } }, { path })).status).toBe(403)
   })
 
   it.each([['openai-completions', openAICompletionsApi], ['openai-responses', openAIResponsesApi],
@@ -790,6 +794,6 @@ describe('worker relay', () => {
     expect([stored.status, await stored.json()]).toEqual([200, { value: 'stored' }])
     expect(f.control[0]).toMatchObject({ headers: { 'x-arx-worker-capability': 'own' }, body: { operation: 'list' } })
     expect(f.control[0]!.headers.authorization).toBeUndefined()
-    expect((await history()).status).toBe(403)
+    expect((await history()).status).toBe(401)
   })
 })

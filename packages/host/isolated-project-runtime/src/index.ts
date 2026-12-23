@@ -397,7 +397,7 @@ export class IsolatedProjectRuntime extends Service {
       const capability = request.headers.get(WORKER_CAPABILITY_HEADER)
       const lease = [...this.leases.values()].find(value => value.capability === capability)
       if (lease === undefined || lease.controller.signal.aborted || this.closing || this.unsafe
-      ) failure('RUNTIME_BROKER', 403, 'Worker operation unavailable')
+      ) failure('RUNTIME_BROKER', 401, 'Worker operation unavailable')
       ended = () => lease.controller.signal.aborted
       const text = Buffer.from(await boundedBody(new Response(request.body), this.config.maxRequestBytes)).toString()
       request.signal.throwIfAborted()
@@ -416,9 +416,10 @@ export class IsolatedProjectRuntime extends Service {
       } finally { lease.brokerTasks.delete(job) }
     } catch (error) {
       return Response.json({ error: 'Worker operation refused' },
-        // A lease that ended during the operation is refused like one that ended before it: the worker may repeat
-        // the call under another lease, which an append supports even when control had already committed it.
-        { status: error instanceof WebIdentityError ? error.status : ended() ? 403 : 503, headers })
+        // 401 says that the lease has ended, before or during the operation, and any other status refuses the operation
+        // itself. After 401 the worker may repeat the call under another lease, which an append supports even when
+        // control had already committed it.
+        { status: ended() ? 401 : error instanceof WebIdentityError ? error.status : 503, headers })
     }
   }
 

@@ -39,7 +39,7 @@ export async function relay(root: string) {
     void (async () => {
       const body = JSON.parse(await text(request)) as unknown
       if (request.url === '/_arx/worker-history') {
-        if (request.headers['x-arx-worker-capability'] !== capability) { response.writeHead(403).end('{"error":"refused"}'); return }
+        if (request.headers['x-arx-worker-capability'] !== capability) { response.writeHead(401).end('{"error":"refused"}'); return }
         broker.push(body as BrokerRequest)
         if (faults.append && (body as BrokerRequest).operation === 'append') { response.writeHead(500).end('{"error":"private cause"}'); return }
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: answer(body as BrokerRequest) }))

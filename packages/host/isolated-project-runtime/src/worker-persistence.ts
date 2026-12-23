@@ -173,7 +173,7 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
     }
     const receipt = JSON.parse(Buffer.concat(chunks, length).toString()) as BrokerResult
     if (!response.ok || receipt.error !== undefined) {
-      throw new BrokerRefusal(response.status === 401 || response.status === 403)
+      throw new BrokerRefusal(response.status === 401)
     }
     return receipt.value
   }

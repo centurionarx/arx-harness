@@ -64,7 +64,8 @@ const INFERENCE_SCHEMAS = {
   'openai-responses': z.strictObject({ model: z.string(),
     tools: z.array(z.strictObject({ type: z.enum(['function', 'custom']),
       ...fields('name', 'description', 'parameters', 'strict', 'format', 'defer_loading') })).optional(),
-    instructions: z.string().optional(), store: z.literal(false).optional(),
+    // Without the field, the provider stores the answer, and a later request could name it.
+    instructions: z.string().optional(), store: z.literal(false).default(false),
     text: z.strictObject({ verbosity: z.unknown() }).optional(),
     ...fields('input', 'stream', 'max_output_tokens', 'temperature', 'top_p', 'tool_choice', 'parallel_tool_calls',
       'reasoning', 'include', 'prompt_cache_key', 'prompt_cache_options', 'prompt_cache_retention') }),
@@ -72,8 +73,9 @@ const INFERENCE_SCHEMAS = {
     tools: z.array(z.strictObject({ type: z.literal('custom').optional(), ...fields('name', 'description', 'input_schema', 'cache_control',
       'strict', 'eager_input_streaming', 'defer_loading', 'input_examples') })).optional(),
     fallbacks: z.array(z.strictObject({ model: z.string() })).optional(),
+    output_config: z.strictObject({ effort: z.unknown() }).optional(),
     ...fields('messages', 'system', 'stream', 'max_tokens', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'tool_choice', 'thinking',
-      'output_config', 'metadata', 'cache_control') }),
+      'metadata', 'cache_control') }),
 }
 
 /** Content that the model adapters send. Any other type can make the provider load an address or a stored file, or run a tool. */
@@ -135,8 +137,10 @@ function parseInference(api: keyof typeof INFERENCE_SCHEMAS, body: Buffer): { mo
   try {
     const inference: Inference = INFERENCE_SCHEMAS[api].parse(JSON.parse(body.toString()))
     const { model, fallbacks = [], messages, system, input, tools } = inference
-    // The Responses protocol reads an item without a type and a role as a reference to a stored item.
-    const reference = Array.isArray(input) && input.some(item => !('type' in Object(item) || 'role' in Object(item)))
+    // The Responses protocol reads an item without a type and a role as a reference to a stored item. A message needs
+    // content. A reasoning item can be a bare id, because some providers omit its encrypted content.
+    const reference = Array.isArray(input) && input.some((item: { type?: unknown; role?: unknown; content?: unknown } | null) =>
+      (item?.type ?? 'message') === 'message' && (item?.role === undefined || item.content === undefined))
     if (reference || ![messages, system, input].every(isSelfContained) || !isLocalSchema(tools)) return undefined
     return { models: [model, ...fallbacks.map(fallback => fallback.model)], body: JSON.stringify(inference) }
   } catch { return undefined } // Not JSON, a refused field, or nesting deeper than the stack. The caller answers each alike.
