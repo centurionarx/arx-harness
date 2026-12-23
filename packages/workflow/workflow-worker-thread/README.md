@@ -78,7 +78,7 @@ Terminal outcome is first-wins at host claim points. An accepted external cancel
 
 Worker error, message failure, or premature exit closes message admission before cleanup, then resolves `error` unless cancellation already owns the run. Late queued messages cannot create children or narrate after that logical boundary.
 
-The host logs the complete stack of a script error, child start or result failure, or worker error at `error` level, which the log service retains by default; a script error or child start failure that arrives after cancellation is not logged. A script error's stack is cut at 16,384 characters, and so are the message and stack of a confined worker's error. `result.error` and the `message` of a child failure that a script catches carry only the message and script frames.
+The host logs the complete stack of a script error, child start or result failure, or worker error at `error` level, which the log service retains by default; a script error that arrives after cancellation is not logged, nor is a child start failure that arrives after cancellation, settlement, or worker death. A runner that cannot start the process is reported only in `result.error`. A script error's stack is cut at 16,384 characters, and so are the message and stack of a confined worker's error. `result.error` and the `message` of a child failure that a script catches carry only the message and script frames.
 
 The host keeps a ledger of forwarded child starts. A graceful worker supplies their ends; death or force termination synthesizes any missing end as cancelled. Every forwarded `workflow/agent-start` is therefore paired exactly once, although cleanup after an already-arrived workflow result may complete afterward.
 

@@ -125,10 +125,14 @@ export interface ComposedProfile {
  * roots configured by any layer stay scanned, and the shipped root keeps
  * winning a duplicate id. The roster row is read at the top level of the
  * composed tree, where the shipped bundles insert it. A `!!js` expression in
- * place of `roots` becomes an expression that prepends the shipped root to
- * its value, so a value that is not a list fails when the Loader evaluates
- * it. A composition without that row gets no patch, and neither does a
- * literal `roots` that is not a list, so the roster's own schema reports it.
+ * place of `roots`, or of the whole `config`, becomes an expression that
+ * prepends the shipped root to the roots it yields. The original text is
+ * evaluated by a nested `eval`, as the Loader evaluates it alone, so a
+ * trailing comment or semicolon stays valid. A `roots` that evaluates to
+ * `undefined` or `null` counts as an empty list; any other value that cannot
+ * be spread fails when the Loader evaluates it. A composition without that
+ * row gets no patch, and neither does a literal `roots` that is not a list, so
+ * the roster's own schema reports it.
  * @param layers - the source patch layers of one generation, in application order.
  * @param shippedRoot - the shipped preset directory.
  * @returns the roster patch, or `undefined` when none applies.
@@ -140,10 +144,14 @@ export function resolveAgentPresetsPatch(
   const row = composeEntries(layers).find(entry => entry.id === AGENT_PRESETS_ROW_ID)
   if (row === undefined) return undefined
   const config = (row.config ?? {}) as Record<string, unknown>
-  const roots: unknown = config['roots'] ?? []
   const shipped = { path: shippedRoot, trust: 'system' }
+  if (isJsExpr(config)) {
+    const merged = `(config => ({ ...config, roots: [${JSON.stringify(shipped)}, ...config?.roots ?? []] }))`
+    return { id: AGENT_PRESETS_ROW_ID, config: { __jsExpr: `${merged}(eval(${JSON.stringify(config.__jsExpr)}))` } }
+  }
+  const roots: unknown = config['roots'] ?? []
   if (isJsExpr(roots)) {
-    const prepended = { __jsExpr: `[${JSON.stringify(shipped)}, ...(${roots.__jsExpr})]` }
+    const prepended = { __jsExpr: `[${JSON.stringify(shipped)}, ...eval(${JSON.stringify(roots.__jsExpr)}) ?? []]` }
     return { id: AGENT_PRESETS_ROW_ID, config: { ...config, roots: prepended } }
   }
   if (!Array.isArray(roots)) return undefined

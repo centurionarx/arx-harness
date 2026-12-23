@@ -31,6 +31,12 @@ describe('jsonValue', () => {
     ]
     for (const value of rejected) expect(jsonValue.safeParse(value).success).toBe(false)
   })
+
+  it('reports the path of the first part that is not JSON', () => {
+    expect(jsonValue.safeParse({ ok: 1, nested: { list: [0, undefined] } }).error?.issues)
+      .toMatchObject([{ path: ['nested', 'list', 1], message: 'Expected a JSON value' }])
+    expect(jsonValue.safeParse(1n).error?.issues).toMatchObject([{ path: [] }])
+  })
 })
 
 describe('plainRecord', () => {
@@ -47,5 +53,11 @@ describe('plainRecord', () => {
     for (const value of [null, [], 'a', new Map(), { a: -1 }, { a: 'x' }]) {
       expect(counts.safeParse(value).success).toBe(false)
     }
+  })
+
+  it('reports each refused entry under its key', () => {
+    const nested = plainRecord(z.object({ count: z.number() }))
+    expect(nested.safeParse({ a: { count: 1 }, b: { count: 'x' }, c: null }).error?.issues.map(issue => issue.path))
+      .toEqual([['b', 'count'], ['c']])
   })
 })

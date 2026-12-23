@@ -111,7 +111,39 @@ describe('shipped preset root at boot', () => {
     const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
 
     expect(() => { interpolate({ shared: { path: '/srv/team-presets' } }, config) }).toThrow(TypeError)
-    expect(() => { interpolate({ shared: undefined }, config) }).toThrow(TypeError)
+  })
+
+  it.each(['shared // team roots', 'shared;'])('keeps the !!js roots expression %j valid', (expression) => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { roots: { __jsExpr: expression } } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ shared: [TEAM_ROOT] }, config))
+      .toEqual({ roots: [{ path: '/shipped', trust: 'system' }, TEAM_ROOT] })
+  })
+
+  it.each([undefined, null])('counts a !!js roots expression that yields %s as an empty list', (shared) => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { roots: { __jsExpr: 'shared' } } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ shared }, config)).toEqual({ roots: [{ path: '/shipped', trust: 'system' }] })
+  })
+
+  it.each([
+    ['roots of its own', { default: 'code', roots: [TEAM_ROOT] }, { default: 'code' }, [TEAM_ROOT]],
+    ['no roots', { default: 'code' }, { default: 'code' }, []],
+    ['no value', undefined, {}, []],
+  ])('prepends the shipped root to a !!js config that yields %s', (_case, whole, rest, roots) => {
+    const row: PatchOptions = {
+      insert: [{ id: 'agent-presets', name: 'x', config: { __jsExpr: 'whole // team config' } }],
+    }
+    const config: unknown = resolveAgentPresetsPatch([[row]], '/shipped')?.config
+
+    expect(interpolate({ whole }, config))
+      .toEqual({ ...rest, roots: [{ path: '/shipped', trust: 'system' }, ...roots] })
   })
 
   it('patches nothing without a roster row, or over literal roots that are not a list', () => {

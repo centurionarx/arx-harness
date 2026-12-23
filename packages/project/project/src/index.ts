@@ -933,7 +933,12 @@ export class ProjectService extends TypertRemoteService {
         if (outputTruncated) return unavailable('evaluation output was truncated; deterministic checks are inconclusive', null)
         const expectedSubstringMatches = (definition.checks.expectedSubstrings ?? []).map(expected => output.includes(expected))
         let validJson = false
-        try { JSON.parse(output); validJson = true } catch {}
+        try {
+          JSON.parse(output)
+          validJson = true
+        } catch {
+          // `output` is a string, so only its SyntaxError reaches here; `validJson` stays false.
+        }
         const checks = [
           ...expectedSubstringMatches,
           ...definition.checks.validJson === undefined ? [] : [validJson === definition.checks.validJson],
