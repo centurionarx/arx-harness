@@ -49,7 +49,7 @@ On Linux with Node 22 the worker-thread spec takes 11.3–11.6 s instead of 24.3
 
 ## Consequences
 
-Source-mode workers load like built workers: one prebuilt module, no loader hooks. Unit tests do not exercise tsx inside the worker, and stack frames from engine code inside the worker point into the bundle, as they do in built mode.
+Source-mode workers load like built workers: one prebuilt module, no loader hooks. Unit tests do not exercise tsx inside the worker, and stack frames from engine code inside the worker point into the bundle, as they do in built mode, under the name `arx-workflow-worker.bundle.mjs` that its `sourceURL` comment sets.
 
 Engine load in source mode pays one esbuild build and starts esbuild's service process, which esbuild keeps unreferenced for the life of the host.
 

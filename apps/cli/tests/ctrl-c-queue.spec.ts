@@ -84,7 +84,19 @@ describe('Ctrl+C with a queued message', () => {
     rmSync(home, { recursive: true, force: true, maxRetries: 5 })
   })
 
-  /** Start `arx` in a terminal and resolve once it prints its URL. */
+  /** Exchange a printed access link for the credential its page would hold. */
+  async function redeem(link: URL) {
+    const response = await fetch(new URL('/api/access', link), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: link.hash.slice('#access='.length) }),
+    })
+    expect(response.status).toBe(200)
+    const { key } = await response.json() as { key: string }
+    return { key, cookie: response.headers.get('set-cookie')!.split(';')[0]! }
+  }
+
+  /** Start `arx` in a terminal and resolve once it prints its access link. */
   async function startArx() {
     const launch = resolveExampleLaunch({
       srcBin, tsconfigPath, mode: 'src',
@@ -106,20 +118,24 @@ describe('Ctrl+C with a queued message', () => {
       graceMs: 2_000,
     })
     let output = ''
-    const url = await new Promise<string>((resolve, reject) => {
+    const link = await new Promise<URL>((resolve, reject) => {
       terminal.output.on('data', (chunk: Buffer) => {
         output += chunk.toString()
-        const match = /arx web: (http:\/\/127\.0\.0\.1:\d+)/u.exec(output)
-        if (match?.[1] !== undefined) resolve(match[1])
+        const match = /arx web: (http:\/\/127\.0\.0\.1:\d+\/#access=[\w-]{43})/u.exec(output)
+        if (match?.[1] !== undefined) resolve(new URL(match[1]))
       })
-      void terminal.done.then(() => { reject(new Error(`arx ended before it printed its URL; terminal output:\n${output}`)) }, reject)
+      void terminal.done.then(() => { reject(new Error(`arx ended before it printed its link; terminal output:\n${output}`)) }, reject)
     })
+    const { key, cookie } = await redeem(link)
     return {
-      url,
+      // Node's WebSocket accepts request headers; the browser types declare only protocols.
+      openEvents: () => Reflect.construct(WebSocket, [
+        `ws://${link.host}/api/events.mux`, { protocols: ['arx.access', key], headers: { cookie } },
+      ]) as WebSocket,
       call: async (method: string, payload: Record<string, unknown>): Promise<void> => {
-        const response = await fetch(`${url}/api/${method}`, {
+        const response = await fetch(new URL(`/api/${method}`, link), {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie, 'x-arx-access': key },
           body: JSON.stringify({ type: 'client-request', rpcId: method, method, payload: { sessionId: SESSION, ...payload } }),
         })
         expect(await response.json()).toMatchObject({ result: { ok: true } })
@@ -143,7 +159,7 @@ describe('Ctrl+C with a queued message', () => {
 
     const second = await startArx()
     const frames: string[] = []
-    const stream = new WebSocket(`${second.url.replace('http', 'ws')}/api/events.mux`)
+    const stream = second.openEvents()
     stream.addEventListener('message', ({ data }) => { frames.push(String(data)) })
     await new Promise((resolve) => { stream.addEventListener('open', resolve, { once: true }) })
     // Listing a session's models resumes its agent, as opening it in the page does.

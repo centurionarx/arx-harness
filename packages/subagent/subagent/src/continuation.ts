@@ -883,20 +883,23 @@ export class SubagentContinuationManager {
   }
 
   /**
-   * Return the exact currently resolvable ancestry from `agent` upward. The
-   * first element is always the supplied identity, even when it is already
-   * stale; each ancestor after it must be the registry's current exact entry.
+   * Return the exact currently resolvable delegation ancestry from `agent`
+   * upward. The first element is always the supplied identity, even when it is
+   * already stale; each ancestor after it must be the registry's current exact
+   * entry. The walk follows `parentSession` only from a session whose header
+   * origin is `subagent`: an ordinary fork records its source in the same
+   * field, is owned by its host, and is the root of its own forest.
    */
   private liveLineage(agent: Agent): Agent[] {
     const lineage = [agent]
     const seen = new Set<SessionId>([agent.id])
-    let parentSession = agent.session.header.parentSession
-    while (parentSession !== undefined) {
+    let { origin, parentSession } = agent.session.header
+    while (origin === 'subagent' && parentSession !== undefined) {
       const parent = this.ctx.agents.get(parentSession)
       if (parent === undefined || seen.has(parent.id)) break
       lineage.push(parent)
       seen.add(parent.id)
-      parentSession = parent.session.header.parentSession
+      ;({ origin, parentSession } = parent.session.header)
     }
     return lineage
   }

@@ -162,6 +162,8 @@ describe('authenticated Connection composed with native providers', () => {
     await f.fixture.ctx.webIdentity.setStatus(f.fixture.master!, f.user.userId, 'BLOCKED')
     await closed
     expect(f.supervisor.operations.size).toBe(0)
+    // A revocation cancels the streams on purpose, so it is not logged as a downlink failure.
+    expect(f.fixture.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)).toEqual([])
     expect((await f.post('host.describe')).status).toBe(401)
   }, HARNESS_SETUP_TIMEOUT_MS)
 })

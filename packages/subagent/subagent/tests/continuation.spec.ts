@@ -939,6 +939,50 @@ describe('continuable durability and teardown', () => {
     await waitNoActivation(ctx, sibling.childId)
   })
 
+  it('keeps the subagents of an ordinary fork outside its source session forest', async () => {
+    const releaseTarget = Promise.withResolvers<undefined>()
+    const releaseForkChild = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('source child'), gate: releaseTarget.promise },
+      { chunks: textResponse('fork child'), gate: releaseForkChild.promise },
+      { chunks: textResponse('later fork child') },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    // An ordinary fork records its source in `parentSession` without the
+    // subagent origin, exactly as the Host's session fork creates it.
+    const fork = await ctx.agents.create({
+      sessionId: SessionId('fork'),
+      meta: { parentSession: parent.id },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    parkParent(ctx, parent)
+    parkParent(ctx, fork.agent)
+    const target = await ctx.subagents.startContinuable(startSpec(parent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const forkChild = await ctx.subagents.startContinuable(startSpec(fork.agent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    const forkChildAgent = ctx.agents.get(forkChild.childId)!
+    const cancel = vi.spyOn(forkChildAgent, 'cancel')
+
+    expect(() => { ctx.subagents.interrupt(forkChild.childId, { kind: 'ancestor', agent: parent }) })
+      .toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
+    const drained = ctx.subagents.drainContinuableDescendants([parent])
+    releaseTarget.resolve(undefined)
+    await drained
+
+    expect(ctx.agents.get(target.childId)).toBeUndefined()
+    expect(cancel).not.toHaveBeenCalled()
+    expect(ctx.agents.get(forkChild.childId)).toBe(forkChildAgent)
+    const later = await ctx.subagents.startContinuable(startSpec(fork.agent))
+    await expect(ctx.subagents.startContinuable(startSpec(parent)))
+      .rejects.toMatchObject({ code: 'DRAINING' })
+
+    releaseForkChild.resolve(undefined)
+    await waitNoActivation(ctx, forkChild.childId)
+    await waitNoActivation(ctx, later.childId)
+    await fork.dispose()
+  })
+
   it('retains a continuable root while draining only its descendants', async () => {
     const releaseChild = Promise.withResolvers<undefined>()
     const releaseGrandchild = Promise.withResolvers<undefined>()
