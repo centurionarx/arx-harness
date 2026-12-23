@@ -149,6 +149,20 @@ describe('ConfinedWorker', () => {
     expect(killed.errors).toEqual([expect.any(SandboxUnavailableError)])
   })
 
+  it('names the signal that ended the runner', async () => {
+    // Windows reports an exit code instead of a signal, so the outcome is supplied here.
+    const handle = {
+      collected: {},
+      done: Promise.resolve({ exitCode: null, signal: 'SIGKILL' }),
+      terminate: () => {},
+      waitForExit: () => Promise.resolve(true),
+    } as unknown as SubprocessHandle
+    vi.spyOn(ctx.subprocess, 'spawn').mockReturnValue(handle)
+    const { errors, exit } = start(ECHO)
+    expect(await exit).toBe(1)
+    expect((errors[0] as Error).message).toContain('Runner failure: exit code SIGKILL')
+  })
+
   it('ignores output that is not a frame, including a partial line before one', async () => {
     const { messages, errors, exit } = start(`
       const { writeSync } = process.getBuiltinModule('node:fs')
