@@ -1,4 +1,5 @@
 /** Host HTTP bridge for browser-client RPC. */
+import { inspect } from 'node:util'
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import type {} from '@arx-ai/arx-attachment'
@@ -222,7 +223,9 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   }
   ctx.inject(['apiProxy'], (apiCtx) => {
     assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
-    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy)
+    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, (kind, error) => {
+      apiCtx.logger.error('events.%s downlink failed: %s', kind, inspect(error))
+    })
     const registerDownlink = (
       path: string,
       handle: WebUpgradeRoute['handler'],

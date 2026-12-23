@@ -1,6 +1,6 @@
 # arx-atomic-write
 
-Atomic file replacement with pre-publication flushing, shared by the settings, credentials, and preset-metadata stores, the cross-process writer lock and lease that the settings, credentials, and JSONL session stores use, plus the [private access check](#private-access-check) the identity packages run at startup. Windows private writes use lazily loaded Koffi bindings to create protected current-user-only files before writing content.
+Atomic file replacement with pre-publication flushing, shared by the settings, credentials, and preset-metadata stores, the cross-process writer lock and lease that the settings, credentials, and JSONL session stores use, plus the [private directories](#private-directories) and the [private access check](#private-access-check) the identity packages use at startup. Windows private writes use lazily loaded Koffi bindings to create protected current-user-only files before writing content.
 
 ## Surface
 
@@ -35,6 +35,10 @@ await lease.release()
 `acquireFileLease` takes the same lock, with the same record and the same takeover of a provably gone owner, and holds it across operations until `release()`. A lock whose owner is not provably gone throws `FileLockHeldError` at once, carrying the lock path and, when the record parses, the holder's pid and host, and whether the holder is a lease that this copy of the package holds in this process, including one it is still creating and one whose release failed. A lease stays held for as long as its owner works, so waiting would not be expected to end. A record that vanished or, on Windows, is pending deletion, including one released while its owner was judged, is retried within the default wait; one that keeps vanishing or stays pending until then ends like `withFileLock`, with its `EPERM` when the last create failed with one and otherwise with a timed-out error. A dead owner's record whose takeover failed, as while a scanner holds it open, or lost to another contender's guard, and a record that cannot be read, are retried within the same wait and then throw `FileLockHeldError`, with the last failure as `cause` when the last attempt failed. `release()` removes the lock only while it still holds the record this lease wrote, so a lock another writer created after this one was removed by other means stays; on Windows, a sharing violation (`EBUSY`, or `EPERM` from the removal) is retried within the default wait, and any other failure rejects at once.
 
 How long a contender waits is a property of the operation the holder runs, so it is stated per call through `waitMs`. The default is sized for file work alone; a holder whose cycle includes a network round trip — a credential mutation that refreshes an expired token — states a longer one, because leaving the default would fail every other writer of that file for the duration. The retry cadence stays fixed: it governs how often a contender asks, which no caller has a reason to vary.
+
+## Private directories
+
+`ensurePrivateDirectory(path)` creates a directory and any missing parents. On Windows each one is created under a random sibling name with a protected DACL that grants only the current user full access, inherited by its contents, and is then renamed into place, so no other account can reach it at any time. On POSIX each one is created with mode `0700`, subject to umask, and parent entries are not flushed. An existing directory is left unchanged on every platform; the caller verifies it with the [private access check](#private-access-check). The identity database directory and the authority journal root are created this way.
 
 ## Private access check
 
