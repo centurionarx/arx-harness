@@ -122,8 +122,9 @@ export const PROVIDER_GUIDE_COPY = {
 const SEED_AGE_MS = 60_000
 
 /**
- * The earliest date a message of this test file can carry. Vitest evaluates
- * this module once per test file, before the file seeds or records a message.
+ * The earliest date this run gives a message that has no recorded date. Vitest
+ * evaluates this module once per test file, before the file seeds or records a
+ * message.
  */
 const OLDEST_RUN_MESSAGE = new Date(Date.now() - SEED_AGE_MS)
 

@@ -15,10 +15,10 @@ Both failures were reproduced by shifting the clock of the test processes and of
 
 `captureStableAria` passes the captured text through [`normalizeClockDates`](../../../../apps/web/tests/clock-dates.ts), which removes from a message clock only what the capture date adds:
 
-- The label of the day of the run's oldest message is removed once that day is over. Until then the label stays and fails the golden, because a dated message from today is a defect.
+- The label of the day of the run is removed once that day is over. Until then the label stays and fails the golden, because a dated message from today is a defect.
 - A label from another year is reduced to `M/D`. The goldens keep the day of the fixture, and no committed golden changes. A label that names the current year stays and fails the golden, because the client omits that year.
 
-The oldest message date is the instant the scaffold module loads minus the age it gives seeded Sessions. Vitest evaluates that module once per test file, before the file seeds or records a message.
+The day of the run is the earliest date the run gives a message that has no recorded date: the instant the scaffold module loads, minus the age it gives seeded Sessions. Vitest evaluates that module once per test file, before the file seeds or records a message.
 
 ## Alternatives considered
 
