@@ -495,10 +495,18 @@ export interface Config {
   maxOutputBytes?: number
   /** The worker's max old-generation heap in MiB (`resourceLimits`); overflow kills the worker, surfacing as kind `'worker-exit'`. */
   maxOldGenerationSizeMb?: number
+  /**
+   * Longest message accepted from a confined worker, in bytes (default 16 MiB); a longer one fails
+   * the run. It bounds one binding argument, log entry, or completion value in its wire form, also
+   * when `maxOutputBytes` is larger. Parsing a message blocks the event loop of this process.
+   */
+  maxMessageBytes?: number
+  /** Time between the polite and the forced termination of a confined worker's process tree, in milliseconds (default 3000). */
+  graceMs?: number
 }
 ```
 
-Source: [`packages/code-runtime/code-runtime-worker-thread/src/index.ts:25`](../packages/code-runtime/code-runtime-worker-thread/src/index.ts)
+Source: [`packages/code-runtime/code-runtime-worker-thread/src/index.ts:31`](../packages/code-runtime/code-runtime-worker-thread/src/index.ts)
 
 <a id="arx-aiarx-compaction-basic"></a>
 

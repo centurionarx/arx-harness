@@ -17,7 +17,7 @@ import { Service } from '@arx-ai/cordis'
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import type { Agent } from '@arx-ai/arx-agent'
-import { ConfinedWorker, SandboxUnavailableError } from '@arx-ai/arx-sandbox'
+import { ConfinedWorker } from '@arx-ai/arx-sandbox'
 import type { WorkerHandle } from '@arx-ai/arx-sandbox'
 import type {} from '@arx-ai/arx-sandbox-policy'
 import type {} from '@arx-ai/arx-subprocess'
@@ -241,20 +241,17 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
       worker.on('messageerror', (error) => { worker.emit('error', error) })
       return worker
     }
-    const { mode } = policy
-    const sandbox = this.ctx.get('sandbox')
-    const subprocess = this.ctx.get('subprocess')
-    if (sandbox === undefined || subprocess === undefined) {
-      throw new SandboxUnavailableError(mode, 'the sandbox or subprocess service is not mounted')
-    }
     return new ConfinedWorker({
-      sandbox,
-      subprocess,
-      policy: { ...policy, mode },
+      sandbox: this.ctx.get('sandbox'),
+      subprocess: this.ctx.get('subprocess'),
+      policy: { ...policy, mode: policy.mode },
       entry: this.workerEntry,
       workerData,
       graceMs: Math.max(1, this.config.disposeGraceMs),
       maxMessageBytes: this.config.maxMessageBytes,
+      resourceLimits: {},
+      captureOutput: false,
+      busyReportMs: undefined,
     })
   }
 }

@@ -15,9 +15,11 @@
 
 import { EventEmitter } from 'node:events'
 import { extname } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import type { ResourceLimits } from 'node:worker_threads'
 import type { SubprocessHandle, SubprocessRuntime } from '@arx-ai/arx-subprocess'
-import type { RelayFrame } from './confined-worker-relay.ts'
+import type { RelayFrame, RelayStart } from './confined-worker-relay.ts'
 import { SandboxUnavailableError } from './index.ts'
 import type { SandboxPolicy, SandboxProvider } from './index.ts'
 
@@ -37,10 +39,10 @@ export interface WorkerHandle {
 
 /** Everything one confined worker needs; no field has a default. */
 export interface ConfinedWorkerSpec {
-  /** Provider that wraps the child argv. */
-  sandbox: SandboxProvider
-  /** Service that owns the child process tree. */
-  subprocess: SubprocessRuntime
+  /** Provider that wraps the child argv; `undefined` when the composition mounts none, which refuses the worker. */
+  sandbox: SandboxProvider | undefined
+  /** Service that owns the child process tree; `undefined` refuses the worker too. */
+  subprocess: SubprocessRuntime | undefined
   /** File policy of the child; its workspace root is also the working directory. */
   policy: SandboxPolicy
   /** Worker entry: a filesystem path or a `data:` URL. */
@@ -49,12 +51,21 @@ export interface ConfinedWorkerSpec {
   workerData: unknown
   /** Time between the polite and the forced termination of the process tree, in milliseconds (at least 1). */
   graceMs: number
-  /** Longest accepted output line in bytes; a longer one stops the worker with an error. */
+  /** Longest accepted message in bytes, as JSON; a longer one stops the worker with an error. */
   maxMessageBytes: number
+  /** Heap limits of the worker thread inside the child. */
+  resourceLimits: ResourceLimits
+  /** Whether `stdout` and `stderr` receive the worker's own output; the consumer must then read both. */
+  captureOutput: boolean
+  /** Interval at which the child reports {@link ConfinedWorker.busyMs}, in milliseconds, or `undefined` for no reports. */
+  busyReportMs: number | undefined
 }
 
-/** How the relay's lines start. Other lines come from programs that share the child's stdout. */
-const FRAME_START = /^\{"(?:message|error)":/
+/** How the relay's lines start; see its `send`. Other lines come from programs that share the child's stdout. */
+const LINE_START = /^arx-relay([+=])(\d{1,4}):/
+
+/** Longest line the relay writes. The rest of a longer line is discarded. */
+const MAX_LINE_BYTES = 2048
 
 /**
  * Most memory, in bytes, that messages unread by the child may hold when another one is sent. It
@@ -87,12 +98,24 @@ function workerError(message: string, cause?: unknown): Error {
 
 /** One worker in a confined child process. See the module description for the trust rules. */
 export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [unknown]; exit: [number] }> implements WorkerHandle {
+  /** Output of the worker's own streams; empty unless `captureOutput` is set. */
+  readonly stdout: PassThrough = new PassThrough()
+  /** See {@link stdout}. */
+  readonly stderr: PassThrough = new PassThrough()
+  /**
+   * Largest reported event-loop busy time of the worker, in milliseconds. The untrusted process
+   * measures it: a program that tampers with its own process can stop the reports.
+   */
+  busyMs = 0
   private readonly child: SubprocessHandle
   private readonly mode: SandboxPolicy['mode']
   private readonly maxMessageBytes: number
-  /** Holds the incomplete line in its first {@link lineBytes} bytes; one buffer, so tiny writes cost no more than their bytes. */
-  private line = Buffer.alloc(0)
+  /** Holds the start of the incomplete line, whose full length so far is {@link lineBytes}. */
+  private readonly line = Buffer.alloc(MAX_LINE_BYTES)
   private lineBytes = 0
+  /** Holds the incomplete frame in its first {@link frameBytes} bytes. */
+  private frame = Buffer.alloc(0)
+  private frameBytes = 0
   private unreadBytes = 0
   /** Set by the first frame, which proves that the runner started the relay. */
   private started = false
@@ -101,15 +124,25 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
   /**
    * Start the confined process.
    * @param spec - the fully specified worker.
-   * @throws SandboxUnavailableError when the provider has no usable backend.
+   * @throws SandboxUnavailableError when a service is missing or the provider has no usable backend.
    */
   constructor(spec: ConfinedWorkerSpec) {
     super()
+    const { sandbox, subprocess } = spec
+    if (sandbox === undefined || subprocess === undefined) {
+      throw new SandboxUnavailableError(spec.policy.mode, 'the sandbox or subprocess service is not mounted')
+    }
     this.mode = spec.policy.mode
     this.maxMessageBytes = spec.maxMessageBytes
-    const start = encode({ entry: String(spec.entry), workerData: spec.workerData })
-    const { argv } = spec.sandbox.confine([process.execPath, confinedWorkerRelayPath], spec.policy)
-    this.child = spec.subprocess.spawn({
+    const start = encode({
+      entry: String(spec.entry),
+      workerData: spec.workerData,
+      resourceLimits: spec.resourceLimits,
+      captureOutput: spec.captureOutput,
+      ...spec.busyReportMs === undefined ? {} : { busyReportMs: spec.busyReportMs },
+    } satisfies RelayStart)
+    const { argv } = sandbox.confine([process.execPath, confinedWorkerRelayPath], spec.policy)
+    this.child = subprocess.spawn({
       argv,
       cwd: spec.policy.workspaceRoot,
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: STDERR_TAIL_BYTES } },
@@ -173,38 +206,60 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
     while (!this.terminating) {
       const end = chunk.indexOf(10, start)
       const part = chunk.subarray(start, end === -1 ? undefined : end)
-      const bytes = this.lineBytes + part.length
-      if (bytes > this.maxMessageBytes) {
-        this.fail(`sent a message over ${this.maxMessageBytes} bytes, the limit for one result, log entry, or request`)
-        return
-      }
-      if (bytes > this.line.length) {
-        const grown = Buffer.allocUnsafeSlow(Math.max(bytes, 2 * this.line.length))
-        this.line.copy(grown, 0, 0, this.lineBytes)
-        this.line = grown
-      }
-      part.copy(this.line, this.lineBytes)
-      this.lineBytes = bytes
+      part.copy(this.line, Math.min(this.lineBytes, MAX_LINE_BYTES))
+      this.lineBytes += part.length
       if (end === -1) return
+      const line = this.line.subarray(0, this.lineBytes)
+      if (this.lineBytes <= MAX_LINE_BYTES) this.readLine(line)
       this.lineBytes = 0
       start = end + 1
-      if (FRAME_START.test(this.line.toString('latin1', 0, Math.min(bytes, 12)))) this.receive(this.line.toString('utf8', 0, bytes))
     }
   }
 
-  /** Deliver one frame, or stop the worker when its line is not what the relay writes. */
-  private receive(line: string): void {
+  /** Append one line of the relay to its frame, and deliver the frame at its last line. */
+  private readLine(line: Buffer): void {
+    const header = LINE_START.exec(line.toString('latin1', 0, 15))
+    if (header === null) return
     this.started = true
-    let frame: RelayFrame
-    try {
-      frame = JSON.parse(line) as RelayFrame
-    } catch {
-      // JSON.parse rejected the line: another program wrote into the frame.
+    const part = line.subarray(header[0].length)
+    if (part.length !== Number(header[2])) {
       this.fail('sent a damaged message')
       return
     }
-    if ('message' in frame) this.deliver('message', frame.message)
-    else if (typeof frame.error === 'string') this.deliver('error', workerError(frame.error))
+    const bytes = this.frameBytes + part.length
+    if (bytes > this.maxMessageBytes) {
+      this.fail(`sent a message over ${this.maxMessageBytes} bytes, the limit for one result, log entry, or request`)
+      return
+    }
+    if (bytes > this.frame.length) {
+      const grown = Buffer.allocUnsafeSlow(Math.max(bytes, 2 * this.frame.length))
+      this.frame.copy(grown, 0, 0, this.frameBytes)
+      this.frame = grown
+    }
+    part.copy(this.frame, this.frameBytes)
+    this.frameBytes = bytes
+    if (header[1] === '+') return
+    this.frameBytes = 0
+    this.receive(this.frame.toString('utf8', 0, bytes))
+  }
+
+  /** Deliver one frame, or stop the worker when it is not what the relay writes. */
+  private receive(text: string): void {
+    let frame: RelayFrame | string | null
+    try {
+      frame = JSON.parse(text) as RelayFrame | string | null
+    } catch {
+      // JSON.parse rejected the text: another program wrote it.
+      this.fail('sent a damaged message')
+      return
+    }
+    if (typeof frame !== 'object' || frame === null) this.fail('sent a damaged message')
+    else if ('message' in frame) this.deliver('message', frame.message)
+    else if ('error' in frame && typeof frame.error === 'string' && typeof frame.stack === 'string') {
+      this.deliver('error', Object.assign(new Error(frame.error), { stack: frame.stack }))
+    } else if ('stdout' in frame && typeof frame.stdout === 'string') this.stdout.write(frame.stdout)
+    else if ('stderr' in frame && typeof frame.stderr === 'string') this.stderr.write(frame.stderr)
+    else if ('busyMs' in frame && typeof frame.busyMs === 'number') this.busyMs = Math.max(this.busyMs, frame.busyMs)
     else this.fail('sent a damaged message')
   }
 
@@ -224,6 +279,8 @@ export class ConfinedWorker extends EventEmitter<{ message: [unknown]; error: [u
     }
     // The leader is gone; stop any program the worker left in its process tree.
     this.close()
+    this.stdout.end()
+    this.stderr.end()
     this.emit('exit', code)
   }
 }

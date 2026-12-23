@@ -13,14 +13,29 @@ import { describe, expect, it } from 'vitest'
 
 const pkgDir = fileURLToPath(new URL('..', import.meta.url))
 const built = ['lib/index.js', 'lib/worker.cjs'].every(file => existsSync(join(pkgDir, file)))
-  && existsSync(join(pkgDir, '../code-runtime/lib/index.js'))
+  && ['code-runtime/code-runtime', 'sandbox/sandbox', 'sandbox/sandbox-policy', 'subprocess/subprocess-local']
+    .every(path => existsSync(join(pkgDir, '../..', path, 'lib/index.js')))
 
 describe.skipIf(!built)('built lib real load path (plain node)', () => {
-  it('runs a TypeScript program with a binding through lib/index.js and its lib/worker.cjs entry', async () => {
+  it.each([
+    ['a thread', ''],
+    // A pass-through provider: this case covers the built relay and entry, not the kernel barrier.
+    ['a confined process', `
+      const { SandboxProvider } = await import('@arx-ai/arx-sandbox')
+      const { default: SandboxPolicyService } = await import('@arx-ai/arx-sandbox-policy')
+      const { default: LocalSubprocessRuntime } = await import('@arx-ai/arx-subprocess-local')
+      await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
+      await ctx.plugin(LocalSubprocessRuntime)
+      await ctx.plugin(class extends SandboxProvider {
+        confine(argv) { return { argv: [...argv], enforcement: 'full', denialSignatures: [], runnerFailureRules: [] } }
+      })
+    `],
+  ])('runs a TypeScript program with a binding through lib/index.js and its lib/worker.cjs entry in %s', async (_place, services) => {
     const script = `
       const { Context } = await import('@arx-ai/cordis')
       const { WorkerThreadCodeRuntime } = await import('@arx-ai/arx-code-runtime-worker-thread')
       const ctx = new Context()
+      ${services}
       await ctx.plugin(WorkerThreadCodeRuntime, {})
       const result = await ctx.codeRuntime.run({
         program: 'const doubled: number = await tools.double({ n: 21 }); console.log("halfway", doubled); let failure; try { await tools.fail({}) } catch (error) { failure = { typed: error instanceof ToolCallError, name: error.name, toolName: error.toolName, message: error.message } } return { doubled, failure };',

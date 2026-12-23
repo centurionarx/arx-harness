@@ -3885,6 +3885,9 @@ importers:
       '@arx-ai/arx-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-session':
+        specifier: workspace:^
+        version: link:../../core/session
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -3910,9 +3913,24 @@ importers:
       '@arx-ai/arx-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
+      '@arx-ai/arx-sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
+      '@arx-ai/arx-sandbox-local':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-local
+      '@arx-ai/arx-sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
       '@arx-ai/arx-session':
         specifier: workspace:^
         version: link:../../core/session
+      '@arx-ai/arx-subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@arx-ai/arx-subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@arx-ai/arx-timeout':
         specifier: workspace:^
         version: link:../../util/timeout

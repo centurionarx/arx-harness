@@ -10,6 +10,7 @@
 
 import { createInterface } from 'node:readline'
 import { Worker } from 'node:worker_threads'
+import type { ResourceLimits } from 'node:worker_threads'
 
 /** The first line the host sends. */
 export interface RelayStart {
@@ -17,28 +18,127 @@ export interface RelayStart {
   entry: string
   /** JSON value the worker reads as `workerData`. */
   workerData: unknown
+  /** Heap limits of the worker thread. */
+  resourceLimits: ResourceLimits
+  /** Whether the worker's own stdout and stderr return as frames; otherwise both join this process's stderr. */
+  captureOutput: boolean
+  /** Interval between reports of the worker's event-loop busy time, in milliseconds; absent for none. */
+  busyReportMs?: number
 }
 
-/** One line the relay sends; anything else on stdout is not part of the protocol. */
-export type RelayFrame = { message: unknown } | { error: string }
+/** One value the relay sends. */
+export type RelayFrame =
+  | { message: unknown }
+  | { error: string; stack: string }
+  | { stdout: string }
+  | { stderr: string }
+  | { busyMs: number }
 
-/** Write one frame. The leading newline ends any partial line that a program sharing this stdout left. */
+/**
+ * Largest write, in bytes. Programs that the worker starts can share this stdout. The system writes at
+ * most 2048 bytes (the low-water mark of a macOS socket) without interleaving them with their output,
+ * so a long frame needs several lines, one write carries only whole lines, and each write waits for
+ * the previous one: queued writes would be merged into a larger one.
+ */
+const WRITE_BYTES = 2048
+
+/** Bytes of a frame that one line carries; the rest of a write is for the line's header and newlines. */
+const PART_BYTES = 2000
+
+/** Unwritten bytes above which the next frame ends the worker. They are outside the heap, so no heap limit applies. */
+const MAX_QUEUED_BYTES = 256 * 1024 * 1024
+
+/** Approximate memory of one queued line besides its bytes, so that many short lines count too. */
+const QUEUED_LINE_BYTES = 256
+
+/** Lines in order. Those before {@link nextLine} are written: removing each one from a long array takes quadratic time. */
+let lines: Buffer[] = []
+let nextLine = 0
+let queuedBytes = 0
+let writing = false
+/** Set when the worker exceeded {@link MAX_QUEUED_BYTES}; its later frames are dropped. */
+let stopped = false
+
+function writeNext(): void {
+  const first = nextLine
+  let bytes = 0
+  for (let line = lines[nextLine]; line !== undefined && bytes + line.length <= WRITE_BYTES; line = lines[++nextLine]) bytes += line.length
+  writing = nextLine > first
+  if (writing) {
+    queuedBytes -= bytes + (nextLine - first) * QUEUED_LINE_BYTES
+    process.stdout.write(Buffer.concat(lines.slice(first, nextLine)), writeNext)
+  } else if (exitCode !== undefined) process.exit(exitCode)
+  if (nextLine > lines.length / 2) {
+    lines = lines.slice(nextLine)
+    nextLine = 0
+  }
+}
+
+/**
+ * Queue one frame as lines `arx-relay<mark><byte count>:<bytes>`, where the mark is `+` when more
+ * lines of the frame follow and `=` on its last one. The leading newline ends any partial line that
+ * another program left.
+ */
 function send(frame: RelayFrame): void {
-  process.stdout.write(`\n${JSON.stringify(frame)}\n`)
+  const bytes = Buffer.from(JSON.stringify(frame))
+  for (let start = 0; start < bytes.length; start += PART_BYTES) {
+    const part = bytes.subarray(start, start + PART_BYTES)
+    const mark = start + PART_BYTES < bytes.length ? '+' : '='
+    const line = Buffer.concat([Buffer.from(`\narx-relay${mark}${part.length}:`), part, Buffer.from('\n')])
+    lines.push(line)
+    queuedBytes += line.length + QUEUED_LINE_BYTES
+  }
+  if (!writing) writeNext()
 }
 
-function start({ entry, workerData }: RelayStart): Worker {
+/** Send a frame of the worker, or end a worker that sends faster than the host reads. */
+function forward(worker: Worker, frame: RelayFrame): void {
+  if (stopped) return
+  if (queuedBytes <= MAX_QUEUED_BYTES) {
+    send(frame)
+    return
+  }
+  stopped = true
+  // The host may hold the first lines of the current frame: keep the rest of it, up to its `=` line. A
+  // frame's own bytes are JSON, which has no newline.
+  const last = lines.findIndex((line, index) => index >= nextLine && line.includes('\narx-relay='))
+  lines = lines.slice(nextLine, last + 1)
+  nextLine = 0
+  const message = 'the worker sends messages faster than they are read'
+  send({ error: message, stack: message })
+  void worker.terminate()
+}
+
+/** Set when the worker ended: this process exits once every frame is written. */
+let exitCode: number | undefined
+
+function start({ entry, workerData, resourceLimits, captureOutput, busyReportMs }: RelayStart): Worker {
   const worker = new Worker(entry.startsWith('data:') ? new URL(entry) : entry, {
     workerData,
     env: {},
     execArgv: [],
+    resourceLimits,
     stdout: true,
+    stderr: captureOutput,
   })
-  worker.stdout.pipe(process.stderr)
-  worker.on('message', (message: unknown) => { send({ message }) })
-  worker.on('error', (error: unknown) => { send({ error: error instanceof Error ? error.stack ?? error.message : String(error) }) })
-  // Pipe writes can be asynchronous: exit only after the frames before this empty write are flushed.
-  worker.on('exit', (code) => { process.stdout.write('', () => { process.exit(code) }) })
+  if (captureOutput) {
+    worker.stdout.setEncoding('utf8').on('data', (stdout: string) => { forward(worker, { stdout }) })
+    worker.stderr.setEncoding('utf8').on('data', (stderr: string) => { forward(worker, { stderr }) })
+  } else {
+    worker.stdout.pipe(process.stderr)
+  }
+  if (busyReportMs !== undefined) {
+    setInterval(() => { forward(worker, { busyMs: worker.performance.eventLoopUtilization().active }) }, busyReportMs)
+  }
+  worker.on('message', (message: unknown) => { forward(worker, { message }) })
+  worker.on('error', (thrown: unknown) => {
+    const { message, stack } = thrown instanceof Error ? thrown : new Error(String(thrown))
+    forward(worker, { error: message, stack: stack ?? message })
+  })
+  worker.on('exit', (code) => {
+    exitCode = code
+    if (!writing) writeNext()
+  })
   return worker
 }
 

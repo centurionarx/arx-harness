@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@arx-ai/cordis'
 import { ConfinedWorker, SandboxUnavailableError, confinedWorkerRelayPath } from '@arx-ai/arx-sandbox'
@@ -34,6 +35,9 @@ const entry = (body: string): URL =>
   new URL(`data:text/javascript,${encodeURIComponent(`import { parentPort, workerData } from 'node:worker_threads'\n${body}`)}`)
 
 const ECHO = 'parentPort.on("message", message => parentPort.postMessage({ message, workerData, env: process.env }))'
+
+/** One value as the line that the relay writes for it. */
+const frame = (json: string): string => `\narx-relay=${Buffer.byteLength(json)}:${json}\n`
 
 let ctx: Context
 let sandbox: FakeSandbox
@@ -64,6 +68,9 @@ function start(body: string, over: Partial<ConfinedWorkerSpec> = {}) {
     workerData: null,
     graceMs: 1000,
     maxMessageBytes: 8 * 1024 * 1024,
+    resourceLimits: {},
+    captureOutput: false,
+    busyReportMs: undefined,
     ...over,
   })
   workers.push(worker)
@@ -175,6 +182,21 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([])
   })
 
+  it('delivers the streams, busy time, and heap limit of the worker when asked', async () => {
+    const { worker, errors, exit } = start(`
+      process.stdout.write('out \u00e9')
+      process.stderr.write('err')
+      const until = performance.now() + 300
+      while (performance.now() < until);
+      setTimeout(() => { const hog = []; for (;;) hog.push(new Array(1e5).fill(1)) }, 200)
+    `, { captureOutput: true, busyReportMs: 10, resourceLimits: { maxOldGenerationSizeMb: 16 } })
+    const [stdout, stderr] = await Promise.all([text(worker.stdout), text(worker.stderr)])
+    await exit
+    expect({ stdout, stderr }).toEqual({ stdout: 'out \u00e9', stderr: 'err' })
+    expect(worker.busyMs).toBeGreaterThan(250)
+    expect(errors).toEqual([expect.objectContaining({ message: expect.stringContaining('memory limit') as string })])
+  })
+
   it('stops a worker whose message is longer than the limit', async () => {
     const { messages, errors, exit } = start(`
       parentPort.postMessage('small')
@@ -189,13 +211,17 @@ describe('ConfinedWorker', () => {
 
   it.each([
     ['an error that is not text', '{"error":{"toString":1}}'],
-    ['an error nested deeper than the stack', `{"error":${'['.repeat(20_000)}${']'.repeat(20_000)}}`],
-    ['a message that another program wrote into', '{"message":{"a"garbage'],
+    ['an error without a text stack', '{"error":"a","stack":1}'],
+    ['output that is not text', '{"stdout":[]}'],
+    ['diagnostics that are not text', '{"stderr":{}}'],
+    ['a busy time that is not a number', '{"busyMs":{"valueOf":1}}'],
+    ['a value that is not an object', 'null'],
+    ['text that is not JSON', '{"message":{"a"garbage'],
   ])('stops a worker that sends %s', async (_name, line) => {
     const { errors, exit } = start(`
       process.getBuiltinModule('node:fs').writeSync(1, workerData)
       parentPort.on('message', () => {})
-    `, { workerData: `\n${line}\n` })
+    `, { workerData: frame(line) })
     await exit
     expect(errors).toEqual([new Error('confined worker sent a damaged message')])
   })
@@ -208,6 +234,28 @@ describe('ConfinedWorker', () => {
     expect(errors).toEqual([new Error('confined worker message could not be processed: RangeError: listener', { cause })])
   })
 
+  it('stops a worker whose line was cut by another program', async () => {
+    const { errors, exit } = start(`
+      process.getBuiltinModule('node:fs').writeSync(1, '\\narx-relay+30:{"message":"cut\\n')
+      parentPort.on('message', () => {})
+    `)
+    await exit
+    expect(errors).toEqual([new Error('confined worker sent a damaged message')])
+  })
+
+  it('keeps large messages intact while another program writes to the same output', async () => {
+    const { messages, errors, exit } = start(`
+      const { spawn } = process.getBuiltinModule('node:child_process')
+      const child = spawn(process.execPath, ['-e', 'for (let i = 0; i < 3000; i++) process.stdout.write("x".repeat(i))'], { stdio: 'inherit' })
+      const timer = setInterval(() => { parentPort.postMessage('\u00e9'.repeat(150_000)) }, 5)
+      child.on('exit', () => { clearInterval(timer) })
+    `)
+    expect(await exit).toBe(0)
+    expect(errors).toEqual([])
+    expect(messages.length).toBeGreaterThan(5)
+    expect(new Set(messages)).toEqual(new Set(['\u00e9'.repeat(150_000)]))
+  })
+
   it('delivers large messages that are posted together', async () => {
     const { worker, messages, exit } = start('parentPort.on("message", message => parentPort.postMessage(message.length))', { maxMessageBytes: 1000 })
     const large = 'x'.repeat(5_000_000)
@@ -217,9 +265,28 @@ describe('ConfinedWorker', () => {
     await exit
   })
 
+  it('delivers many small messages in linear time and in order', async () => {
+    const { messages, errors, exit } = start('for (let index = 0; index < 200_000; index += 1) parentPort.postMessage(index)')
+    expect(await exit).toBe(0)
+    expect(errors).toEqual([])
+    expect(messages).toHaveLength(200_000)
+    expect(messages.every((message, index) => message === index)).toBe(true)
+  }, 20_000)
+
+  it('ends a worker that sends messages faster than they are read', async () => {
+    const { messages, errors, exit } = start(`
+      const message = ' arx-relay='.repeat(700_000)
+      for (let index = 0; index < 80; index += 1) parentPort.postMessage(message)
+      parentPort.on('message', () => {})
+    `)
+    expect(await exit).toBe(1)
+    expect(errors).toEqual([new Error('the worker sends messages faster than they are read')])
+    expect(new Set(messages.map(message => (message as string).length))).toEqual(new Set([7_700_000]))
+  })
+
   it('stops a worker that no longer reads its messages', async () => {
     // The replacement for the relay never reads its stdin.
-    sandbox.wrap = () => [process.execPath, '-e', 'console.log(JSON.stringify({ message: 1 })); setInterval(() => {}, 1000)']
+    sandbox.wrap = () => [process.execPath, '-e', 'console.log(JSON.stringify({ message: 1 }).replace(/^/, "arx-relay=13:")); setInterval(() => {}, 1000)']
     const { worker, messages, errors, exit } = start('')
     await vi.waitFor(() => { expect(messages).toEqual([1]) }, 10_000)
     const large = 'x'.repeat(70 * 1024 * 1024)
@@ -277,9 +344,9 @@ describe('ConfinedWorker', () => {
 
   it('delivers nothing after terminate(), also from a listener', async () => {
     const { worker, messages, errors, exit } = start(`
-      process.getBuiltinModule('node:fs').writeSync(1, '{"message":1}\\n{"message":2}\\n')
+      process.getBuiltinModule('node:fs').writeSync(1, workerData)
       parentPort.on('message', () => {})
-    `)
+    `, { workerData: frame('{"message":1}') + frame('{"message":2}') })
     worker.on('message', () => { void worker.terminate() })
     await exit
     expect(messages).toEqual([1])
@@ -321,7 +388,7 @@ describe('the relay', () => {
   it('exits when its host closes stdin, even while the worker spins', async () => {
     const relay = spawn(process.execPath, [confinedWorkerRelayPath], { stdio: ['pipe', 'pipe', 'ignore'] })
     const exit = new Promise<number | null>((resolve) => { relay.on('exit', resolve) })
-    relay.stdin.write(`${JSON.stringify({ entry: entry('parentPort.postMessage(1); for (;;);').href, workerData: null })}\n`)
+    relay.stdin.write(`${JSON.stringify({ entry: entry('parentPort.postMessage(1); for (;;);').href, workerData: null, resourceLimits: {}, captureOutput: false })}\n`)
     await new Promise((resolve) => { relay.stdout.once('data', resolve) })
     relay.stdin.end()
     expect(await exit).toBe(0)

@@ -366,6 +366,19 @@ const SCENARIOS: Scenario[] = [
     },
     posixOnly: true,
   },
+  // It also refuses a Code Mode program.
+  {
+    name: 'missing-sandbox-runner-code',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'code',
+    configPath: CODE_MODE_CONFIG,
+    env: {
+      ARX_PERMISSION_MODE: 'read-only',
+      ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER: '1',
+    },
+    posixOnly: true,
+  },
   { name: 'todo-write', hasModelTurn: true, recorded: true },
   {
     name: 'skill-load',
