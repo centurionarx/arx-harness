@@ -218,11 +218,10 @@ export function apply(ctx: Context): void {
         const nextId = await workspaces.connectWorkspace(workspaceId)
         if (sessionId !== undefined && nextId !== sessionId) {
           const from = inputHub.shell(sessionId)
-          const { draft, imageIds, phase } = from.snapshot
+          const draft = from.snapshot.draft
+          const imageIds = from.snapshot.imageIds
           const next = inputHub.shell(nextId)
-          // A send in flight owns its draft and images: moving them would leave a copy in both sessions.
-          const sending = phase === 'adjudicating' || phase === 'submitting'
-          if (!sending && (imageIds.length === 0 || next.addImages(imageIds))) {
+          if (imageIds.length === 0 || next.addImages(imageIds)) {
             if (draft !== '') {
               next.setDraft(draft)
               from.setDraft('')

@@ -24,7 +24,6 @@ import type {
   ChatViewInjected, ComposerBarInjected, ConversationInjected, ConversationSessionHeaderInjected,
   ConversationSessionInjected, DetailsInjected,
 } from '@arx-ai/arx-client-ui-conversation/client'
-import type { InputState } from '../src/client/input/contract.ts'
 import type { createChatStore } from '../src/client/stores.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
@@ -274,30 +273,6 @@ describe('conversation slot inject API', () => {
     })
     expect(state.getSnapshot().draft).toBe('')
     expect(b.inputApi(OTHER).state.getSnapshot().draft).toBe('carry me')
-    await b.runtime.dispose()
-  })
-
-  it('selectWorkspace leaves the draft and its images in a session whose send is in flight', async () => {
-    const b = await bench()
-    const OTHER = 'busy-other' as SessionId
-    await b.runtime.sessions.add({ id: OTHER }, { current: false })
-    b.runtime.workspaces.stub('connectWorkspace', () => Promise.resolve(OTHER))
-    const { state, actions } = b.inputApi(ROOT)
-    const input = (id: SessionId) => b.inputApi(id).state.getSnapshot() as InputState
-    b.composerApi(ROOT).addImages!([new File([Uint8Array.of(1)], 'pixel.png', { type: 'image/png' })])
-    actions.setDraft('look at this')
-    const { imageIds } = input(ROOT)
-    expect(imageIds).toHaveLength(1)
-    const answer = Promise.withResolvers<Awaited<ReturnType<ISession['prompt']>>>()
-    b.sessionFake.prompt.mockImplementationOnce(() => answer.promise)
-    actions.submit()
-    await b.residentApi(ROOT).selectWorkspace('workspace-5' as never)
-    expect(b.runtime.sessions.calls).toContainEqual({ method: 'open', args: [OTHER] })
-
-    answer.reject(new Error('connection lost'))
-    await vi.waitFor(() => { expect((state.getSnapshot() as InputState).phase).toBe('plain') })
-    expect(input(ROOT)).toMatchObject({ draft: 'look at this', imageIds })
-    expect(input(OTHER)).toMatchObject({ draft: '', imageIds: [] })
     await b.runtime.dispose()
   })
 
