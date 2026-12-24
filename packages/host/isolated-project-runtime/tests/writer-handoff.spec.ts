@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import type { ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
 import { SessionId, SESSION_FORMAT_VERSION } from '@arx-ai/arx-session'
+import { oneTurnLog } from '../../../session/session-persistence/tests/contract.ts'
 import { HARNESS_SETUP_TIMEOUT_MS, storageHarness } from '../../../identity/project-storage/tests/harness.ts'
 import { WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from '../src/broker-contract.ts'
+import { collectGarbage, whileCollectingGarbage } from './collect-garbage.ts'
 import { supervisorFixture } from './supervisor.ts'
 
 const resources: { close(): Promise<void> }[] = []
@@ -98,7 +100,7 @@ describe('a restarted worker takes over a session writer only after the old leas
     expect(f.supervisor.cancelled).toEqual([old.id])
     expect(await old.outcome).toBe('cancelled')
     expect((await f.broker(next.capability, newWorker, f.first.id, 'append')).status).toBe(200)
-    expect((await f.broker(old.capability, oldWorker, f.first.id)).status).toBe(403)
+    expect((await f.broker(old.capability, oldWorker, f.first.id)).status).toBe(401)
   })
 
   it('never cancels a live writer lease for the same worker', async () => {
@@ -141,12 +143,24 @@ describe('a restarted worker takes over a session writer only after the old leas
     expect(refused.status).toBe(503)
     expect(await refused.json()).toEqual({ error: 'Worker operation refused' })
     // A missing receipt closes the adapter: neither worker can write afterwards.
-    expect((await f.broker(next.capability, newWorker, f.first.id, 'append')).status).toBe(403)
+    expect((await f.broker(next.capability, newWorker, f.first.id, 'append')).status).toBe(401)
     await expect(f.runtime.invoke(f.authority, undefined, { type: 'client-request', method: 'llm.providers',
       payload: {}, rpcId: RpcId(randomUUID()) })).rejects.toMatchObject({ status: 503 })
     expect(f.h.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
       .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s)',
         old.id, 'writer-handoff', 'TimeoutError']])
+    f.supervisor.cancellationGate()
+  })
+
+  it('closes the adapter at the cancellation deadline when the receipt headers arrive without the end of its body', async () => {
+    const f = await setup({ cancellationTimeoutMs: 500 })
+    const old = await f.retained()
+    f.supervisor.cancellationGate(new Promise<void>(() => {}), true)
+    await expect(whileCollectingGarbage(f.runtime.quiesce(f.authority.principal.userId))).rejects.toMatchObject({ status: 503 })
+    expect(await old.outcome).toBe('cancelled')
+    expect(f.h.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
+      .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s)',
+        old.id, 'quiesce-call', 'TimeoutError']])
     f.supervisor.cancellationGate()
   })
 
@@ -270,5 +284,120 @@ describe('a restarted worker takes over a session writer only after the old leas
     expect((await f.broker(foreign.capability, newWorker, f.first.id)).status).toBe(403)
     expect(f.supervisor.cancelled).toEqual([])
     expect((await f.broker(old.capability, oldWorker, f.first.id, 'append')).status).toBe(200)
+  })
+})
+
+describe('a worker that keeps running after its writer lease was cancelled keeps the session writer', () => {
+  // The first four events of a turn: a turn that is still running when the writer lease ends.
+  const events = oneTurnLog(), running = events.slice(0, 4), rest = events.slice(4)
+  async function writing() {
+    const f = await setup()
+    const worker = randomUUID()
+    const send = (capability: string, operation: 'snapshot' | 'append', workerId = worker, batch: readonly unknown[] = []) =>
+      f.runtime.broker(new Request('http://control' + WORKER_BROKER_PATH, { method: 'POST',
+        headers: { 'content-type': 'application/json', [WORKER_CAPABILITY_HEADER]: capability },
+        body: JSON.stringify({ operation, workerId, workspaceId: f.workspace.workspaceId, sessionId: f.first.id,
+          ...(operation === 'append' ? { events: batch } : {}) }) }))
+    // Hydrate and append the running turn under the given lease, which becomes the session writer.
+    const start = async (capability: string) => {
+      expect((await send(capability, 'snapshot')).status).toBe(200)
+      expect((await send(capability, 'append', worker, running)).status).toBe(200)
+    }
+    // Make an aborted unary request the writer of the running turn; its cancellation is confirmed on return.
+    const abortWriter = async () => {
+      const caller = new AbortController(), accepted = f.supervisor.acceptedSignal()
+      const request = f.runtime.invoke(f.authority, { kind: 'workspace', workspaceId: f.workspace.workspaceId },
+        { type: 'client-request', method: 'llm.providers', payload: {}, rpcId: RpcId(randomUUID()) }, caller.signal)
+        .then(() => 'answered', () => 'aborted')
+      await accepted
+      const operation = [...f.supervisor.operations.values()].at(-1)!
+      await start(operation.capability)
+      collectGarbage()
+      caller.abort()
+      expect(await request).toBe('aborted')
+      expect(f.supervisor.cancelled).toEqual([operation.id])
+    }
+    const stored = async () => (await f.h.ctx.sessionPersistence.readFrom(f.first.id, 0)).events
+    return { ...f, worker, send, start, abortWriter, stored }
+  }
+
+  it('appends the rest of the turn after the writer downlink closed', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    const closed = new AbortController(), opened = f.supervisor.acceptedSignal()
+    const stream = f.runtime.streamMux(f.authority, closed.signal)[Symbol.asyncIterator]()
+    const ended = stream.next()
+    await opened
+    const operation = [...f.supervisor.operations.values()].at(-1)!
+    await f.start(operation.capability)
+    closed.abort()
+    expect(await ended).toEqual({ done: true, value: undefined })
+    expect(f.supervisor.cancelled).toEqual([operation.id])
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
+  it('refuses an append whose lease ended during it like one of an ended lease, so that it can repeat under another lease', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    const closed = new AbortController(), opened = f.supervisor.acceptedSignal()
+    const ended = f.runtime.streamMux(f.authority, closed.signal)[Symbol.asyncIterator]().next()
+    await opened
+    const { capability } = [...f.supervisor.operations.values()].at(-1)!
+    await f.start(capability)
+    const storage = f.h.ctx.projectStorage, append = storage.executionAppend.bind(storage)
+    const held = vi.spyOn(storage, 'executionAppend').mockImplementationOnce(async (...args) => {
+      const commit = await append(...args)
+      closed.abort()
+      await vi.waitFor(() => { expect(f.supervisor.cancelled).toHaveLength(1) })
+      return commit
+    })
+    try { expect((await f.send(capability, 'append', f.worker, rest)).status).toBe(401) } finally { held.mockRestore() }
+    expect(await ended).toEqual({ done: true, value: undefined })
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
+  it('appends the rest of the turn after the caller aborted the writer request', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    await f.abortWriter()
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
+  it('appends the rest of the turn after the writer login expired while another login keeps the worker', async () => {
+    const f = await writing()
+    const user = f.h.users[0]!
+    const second = await f.h.ctx.webIdentity.authenticate(
+      (await f.h.ctx.webIdentity.login(user.username, user.password, 'user')).token, 'user')
+    const old = await f.retained(), live = await f.retained(second)
+    await f.start(old.capability)
+    await f.h.ctx.parallel('web-identity/session-expired', f.authority.principal.userId, f.authority.authSessionId)
+    expect(await old.outcome).toBe('cancelled')
+    expect(f.supervisor.cancelled).toEqual([old.id])
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
+  it('leaves the running turn open when the same worker reads the session again', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    await f.abortWriter()
+    expect((await f.send(live.capability, 'snapshot')).status).toBe(200)
+    expect(await f.stored()).toEqual(running)
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
+  it('closes the running turn for a different worker and refuses appends of both workers outside their hydration', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    await f.abortWriter()
+    const replacement = randomUUID()
+    expect((await f.send(live.capability, 'append', replacement, rest)).status).toBe(409)
+    expect((await f.send(live.capability, 'snapshot', replacement)).status).toBe(200)
+    expect((await f.stored()).at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'interrupted' } } })
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(409)
   })
 })

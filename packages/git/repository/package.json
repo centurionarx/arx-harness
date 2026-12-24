@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-repository",
   "description": "Host-only read-only workspace Git repository Remote service",
-  "version": "1.0.162",
+  "version": "1.0.174",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -79,6 +79,6 @@
   },
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

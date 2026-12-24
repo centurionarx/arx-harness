@@ -18,6 +18,7 @@ import z from '@arx-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import { RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
+import { DEFAULT_MAX_MESSAGE_BYTES } from './transport.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@arx-ai/arx-tools'
 
@@ -64,6 +65,11 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
+  /**
+   * Most bytes buffered from the server at once, which bounds one protocol
+   * message; exceeding it closes the connection. Omission uses 64 MiB.
+   */
+  maxMessageBytes?: number
   /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
@@ -112,6 +118,7 @@ export const Config = z.union([
     args: z.array(String).default([]),
     env: z.dict(String).default({}),
     cwd: z.string().default(''),
+    maxMessageBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_MAX_MESSAGE_BYTES),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
     failOnStartupError: z.boolean().default(false),
     reconnect: Reconnect,

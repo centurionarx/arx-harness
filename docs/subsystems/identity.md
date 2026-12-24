@@ -32,9 +32,11 @@ The [SQLite provider](../../packages/identity/web-identity-sqlite/README.md) own
 
 `OwnedWorkerPersistence` (`ctx.ownedWorkerHistory`) mediates the existing persistence seam through a control-issued worker capability. It binds the assigned owner/project/workspace before admitting session creation, durable append, unpublished inspection, preparation or bounded artifact reads. Its coordinator stores the real event log outside worker content, closes an interrupted cold turn before publication and preserves explicit fork lineage; aborting a browser request does not prove that the corresponding worker operation has quiesced.
 
+`WorkerComposition` (`ctx.workerAssignment`) carries the values of one worker's assignment into its composition: provider profiles whose endpoint is the supervisor's relay, the default model and the history scope. The [isolated worker program](../../packages/bundle/web-auth/README.md) provides it before any row mounts, and only that program's composition patch reads it.
+
 ## Isolated execution
 
-`IsolatedProjectRuntime` uses a fixed operator endpoint and credential reference, existing ApiProxy envelopes, a closed USER method policy and operation-scoped supervisor receipts. A missing endpoint, missing ownership or an unconfirmed cancellation leaves execution closed; the adapter has no shared-host fallback. The worker receives only its assigned resource and mediated persistence operations. The [native authority decision](../../.agents/notes/implemented/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md) owns the control/worker separation and preview-origin rationale.
+`IsolatedProjectRuntime` uses a fixed operator endpoint and credential reference, existing ApiProxy envelopes, a closed USER method policy and operation-scoped supervisor receipts. A missing endpoint, missing ownership or an unconfirmed cancellation leaves execution closed; the adapter has no shared-host fallback. The [supervisor](../../packages/bundle/web-auth/README.md#supervisor) behind that endpoint starts one worker process per workspace, confirms cancellations and holds the provider credential. The worker receives only its assigned resource and mediated persistence operations. The [native authority decision](../../.agents/notes/implemented/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md) owns the control/worker separation and preview-origin rationale.
 
 These software contracts do not establish VM, mount or network isolation. A public deployment requires separately verified HTTPS origins, operator-protected keys/journal/control files and an independently confined worker volume. Backup/restore and migration fixtures are documented by the [owned storage example](../../examples/owned-project-storage/README.md).
 
@@ -167,25 +169,24 @@ Existing SessionPersistence provider, with no local history database/files.
 bind(capability: string, scope: OwnerScope): void
 
 /**
+ * Forget a capability whose request was answered as quiescent, because control releases its lease with that answer.
+ * @param capability - Capability of the answered request.
+ */
+release(capability: string): void
+
+/**
  * Bind a trusted supervisor request and run its work under that request's own capability. A broker call made by
  * `work` or by asynchronous work it starts carries this capability even after later requests bind theirs; control
  * keeps it valid while the request runs and, after a non-quiescent response, until it cancels the operation. A write
  * that `work` only awaits through a flush or loop another request started carries that request's capability, and a
- * broker call outside any bound request carries the latest bound capability.
+ * broker call outside any bound request carries the latest bound capability. When control refuses a call because
+ * that lease has ended, the call is sent again under the most recently bound capability that is still live.
  * @param capability - Opaque control-issued lease capability of this request.
  * @param scope - Fixed assigned scope carried by trusted supervisor metadata.
  * @param work - The request's handling.
  * @returns The result of `work`.
  */
 runBound<T>(capability: string, scope: OwnerScope, work: () => Promise<T>): Promise<T>
-
-/**
- * Whether `error` is control's refusal of a broker call that carried a capability other than the current bound
- * request's own, such as a write in a flush barrier that another request opened.
- * @param error - A failure observed by the current bound request.
- * @returns False outside a bound request and for a refusal of the request's own capability.
- */
-refusedAnotherLease(error: unknown): boolean
 
 /**
  * Read original private bytes over the bounded broker contract.
@@ -322,19 +323,23 @@ async createProject(authority: RequestAuthority, name: string): Promise<ProjectS
 async projects(authority: RequestAuthority, cursor?: string): Promise<ProjectsPage>
 
 /**
- * Create an owned workspace volume with an opaque server id.
+ * Create an owned workspace volume with an opaque server id. Creations of one user apply one at a time, so
+ * concurrent requests cannot exceed `maxWorkspacesPerUser`; workspaces removed from grouping still count.
  * @param authority - Issued USER authority.
  * @param projectId - Owned project.
  * @param name - Display name, never a host path.
  * @returns User-safe workspace metadata.
+ * @throws WebIdentityError `WORKSPACE_LIMIT` (409) when the user already owns the configured maximum.
  */
 async createWorkspace(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary>
 
 /**
- * List grouping metadata without inspecting any user directory.
+ * List workspace metadata without inspecting any user directory. Workspaces removed from grouping are
+ * included with `grouped: false`, because they still count toward `maxWorkspacesPerUser`; a page can hold
+ * fewer entries than `pageSize` when the index still has a row whose workspace was deleted.
  * @param authority - Issued USER authority.
  * @param projectId - Owned project.
- * @param cursor - Last returned workspace id.
+ * @param cursor - Last scanned workspace id.
  * @returns Owner-authorized workspace metadata page.
  */
 async workspaces(authority: RequestAuthority, projectId: ProjectId, cursor?: string): Promise<WorkspacesPage>
@@ -364,6 +369,16 @@ async moveWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId, befor
  * @param workspaceId - Owned workspace.
  */
 async removeGrouping(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>
+
+/**
+ * Delete a workspace and release its place in `maxWorkspacesPerUser`. The identity tombstone commits first and
+ * denies the workspace and its sessions; the call then waits until every running operation of the user has
+ * stopped. The volume directory and the session logs stay on disk for the operator.
+ * @param authority - Issued USER authority.
+ * @param workspaceId - Owned workspace, grouped or not.
+ * @throws WebIdentityError `AUTH_QUIESCENCE_FAILED` (503) when the workspace is deleted but a stop is unconfirmed.
+ */
+async deleteWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>
 
 /**
  * Rename only the index title; the canonical session stream is unchanged.
@@ -796,6 +811,14 @@ authenticateRequest(request: Request | IncomingMessage, options?: { readonly mut
 ```
 
 Source: [`packages/identity/web-identity/src/index.ts`](../../packages/identity/web-identity/src/index.ts)
+
+<a id="ctxworkerassignment--workercomposition"></a>
+
+### `ctx.workerAssignment` — `WorkerComposition`
+
+Values that `worker.patch.yml` reads from `ctx.workerAssignment`.
+
+Source: [`packages/bundle/web-auth/src/index.ts`](../../packages/bundle/web-auth/src/index.ts)
 
 <a id="web-identity-events"></a>
 

@@ -130,7 +130,8 @@ describe('owned project storage through Loader', () => {
     const older = index.prepare('SELECT * FROM history WHERE session=?').get(own.header.id)!
     index.close()
     await harness.ctx.projectStorage.removeGrouping(own.authority, own.workspace.workspaceId)
-    expect((await harness.ctx.projectStorage.workspaces(own.authority, own.project.projectId)).workspaces).toEqual([])
+    expect((await harness.ctx.projectStorage.workspaces(own.authority, own.project.projectId)).workspaces)
+      .toMatchObject([{ workspaceId: own.workspace.workspaceId, grouped: false }])
     expect((await harness.ctx.projectStorage.read(own.authority, own.header.id)).content).toContain('"turn/end"')
     expect(await readFile(marker, 'utf8')).toBe('owned')
     await harness.ctx.projectStorage.deleteSession(own.authority, own.header.id)

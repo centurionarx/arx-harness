@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-client-slots",
   "description": "Neutral Cordis slot provider and React-free store engine",
-  "version": "1.0.162",
+  "version": "1.0.174",
   "publishConfig": {
     "access": "public"
   },
@@ -38,7 +38,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "immer": "^11.1.18",
+    "immer": "^11.2.10",
     "zustand": "~5.0.15"
   },
   "peerDependencies": {

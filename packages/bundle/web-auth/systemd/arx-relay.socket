@@ -1,0 +1,10 @@
+# The supervisor's side of the relay. Only the forwarders of arx-relay@.service can open it.
+[Unit]
+Description=arx web-auth relay
+
+[Socket]
+ListenStream=/run/arx-relay/supervisor.sock
+SocketGroup=arx-relay
+SocketMode=0660
+DirectoryMode=0755
+Service=arx-supervisor.service

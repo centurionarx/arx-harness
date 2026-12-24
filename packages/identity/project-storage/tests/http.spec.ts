@@ -90,6 +90,13 @@ describe('private USER HTTP storage', () => {
     expect((await request('/user/sessions/' + header.id + '/history')).status).toBe(403)
     const location = fixture.ctx.sessionPersistence.locate(header)!
     expect(await readFile(location.path, 'utf8')).toBe(raw)
+    const deletion = await request('/user/workspaces/' + workspace.workspaceId, { method: 'DELETE' })
+    expect(deletion.status).toBe(200)
+    expect(await deletion.json()).toEqual({ deleted: true })
+    expect(parseWorkspacesPage(await (await request('/user/projects/' + project.projectId + '/workspaces')).json()).workspaces).toEqual([])
+    expect((await request('/user/workspaces/' + workspace.workspaceId, { method: 'DELETE' })).status).toBe(403)
+    expect((await request('/user/workspaces/' + workspace.workspaceId)).status).toBe(404)
+    expect(await readFile(location.path, 'utf8')).toBe(raw)
   })
   it('rejects anonymous, foreign, MASTER-audience, origin and CSRF requests before touching storage', async () => {
     const { fixture, user, request, headers } = await setup()

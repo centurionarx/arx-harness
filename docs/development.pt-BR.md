@@ -95,10 +95,9 @@ O adapter de provedor real e as demos de agente com API key leem credenciais do 
 
 ```sh
 DEEPSEEK_API_KEY=sk-...
-DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` é opcional e assume a API pública como padrão. Nunca commite credenciais reais. Os suites e2e de API real se pulam sozinhos quando `DEEPSEEK_API_KEY` não está definida.
+`DEEPSEEK_BASE_URL` é opcional: alguns testes de API real e o runtime Python empacotado a leem e usam a API pública sem ela. Exporte-a em vez de gravá-la no `.env`: o `arx` se recusa a iniciar quando um arquivo `.env` a define. As outras composições não a leem; o `baseURL` de uma rota substitui o endpoint dela. Nunca commite credenciais reais. Os suites e2e de API real se pulam sozinhos quando `DEEPSEEK_API_KEY` não está definida.
 
 ### Integrações Git
 

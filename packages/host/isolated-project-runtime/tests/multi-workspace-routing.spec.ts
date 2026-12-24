@@ -92,9 +92,11 @@ describe('control aggregates user-level operations across workspace workers', ()
     expect(f.supervisor.operations.size).toBe(0)
   })
 
-  it('merges frames of two workspaces and drops a frame that names another workspace', async () => {
+  it('merges frames of two workspaces and drops a frame or preset event that names another workspace', async () => {
     const f = await setup()
-    f.supervisor.framesFor(f.first.workspaceId, [status(f.secondSession.id), status(f.firstSession.id)])
+    const preset = { type: 'server-request', rpcId: randomUUID(), method: 'events.host',
+      payload: { type: 'host/remote-event', event: 'agent-preset/selected', args: [f.secondSession.id, 'preset'] } }
+    f.supervisor.framesFor(f.first.workspaceId, [status(f.secondSession.id), preset, status(f.firstSession.id)])
     f.supervisor.framesFor(f.second.workspaceId, [status(f.secondSession.id)])
     f.supervisor.hold(true)
     const held = f.supervisor.acceptedSignal()
@@ -210,6 +212,26 @@ describe('control aggregates user-level operations across workspace workers', ()
       { workspaceId: f.second.workspaceId }))).toEqual({ ok: true, value: { workspaceIds: [f.first.workspaceId, f.second.workspaceId] } })
     controller.abort()
     await downlink.return?.()
+  })
+})
+
+describe('workspace deletion through the RPC', () => {
+  it('is answered by control, stops the running work of the user and denies the sessions of the workspace', async () => {
+    const f = await setup()
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal()
+    const running = f.scoped(f.second.workspaceId).then(() => 'finished', () => 'cancelled')
+    await accepted
+    const request = f.request('workspace.delete', { workspaceId: f.first.workspaceId })
+    await expect(f.runtime.invoke(f.h.users[1]!.authority, undefined, request)).rejects.toMatchObject({ status: 403 })
+    const before = f.supervisor.log.length
+    expect(await f.runtime.invoke(f.authority, undefined, request)).toEqual({ ok: true, value: { deleted: true } })
+    expect(await running).toBe('cancelled')
+    expect(f.supervisor.log).toHaveLength(before)
+    expect(f.supervisor.operations.size).toBe(0)
+    expect(await f.h.ctx.projectStorage.workspaceOrder(f.authority)).toEqual([f.second.workspaceId])
+    await expect(f.h.ctx.projectStorage.read(f.authority, f.firstSession.id)).rejects.toMatchObject({ status: 403 })
+    await expect(f.runtime.invoke(f.authority, undefined, request)).rejects.toMatchObject({ status: 403 })
   })
 })
 

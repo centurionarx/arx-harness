@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-permission-presets",
   "description": "User-facing permission presets (ctx.permissionPresets) for the arx Harness: one product-level Permissions select bundling the sandbox-mode and approval-policy knobs, written through to their own session events",
-  "version": "1.0.162",
+  "version": "1.0.174",
   "publishConfig": {
     "access": "public"
   },
@@ -54,7 +54,7 @@
   },
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/arx-shell": "workspace:^",

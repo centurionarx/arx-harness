@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-token-meter",
   "description": "Replay-aware token measurement service (ctx.tokenMeter) for the arx Harness",
-  "version": "1.0.162",
+  "version": "1.0.174",
   "publishConfig": {
     "access": "public"
   },
@@ -46,7 +46,7 @@
   },
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/arx-compaction": "workspace:^",

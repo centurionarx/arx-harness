@@ -1,6 +1,6 @@
 # Client slots
 
-This neutral Cordis provider owns the existing SlotRegistry and framework snapshot-store engine. Project runtime keeps compatibility reexports. Both application and project components register through the same slots.register API and derive props from the shared SlotMap; application roots do not require sessions, workspaces, or a connection.
+This neutral Cordis provider owns the existing SlotRegistry and framework snapshot-store engine. Project runtime keeps compatibility reexports. Both application and project components register through the same slots.register API and derive props from the shared SlotMap; application roots do not require sessions, workspaces, or a connection. `slots/changed(key)` fires after a slot's definition or registration set has changed; a listener reads the new state from the registry.
 
 Native boot disables browser persistence for these stores and clears arx view caches when a principal's tree ends. Cleanup preserves only the neutral `arx.web.logout-denial` guard; the auth owner removes it after a matching logout acknowledgement or fresh server-validated admission. The composition flag is a readonly tree view, never authorization. Project remains the default for existing local deployments.
 

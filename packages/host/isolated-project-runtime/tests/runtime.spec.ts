@@ -187,6 +187,7 @@ describe('isolated project runtime through Loader and HTTP', () => {
     expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
       .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
         f.supervisor.cancelled[0], 'authority-invalidated', 'WebIdentityError', 'RUNTIME_QUIESCENCE']])
+    await f.runtime.closed
   })
   it('rejects mismatched operation receipts, and a missing operator credential never falls back to the host', async () => {
     const f = await setup()
@@ -196,13 +197,41 @@ describe('isolated project runtime through Loader and HTTP', () => {
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 503 })
   })
-  it('names RUNTIME_UNAVAILABLE when the cancellation of a failed request cannot resolve the operator credential', async () => {
+  it('stays open after requests that a restarting supervisor refused, and serves the next ones', async () => {
     const f = await setup()
+    const listenAgain = await f.supervisor.refuseConnections()
+    const page = f.runtime.streamMux(f.authority, new AbortController().signal)[Symbol.asyncIterator]().next()
+      .catch((error: unknown) => error)
+    const prompt = f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    expect(await page).toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    // Without a lease there is nothing to cancel at the supervisor that is not there.
+    await f.runtime.quiesce()
+    const refusals = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    expect(refusals()).toEqual([['isolated runtime: the supervisor refused the connection']])
+    await listenAgain()
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).resolves.toMatchObject({ ok: true })
+    expect(f.supervisor.cancelled).toEqual([])
+    resources.push({ close: await f.supervisor.refuseConnections() })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503 })
+    expect(refusals()).toHaveLength(2)
+  })
+  it('stays open without the operator credential while nothing runs, and closes when a running operation cannot be cancelled', async () => {
+    const f = await setup()
+    const errors = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    const missing = ['isolated runtime: the supervisor credential did not resolve']
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal()
+    const running = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id,
+      mode: 'queue', content: [] })).catch((error: unknown) => error)
+    await accepted
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 503 })
-    expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
-      .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
-        expect.any(String), 'request-failed', 'WebIdentityError', 'RUNTIME_UNAVAILABLE']])
+    expect(errors()).toEqual([missing])
+    await expect(f.runtime.quiesce()).rejects.toMatchObject({ status: 503 })
+    expect(await running).toMatchObject({ status: 503 })
+    expect(errors()).toEqual([missing, missing, ['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
+      [...f.supervisor.operations.keys()][0], 'quiesce-call', 'WebIdentityError', 'RUNTIME_UNAVAILABLE']])
   })
   it('reuses mux frames, blocks remote host control events and closes suspended streams on revocation', async () => {
     const f = await setup()

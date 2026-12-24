@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-isolated-project-runtime",
   "description": "Fail-closed owner-scoped HTTP worker dispatch and quiescence",
-  "version": "1.0.162",
+  "version": "1.0.174",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
@@ -19,6 +19,10 @@
     "./worker": {
       "types": "./lib/types/worker-persistence.d.ts",
       "default": "./lib/types/worker-persistence.js"
+    },
+    "./broker-contract": {
+      "types": "./lib/types/broker-contract.d.ts",
+      "default": "./lib/types/broker-contract.js"
     },
     "./broker-http": {
       "types": "./lib/types/broker-http.d.ts",
@@ -46,7 +50,7 @@
     "@arx-ai/arx-project-storage": "workspace:^",
     "@arx-ai/arx-session-persistence": "workspace:^",
     "@arx-ai/arx-host-webserver": "workspace:^",
-    "zod": "^4.4.3",
+    "zod": "^4.6.6",
     "@arx-ai/arx-session-query": "workspace:^"
   },
   "peerDependencies": {

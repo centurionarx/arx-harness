@@ -13,7 +13,7 @@ Meanwhile the committed catalog told the model that `locale.register` requires a
 
 ## Decision
 
-The four modules import the type from the package that declares it. `arx-client-slots` alone declares `slots/changed`, with its complete JSDoc. The generator accepts `--check`, and `doc-sync` runs it as the `cordis-inspect-catalog` gate, beside the gate of the client slot catalog. The file header names the generator and the gate of this file.
+The four modules import the type from the package that declares it. `arx-client-slots` alone declares `slots/changed`, with its complete JSDoc. The generator rejects a listed service, method, or event that no declaration has, so a rename cannot remove it from the catalog unreported. It accepts `--check`, and `doc-sync` runs it as the `cordis-inspect-catalog` gate, beside the gate of the client slot catalog. The file header names the generator and the gate of this file.
 
 ## Alternatives considered
 

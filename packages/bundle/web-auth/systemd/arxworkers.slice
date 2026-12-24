@@ -1,0 +1,3 @@
+# Contains the workers and nothing else: the supervisor concludes from an empty slice that no worker runs.
+[Unit]
+Description=arx isolated workers

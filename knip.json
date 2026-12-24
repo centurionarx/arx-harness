@@ -7,9 +7,11 @@
     "bwrap",
     "icacls",
     "musl-gcc",
+    "openssl",
     "python3",
     "sandbox-exec",
     "tar",
+    "systemd-notify",
     "taskkill",
     "where.exe"
   ],
@@ -671,6 +673,19 @@
       ]
     },
     "packages/bundle/web-app": {
+      "ignoreDependencies": [
+        "@arx-ai/.+"
+      ]
+    },
+    "packages/bundle/web-auth": {
+      "entry": [
+        "tests/**/*.spec.ts",
+        "tests/**/*.e2e.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
       "ignoreDependencies": [
         "@arx-ai/.+"
       ]
