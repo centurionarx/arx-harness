@@ -65,7 +65,8 @@ import JsonlSessionPersistence from '@arx-ai/arx-session-persistence-jsonl'
 import type {} from '@arx-ai/arx-host-webserver'
 import type {} from '@arx-ai/arx-agent'
 import { provideCmdline } from '@arx-ai/arx-cmdline'
-import { REPO_ROOT, requireDist } from './support.ts'
+import { normalizeClockDates } from './clock-dates.ts'
+import { holdAccess, redeemAccess, REPO_ROOT, requireDist } from './support.ts'
 
 // Host-side web e2e cannot import a browser package: doing so would pull that
 // package's complete TS project into this graph. Mirrored from
@@ -116,6 +117,16 @@ export const PROVIDER_GUIDE_COPY = {
     later: 'Later',
   },
 } as const
+
+/** How far before the current instant a seeded Session is dated. */
+const SEED_AGE_MS = 60_000
+
+/**
+ * The earliest date this run gives a message that has no recorded date. Vitest
+ * evaluates this module once per test file, before the file seeds or records a
+ * message.
+ */
+const OLDEST_RUN_MESSAGE = new Date(Date.now() - SEED_AGE_MS)
 
 /** Snapshot mode for the lane, from $ARX_SNAPSHOT (same vocabulary as the other snapshot suites). */
 export type WebSnapshotMode = 'replay' | 'record' | 'refresh'
@@ -206,6 +217,10 @@ export interface WebScaffold {
   mode: WebSnapshotMode
   /** Browser-facing origin for the bound test server. */
   baseUrl: string
+  /** Access headers for a scenario that calls `/api` without a page; pages from `newAuthorizedPage` hold access already. */
+  accessHeaders: Readonly<Record<string, string>>
+  /** Build the access link of this launch, with a code that nobody has used. */
+  accessLink(): string
   /** Settled root context (the in-process readiness barrier; headless event subscription is its sanctioned use). */
   ctx: Context
   /** Temp project directory sessions run in (shell/fs tool cwd). */
@@ -599,7 +614,13 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
   // the temp workspace so tool cwd, session cwd, and fixtures agree.
   const originalCwd = process.cwd()
   const ctx = new Context()
-  let port = 0
+  let baseUrl = ''
+  let accessHeaders: Readonly<Record<string, string>> = {}
+  const accessLink = (origin: string): string => {
+    const code = ctx.get('connection')?.accessCode()
+    if (code === undefined) throw new Error('web e2e scaffold: the local composition issued no access code')
+    return `${origin}/#access=${code}`
+  }
   let replayHandle: ReplayHandle | undefined
   try {
     process.chdir(workspaceCwd)
@@ -656,7 +677,10 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     if (boundPort === undefined) {
       throw new Error('web e2e scaffold: webServer service missing after settled boot')
     }
-    port = boundPort
+    baseUrl = `http://${browserHost}:${boundPort}`
+    const grant = await redeemAccess(accessLink(`http://127.0.0.1:${boundPort}`), baseUrl)
+    accessHeaders = grant.headers
+    await holdAccess(grant)
 
     // Fill the open llm seam on the settled root ctx. The first-run lane has
     // no replay fixture and never streams. The direct install, unlike the plugin
@@ -729,7 +753,9 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
   return {
     harnessHome,
     mode,
-    baseUrl: `http://${browserHost}:${port}`,
+    baseUrl,
+    accessHeaders,
+    accessLink: () => accessLink(baseUrl),
     ctx,
     workspaceCwd,
     persistenceRoot,
@@ -913,7 +939,7 @@ export async function seedSession(
   const meta: SessionHeader = {
     version: SESSION_FORMAT_VERSION,
     id: SessionId(id),
-    createdAt: Date.now() - 60_000,
+    createdAt: Date.now() - SEED_AGE_MS,
     cwd: scaffold.workspaceCwd,
     delegationDepth: 0,
     ...agentPreset === undefined ? {} : { agentPreset },
@@ -937,7 +963,7 @@ export async function seedBlankSession(
   const meta: SessionHeader = {
     version: SESSION_FORMAT_VERSION,
     id: SessionId(id),
-    createdAt: Date.now() - 60_000,
+    createdAt: Date.now() - SEED_AGE_MS,
     cwd,
     delegationDepth: 0,
   }
@@ -984,7 +1010,7 @@ function normalizeAria(snapshot: string, workspaceCwd: string): string {
   // The session heading renders the workspace's basename, not the full
   // path, so both spellings must collapse to the token.
   const base = workspaceCwd.split('/').pop()!
-  return snapshot
+  return normalizeClockDates(snapshot
     .split(workspaceCwd).join('{{cwd}}')
     .split(base).join('{{workspace}}')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '{{uuid}}')
@@ -999,11 +1025,11 @@ function normalizeAria(snapshot: string, workspaceCwd: string): string {
     // Seeded compaction prices realized file paths, whose length differs
     // between local worktrees and CI scratch directories.
     .replace(/(Compacted \d+ history items \(~)\d+( tokens\))/g, '$1{{tokens}}$2')
-    // Session summaries and Message IconActions clocks cross calendar
-    // boundaries; collapse every shape so goldens stay stable across them.
+    // Session summaries and Message IconActions clocks; the date a message
+    // clock carries is normalizeClockDates' concern.
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '{{timestamp}}')
     .replace(/(?<!\d)\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*[AP]M)?(?!\d)/gi, '{{clock}}')
-    .replace(/(?<!\d)\d{2}:\d{2}(?!\d)/g, '{{clock}}')
+    .replace(/(?<!\d)\d{2}:\d{2}(?!\d)/g, '{{clock}}'), OLDEST_RUN_MESSAGE, new Date())
 }
 
 /**

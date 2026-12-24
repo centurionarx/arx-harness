@@ -1,0 +1,17 @@
+- 'button "Team: 1 members, 1 tasks" [expanded]':
+  - img
+  - text: "Team: 1 members, 1 tasks"
+  - img
+- region "Team members":
+  - heading "Team members" [level=3]
+  - list "Team members":
+    - listitem:
+      - button "Open Lead session" [disabled]:
+        - strong: Lead
+        - text: idle
+- region "Task dependencies":
+  - heading "Task dependencies" [level=3]
+  - list "Task dependencies":
+    - listitem:
+      - strong: Check the fork
+      - text: pending Ready

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { laneTimeoutAtLeast } from './coverage-partitions.ts'
 import { removeFixtureSafely, unlinkFixtureLinks } from './test-fixture-cleanup.ts'
 
 const installer = fileURLToPath(new URL('./install-lefthook.mjs', import.meta.url))
@@ -29,7 +30,7 @@ const lefthookEntry = (JSON.parse(
 const fixtures: string[] = []
 // Multi-worktree cases spawn several Git and Node subprocesses; native Windows
 // coverage concurrency can delay them without changing installer behavior.
-const MULTI_PROCESS_TEST_TIMEOUT_MS = 30_000
+const MULTI_PROCESS_TEST_TIMEOUT_MS = laneTimeoutAtLeast(30_000)
 
 interface Fixture {
   container: string
@@ -205,9 +206,7 @@ function runInstaller(
   })
 }
 
-// Matches ARX_COVERAGE_TEST_TIMEOUT_MS in .github/workflows/ci.yml, as the
-// describe value overrides the lane's --testTimeout.
-describe('worktree-local Lefthook installer', { timeout: 30_000 }, () => {
+describe('worktree-local Lefthook installer', { timeout: MULTI_PROCESS_TEST_TIMEOUT_MS }, () => {
   for (const [label, extraEnv] of [
     ['CI', { CI: 'true' }],
     ['GitHub Actions', { GITHUB_ACTIONS: 'true' }],

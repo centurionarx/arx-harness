@@ -69,13 +69,18 @@ async function service(): Promise<{ ctx: Context; subagents: SubagentRuntime }> 
 }
 
 describe('SubagentRuntime', () => {
-  it('validates the release flush bound and defaults it to five seconds', () => {
+  it('validates its bounds and defaults them to five seconds and ten live children', () => {
+    const defaults = { releaseFlushTimeoutMs: 5_000, maxLiveContinuablesPerRoot: 10 }
     // Loading the plugin without a config validates `undefined`.
-    expect(SubagentRuntime.Config(undefined as never)).toEqual({ releaseFlushTimeoutMs: 5_000 })
-    expect(SubagentRuntime.Config({ releaseFlushTimeoutMs: 250 })).toEqual({ releaseFlushTimeoutMs: 250 })
-    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 0 })).toThrow()
-    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 1.5 })).toThrow()
-    expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs: 2_147_483_648 })).toThrow()
+    expect(SubagentRuntime.Config(undefined as never)).toEqual(defaults)
+    expect(SubagentRuntime.Config({ releaseFlushTimeoutMs: 250 } as never)).toEqual({ ...defaults, releaseFlushTimeoutMs: 250 })
+    expect(SubagentRuntime.Config({ maxLiveContinuablesPerRoot: 1 } as never)).toEqual({ ...defaults, maxLiveContinuablesPerRoot: 1 })
+    for (const releaseFlushTimeoutMs of [0, 1.5, 2_147_483_648]) {
+      expect(() => SubagentRuntime.Config({ releaseFlushTimeoutMs } as never)).toThrow()
+    }
+    for (const maxLiveContinuablesPerRoot of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => SubagentRuntime.Config({ maxLiveContinuablesPerRoot } as never)).toThrow()
+    }
   })
 
   it('registers, lists, looks up, starts, and removes providers', async () => {

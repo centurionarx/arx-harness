@@ -21,6 +21,9 @@ export type GoalToolAuthority =
   | { readonly kind: 'direct-human' }
   | { readonly kind: 'goal-round'; readonly goal: GoalView }
 
+/** Refusal suffix naming the one case where a direct human turn lacks authority. */
+const AFTER_CLEAR = '; after a human clears a goal, only a human message received later in the turn counts'
+
 /** Throw one structured tool-policy failure. */
 function reject(message: string, code = 'GOAL_TOOL_AUTHORITY_REQUIRED'): never {
   throw new HarnessError(message, code)
@@ -63,13 +66,17 @@ export function goalToolExecution(ctx: Context, exec: ToolRunContext): GoalToolE
 }
 
 /**
- * Whether host-attested human input appears in the current root-agent turn.
+ * Whether host-attested human input appears in the current root-agent turn
+ * after the turn's last goal clear. Only a human control clears a goal, so a
+ * message accepted before the clear no longer authorizes goal changes.
  * An omitted `Agent.followup()` / `steer()` source resolves to `user`, so non-human
  * producers must supply their own source rather than inheriting this authority.
  */
 function hasDirectHumanInput(ctx: Context, execution: GoalToolExecution): boolean {
   if (!ctx.agents.roots().includes(execution.agent)) return false
-  return execution.events.some(event =>
+  const lastClear = execution.events.findLastIndex(event =>
+    event.type === 'goal/change' && event.data.operation === 'clear')
+  return execution.events.slice(lastClear + 1).some(event =>
     event.type === 'user/message' && event.data.source.kind === 'user')
 }
 
@@ -89,7 +96,7 @@ function isMatchingGoalRound(execution: GoalToolExecution, goal: GoalView): bool
  */
 export function requireDirectHuman(ctx: Context, execution: GoalToolExecution): void {
   if (hasDirectHumanInput(ctx, execution)) return
-  reject('this goal operation requires a direct human turn on a top-level agent')
+  reject(`this goal operation requires a direct human turn on a top-level agent${AFTER_CLEAR}`)
 }
 
 /**
@@ -104,5 +111,5 @@ export function completionAuthority(ctx: Context, execution: GoalToolExecution):
   if (goal !== undefined && isMatchingGoalRound(execution, goal)) {
     return { kind: 'goal-round', goal }
   }
-  return reject('complete and blocked require a direct human turn or the current goal round')
+  return reject(`complete and blocked require a direct human turn or the current goal round${AFTER_CLEAR}`)
 }

@@ -413,8 +413,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
               const head = pendingQueue[0]
               if (head !== undefined) {
                 if (runController.signal.aborted) {
-                  pendingQueue.shift()
-                  head.abandon()
+                  // Taken at once: removing entries one by one from a long queue takes quadratic time.
+                  for (const entry of pendingQueue.splice(0)) entry.abandon()
                   continue
                 }
                 // Reclassify at start time (fail-closed on registry changes).
@@ -627,6 +627,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
               errorClass: { name: 'ToolCallError', memberNameProperty: 'toolName' },
             }],
             signal: runController.signal,
+            ...exec.agent ? { session: exec.agent.session } : {},
           })
         } finally {
           // Abort sub-dispatches and drain every in-flight dispatch before

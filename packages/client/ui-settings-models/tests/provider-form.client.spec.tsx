@@ -74,6 +74,8 @@ function scriptedFace(options: {
   baseProviders?: Record<string, unknown>
   /** Routes the adapter reports as hand-declared; the rest come back as shipped. */
   declaredRoutes?: readonly string[]
+  /** Routes whose stored profile the adapter cannot serve, with its reason. */
+  unserviceable?: Readonly<Record<string, { reason: string; active: boolean }>>
   discover?: ReturnType<typeof vi.fn>
   mutate?: ReturnType<typeof vi.fn>
   set?: ReturnType<typeof vi.fn>
@@ -93,8 +95,11 @@ function scriptedFace(options: {
           displayName: provider,
           settingsNs: 'llm-pi-ai',
           settingsPath: ['providers', provider],
-          active: true,
+          active: options.unserviceable?.[provider]?.active ?? true,
           declared: options.declaredRoutes?.includes(provider) ?? false,
+          ...options.unserviceable?.[provider] === undefined
+            ? {}
+            : { unserviceableReason: options.unserviceable[provider].reason },
         })),
       }))),
       models: vi.fn(() => Promise.resolve(ok({ groups: [], failures: [] }))),
@@ -692,6 +697,21 @@ describe('provider rows', () => {
     // `openai` carries a stored profile too — the tag follows the adapter's
     // catalog, not the presence of settings, so it stays off here.
     expect(rowOf('openai').textContent).not.toContain(en.customTag)
+  })
+
+  it('states why a stored route cannot be served, and whether it still serves earlier settings', async () => {
+    await mountSection({
+      providers: { openai: {}, acme: { baseURL: '' }, kept: { displayName: '' } },
+      unserviceable: {
+        acme: { reason: 'provider "acme" has an empty baseURL', active: false },
+        kept: { reason: 'provider "kept" has an empty displayName', active: true },
+      },
+    })
+
+    const textOf = (provider: string): string => screen.getByText(provider).closest('li')?.textContent ?? ''
+    expect(textOf('acme')).toContain(`${en.unserviceable} provider "acme" has an empty baseURL`)
+    expect(textOf('kept')).toContain(`${en.unserviceableKept} provider "kept" has an empty displayName`)
+    expect(textOf('openai')).not.toContain('Reason:')
   })
 
   it('shows no tag when the adapter draws no catalog distinction', async () => {

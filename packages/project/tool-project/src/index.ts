@@ -39,6 +39,9 @@ import type {} from '@arx-ai/arx-project-runner'
 export const name = 'tool-project'
 export const inject = ['projects', 'tools', 'systemPrompt']
 
+/** Prompt order before the Ralph tool at 116; equal orders would follow plugin load order. */
+const PROJECT_SECTION_ORDER = 115.75
+
 /** Model-facing tool name configuration. */
 export interface Config {
   /** Registered tool name; default `project`. */
@@ -289,7 +292,7 @@ export function apply(ctx: Context, config: Config): void {
   if (toolName.trim().length === 0) throw new TypeError('project tool name must be non-empty')
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
-    order: 116,
+    order: PROJECT_SECTION_ORDER,
     text: `Use ${toolName} for durable work that the user organizes as a project: read the current record before mutations, preserve stable item and step ids across revisions, wait for exact revision approval through the trusted project UI before executing a plan, and attach evidence before marking a task verified. Render a saved prompt before using it so its effective text and selected skill sources are recorded in the tool result. Workflow claims reserve work only; launch the returned step in a direct child, attach its session with attach_workflow_step_session, settle its result, then claim again from the original parent. Never assume an uncertain run is safe to retry.`,
   })
   ctx.tools.register(defineTool({

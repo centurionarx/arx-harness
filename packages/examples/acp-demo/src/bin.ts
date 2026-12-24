@@ -26,10 +26,10 @@ const { values } = parseArgs({
   options: { config: { type: 'string', short: 'c' } },
   strict: true,
 })
+// The ACP transport answers before the whole tree settles, so a client can close stdin during boot.
+const inputEnded = new Promise<void>((resolve) => { process.stdin.once('end', resolve) })
 const ctx = await boot(NAME, resolveConfigPath(values.config ?? './cordis.yml', snapshotMode))
 if (snapshotMode !== undefined) {
-  process.stdin.on('end', () => {
-    void ctx.fiber.dispose().then(() => { process.exit(0) })
-  })
+  void inputEnded.then(() => ctx.fiber.dispose()).then(() => { process.exit(0) })
 }
 /* v8 ignore stop */

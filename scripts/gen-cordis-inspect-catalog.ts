@@ -1,6 +1,6 @@
 /** Generate model-visible Host/Client Service and Event inspect catalogs. */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { projectCordisCatalog } from '@arx-ai/arx-typert-generator'
 import type { CordisCatalogModel, ServiceMethodEntry } from '@arx-ai/arx-typert-generator'
@@ -49,6 +49,17 @@ function main(): void {
   const destination = resolve(root, CLIENT_OUT)
   const source = projector.renderRuntimeApi(clientModel(model))
     .replaceAll('@arx-ai/arx-tool-cordis/api-catalog', '@arx-ai/arx-cordis-client-runner/client/api-catalog')
+    .replaceAll('gen-cordis-api', 'gen-cordis-inspect-catalog')
+    .replaceAll('verify-cordis-api', 'verify-cordis-inspect-catalog')
+  if (process.argv.includes('--check')) {
+    if (readFileSync(destination, 'utf8') === source) {
+      console.log(`gen-cordis-inspect-catalog: ${CLIENT_OUT} is up to date.`)
+      return
+    }
+    console.error(`gen-cordis-inspect-catalog: stale — ${CLIENT_OUT}. Run \`pnpm run gen-cordis-inspect-catalog\` and commit the result.`)
+    process.exitCode = 1
+    return
+  }
   mkdirSync(dirname(destination), { recursive: true })
   writeFileSync(destination, source)
   console.log(`gen-cordis-inspect-catalog: wrote ${CLIENT_OUT}`)

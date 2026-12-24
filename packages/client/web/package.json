@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-client-web",
   "description": "Web boot kernel: static module table, Cordis loader, framework-free boot page, and UI-renderer handoff",
-  "version": "1.0.150",
+  "version": "1.0.165",
   "publishConfig": {
     "access": "public"
   },
@@ -28,6 +28,7 @@
   "license": "MIT",
   "devDependencies": {
     "@arx-ai/cordis-plugin-loader": "workspace:^",
+    "@arx-ai/arx-client-connection": "workspace:^",
     "@arx-ai/arx-client-modules": "workspace:^",
     "@arx-ai/arx-client-ui-renderer": "workspace:^",
     "@arx-ai/arx-client-ui-primitives": "workspace:^",

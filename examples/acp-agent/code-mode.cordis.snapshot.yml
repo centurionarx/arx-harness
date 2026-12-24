@@ -9,6 +9,10 @@
       - id: llm
         name: '@arx-ai/arx-llm-pi-ai'
         disabled: true
+      # Only the missing-runner scenario replaces the sandbox provider.
+      - id: sandbox
+        name: '@arx-ai/arx-sandbox-local'
+        disabled: !!js process.env.ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER !== undefined
       - id: acp-agent
         name: '@arx-ai/arx-acp-demo'
         config:
@@ -26,6 +30,9 @@
 
             Verify your work by running the code or tests. Keep answers brief and factual.
       - insert:
+          - id: partial-landlock-sandbox
+            name: './tests/fixtures/partial-landlock-sandbox.ts'
+            disabled: !!js process.env.ARX_SNAPSHOT_MISSING_SANDBOX_RUNNER === undefined
           - id: code-runtime
             name: '@arx-ai/arx-code-runtime-worker-thread'
           - id: llm-replay

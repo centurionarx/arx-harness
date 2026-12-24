@@ -6,11 +6,13 @@ Bin-only app that boots an external `cordis.yml`; its [`jsonrpc`](../../sdk/serv
 
 The first non-empty channel wins: `$ARX_CORDIS_CONFIG`, then positional `argv[2]`. If neither names an existing file, the bin prints one-line usage to stderr and exits 1; there is no working-directory or built-in fallback. [`arx-app-boot`](../../boot/app-boot/README.md) makes plugin load failures fatal. This protocol does not use `ARX_SNAPSHOT`.
 
+The executable that the Python SDK ships always starts `./packaged-bin`. When its first argument is the path of the [confined-worker relay](../../sandbox/sandbox/README.md#confined-workers), that entry runs the relay instead of an agent, so a confined workflow run can use the executable as its child process.
+
 A config without `arx-sdk-jsonrpc-server` is valid and serves nothing; the bin does not designate a server plugin.
 
 ## Exit lifecycle
 
-stdin EOF and `SIGTERM` dispose the root to quiescence and exit 0; `SIGINT` exits 130 after the same disposal. EOF may cut off an in-flight turn as documented in the [distribution Agent Note](../../../.agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md). The `jsonrpc` plugin owns response-before-exit protocol shutdown; both paths are idempotent and safe to race.
+stdin EOF and `SIGTERM` dispose the root to quiescence and exit 0; `SIGINT` exits 130 after the same disposal. An EOF during boot takes effect once the tree settles. EOF may cut off an in-flight turn as documented in the [distribution Agent Note](../../../.agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md). The `jsonrpc` plugin owns response-before-exit protocol shutdown; both paths are idempotent and safe to race.
 
 ## stdout is the protocol
 
@@ -28,4 +30,5 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 
 - **The bin cannot prove that the config serves JSON-RPC** — a valid config with no `arx-sdk-jsonrpc-server` entry boots successfully and serves nothing.
 - **No built-in or default config exists** — every launch must provide `ARX_CORDIS_CONFIG` or a positional path, and deployment owns the complete plugin tree and stdout discipline.
+- **A signal during boot skips disposal** — the signal handlers are installed once the tree settles, so an earlier `SIGTERM` or `SIGINT` ends the process with the default action.
 - **stdin EOF cuts off in-flight work** — client disappearance disposes the root immediately; callers that need orderly completion use the protocol-level `shutdown` request.

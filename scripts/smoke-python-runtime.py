@@ -146,6 +146,17 @@ CUSTOM_CORDIS = LLM_ROUTE + """\
 - id: cordis-tool
   name: '@arx-ai/arx-tool-cordis'
 """
+# Stands in for the platform sandbox runner, which not every smoke host offers: it records the use and
+# then starts the wrapped command. The scenario proves that the executable can be the confined process.
+PASSTHROUGH_RUNNER_SCRIPT = """\
+import pathlib
+import subprocess
+import sys
+
+marker, *arguments = sys.argv[1:]
+pathlib.Path(marker).touch()
+sys.exit(subprocess.run(arguments[arguments.index("--") + 1:]).returncode)
+"""
 FS_SEARCH_CORDIS = LLM_ROUTE + """\
 - id: sdk-jsonrpc-server
   name: '@arx-ai/arx-sdk-jsonrpc-server'
@@ -784,6 +795,7 @@ def main() -> None:
         if args.scenario in {"all", "sdk-custom"}:
             assert args.exe is not None
             smoke_sdk_custom(model.url, args.exe.resolve())
+            smoke_sdk_confined_workflow(model.url, args.exe.resolve())
         if args.scenario in {"all", "sdk-minimal"}:
             assert args.exe is not None
             smoke_sdk_minimal(model.url, args.exe.resolve(), args.update_snapshots)
@@ -849,6 +861,51 @@ def smoke_sdk_custom(base_url: str, executable: Path) -> None:
         assert code_result.final_response == CODE_WORKER_TEXT, describe_run(code_result)
         assert workflow_result.final_response == WORKFLOW_WORKER_TEXT, describe_run(workflow_result)
         assert_session_log(sessions, root, EXPECTED_TEXT, CODE_WORKER_TEXT, WORKFLOW_WORKER_TEXT)
+
+
+def confined_cordis(runner: list[str]) -> str:
+    """Return the custom composition with a confined file policy whose sandbox runner is `runner`."""
+    return CUSTOM_CORDIS + f"""\
+- id: subprocess
+  name: '@arx-ai/arx-subprocess-local'
+- id: sandbox
+  name: '@arx-ai/arx-sandbox-local'
+  config:
+    runnerCommand: {json.dumps(runner)}
+    runnerFailureSignatures: ['passthrough-runner: profile rejected']
+- id: sandbox-policy
+  name: '@arx-ai/arx-sandbox-policy'
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()
+"""
+
+
+def smoke_sdk_confined_workflow(base_url: str, executable: Path) -> None:
+    """Run one workflow whose confined child process is the executable itself."""
+    from arx_harness import ArxHarness
+
+    with tempfile.TemporaryDirectory(prefix="arx-sdk-confined-") as temporary:
+        root = Path(temporary).resolve()
+        runner = root / "runner.py"
+        runner.write_text(PASSTHROUGH_RUNNER_SCRIPT)
+        marker = root / "runner-used"
+        cordis = root / "cordis.yml"
+        cordis.write_text(confined_cordis([sys.executable, str(runner), str(marker)]))
+        with ArxHarness(
+            provider="deepseek-official",
+            model="smoke-model",
+            cwd=str(root),
+            session_root=str(root / "sessions"),
+            cordis=str(cordis),
+            runtime_bin=str(executable),
+            api_key="sk-keyless-smoke",
+            base_url=base_url,
+            request_timeout_seconds=60,
+        ) as harness:
+            result = harness.run(WORKFLOW_PROMPT, session_id="confined-smoke")
+        assert result.final_response == WORKFLOW_WORKER_TEXT, describe_run(result)
+        assert marker.is_file(), "the workflow did not start through the sandbox runner"
 
 
 def smoke_sdk_minimal(base_url: str, executable: Path, update_snapshots: bool) -> None:

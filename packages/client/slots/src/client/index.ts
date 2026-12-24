@@ -13,7 +13,11 @@ declare module '@arx-ai/cordis' {
     slots: SlotRegistry
   }
   interface Events {
-    /** Slot mutation has already committed before this event fires. @mode emit */
+    /**
+     * A slot's definition or registration set changed. The mutation has committed before the event fires.
+     * @mode emit
+     * @param key - the mutated SlotMap key.
+     */
     'slots/changed'(key: string): void
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-code-runtime",
   "description": "Abstract code-execution seam (ctx.codeRuntime) for the arx Harness",
-  "version": "1.0.150",
+  "version": "1.0.165",
   "publishConfig": {
     "access": "public"
   },
@@ -33,10 +33,12 @@
   "license": "MIT",
   "peerDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   },
   "devDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",
+    "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   }
 }

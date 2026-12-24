@@ -59,7 +59,7 @@ Start the Web UI with that overlay:
 pnpm arx web --patch ./scratch-plugin/cordis.yml
 ```
 
-Open `http://127.0.0.1:3080`. The terminal prints `[hello-plugin] plugin loaded!` during startup.
+Open the access link that the terminal prints. The terminal prints `[hello-plugin] plugin loaded!` during startup.
 
 ## Automatic cleanup
 

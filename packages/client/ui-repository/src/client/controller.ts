@@ -71,9 +71,12 @@ export class RepositoryController implements HostObservable<RepositoryView> {
     this.load = null
     this.comparison = null
   }
-  /** Reconnect invalidates the facts; the user explicitly refreshes them. */
+  /**
+   * Reconnect invalidates the facts; the user explicitly refreshes them. Without a selected workspace there are
+   * none: the first connection also resets, before or after this entry mounts.
+   */
   invalidate(): void {
-    if (this.disposed) return
+    if (this.disposed || this.view.workspaceId === null) return
     this.cancel()
     this.publish({ ...empty(this.view.workspaceId), phase: 'stale' })
   }

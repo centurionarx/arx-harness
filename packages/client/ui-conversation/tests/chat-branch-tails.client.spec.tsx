@@ -142,6 +142,23 @@ describe('MessageItem arms', () => {
     expect(view.container.textContent).toContain('README.md, please.')
   })
 
+  it('keeps the text around references inline, so one sentence stays on one line', () => {
+    const view = render(
+      <MessageItem t={t} node={{
+        kind: 'user',
+        seq: 1,
+        time: 1_000,
+        content: [{ type: 'text', text: 'Read @src/README.md then run /compact now' }] as never,
+        source: null,
+      }} />,
+    )
+    const chips = [...view.container.querySelectorAll('[data-ref-chip]')]
+    expect(chips.map(chip => chip.textContent)).toEqual(['README.md', '/compact'])
+    const textRuns = [...chips[0]!.parentElement!.children].filter(part => !part.hasAttribute('data-ref-chip'))
+    expect(textRuns.map(run => run.textContent)).toEqual(['Read ', ' then run ', ' now'])
+    expect(textRuns.map(run => getComputedStyle(run).display)).toEqual(['inline', 'inline', 'inline'])
+  })
+
   it('user bubbles expose clock / copy and neither branch nor edit; copy writes the text', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {

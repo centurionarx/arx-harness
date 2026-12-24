@@ -18,7 +18,7 @@ import type {
   SessionBinding, SessionListState, SessionProvideDescriptor,
 } from '../sessions/service.ts'
 import type { SessionFace } from './session.ts'
-import type { ObservableSnapshot } from './store.ts'
+import type { ObservableSnapshot } from '@arx-ai/arx-client-slots/client'
 
 export type { AgentContext } from '../agents/scope.ts'
 

@@ -12,7 +12,7 @@ The documentation standard forbade hand edits to generated English sources and r
 
 Regenerating remains the first move and the default. When no generator can produce the change, the agent recommends the hand edit to the owner and makes it only once they authorize it. What the standard now refuses is the unauthorized hand edit, not the hand edit.
 
-The rule reads this way in [docs/AGENTS.md](../../../../docs/AGENTS.md)'s documentation-tier table and in the generated-regions trap of [the current plan](../../proposed/process/2026-09-05-ship-sync-integrate-then-translate.md).
+The rule reads this way in [docs/AGENTS.md](../../../../docs/AGENTS.md)'s documentation-tier table and in the generated-regions trap of [the closed release plan](../../rejected/process/2026-09-05-ship-sync-integrate-then-translate.md).
 
 ## Alternatives considered
 

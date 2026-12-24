@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, matchesGlob, resolve } from 'node:path'
+import { dirname, matchesGlob, posix, resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
@@ -36,6 +36,56 @@ describe('CI workflow', () => {
       })
       if (jobName === 'windows-native') expect(step).not.toMatchObject({ with: { standalone: true } })
     }
+  })
+
+  it('routes to the in-house pools only pull requests from a branch of this repository', () => {
+    const expressions: string[] = []
+    const collect = (value: unknown): void => {
+      if (typeof value === 'string') {
+        if (/vars\.ARX_CI_FAILOVER_/.test(value)) expressions.push(value.replaceAll(/\s+/g, ' ').trim())
+      } else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
+    }
+    collect(loadWorkflow('.github/workflows/ci.yml'))
+
+    expect(expressions.filter(expression => expression.includes("fromJSON('[\"self-hosted\""))).toHaveLength(5)
+    // A deleted head repository is null, which also differs from this repository.
+    const sameRepository = "github.event.pull_request.user.login != 'dependabot[bot]' "
+      + '&& github.event.pull_request.head.repo.full_name == github.repository'
+    const inHouse = ['LINUX', 'WINDOWS'].map(os => `vars.ARX_CI_FAILOVER_${os} == 'selfhosted' && ${sameRepository}`)
+    const hosted = "vars.ARX_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]' "
+      + '|| github.event.pull_request.head.repo.full_name != github.repository'
+    // The whole expression is one selector, or one selector that picks between two literals.
+    const choice = /^ && (?:'[^']*'|fromJSON\('[^']*'\)) \|\| '[^']*' \}\}$/
+    for (const expression of expressions) {
+      const valid = expression === hosted || inHouse.some(selector => (
+        expression === selector || (expression.startsWith(`\${{ ${selector}`) && choice.test(expression.slice(4 + selector.length)))
+      ))
+      expect(valid, expression).toBe(true)
+    }
+  })
+
+  it('names an in-house pool only in the failover selectors and the dispatch-only drills', () => {
+    const named: string[] = []
+    for (const file of readdirSync(resolve(root, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)).sort()) {
+      const { jobs } = loadWorkflow(`.github/workflows/${file}`)
+      if (!isRecord(jobs)) throw new TypeError(`${file} must define jobs`)
+      for (const [jobName, job] of Object.entries(jobs)) {
+        if (isRecord(job) && /self-hosted|vm-backup|arx-win-ci/.test(JSON.stringify([job['runs-on'], job.strategy]))) {
+          named.push(`${file} ${jobName}`)
+          if (file === 'ci.yml') expect(job['runs-on'], jobName).toContain('vars.ARX_CI_FAILOVER_')
+        }
+      }
+    }
+    // Other tests in this file pin the dispatch-only condition of the two drills.
+    expect(named).toEqual([
+      'ci-master.yml serial-linux-selfhosted',
+      'ci-master.yml serial-windows',
+      'ci.yml node-24',
+      'ci.yml node-24-coverage',
+      'ci.yml node-24-consumers',
+      'ci.yml windows-native',
+      'ci.yml all-checks-passed',
+    ])
   })
 
   it('keeps required Wine and native Windows jobs, native failover, and a dispatch-only standby', () => {
@@ -192,6 +242,7 @@ describe('CI workflow', () => {
       'consolidated-runner-benchmark',
       'self-hosted-linux-drill',
       'self-hosted-windows-drill',
+      'hosted-macos-reference',
     ])
     expect(Object.keys(prWorkflow.on)).toEqual(['pull_request'])
 
@@ -219,6 +270,7 @@ describe('CI workflow', () => {
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'consolidated-runner-benchmark'",
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-linux-drill' && github.ref == 'refs/heads/master'",
       "github.event_name == 'workflow_dispatch' && inputs.suite == 'self-hosted-windows-drill' && github.ref == 'refs/heads/master'",
+      "github.event_name == 'workflow_dispatch' && inputs.suite == 'hosted-macos-reference'",
     ])
     const pushReachable = Object.entries(workflow.jobs)
       .filter(([, job]) => {
@@ -621,6 +673,7 @@ describe('Workflow apt index refresh', () => {
       'true && apt update', 'sudo -E apt-get update', 'DEBIAN_FRONTEND=noninteractive apt-get update',
       'if apt-get update; then :; fi', 'timeout 60 apt-get update', '/usr/bin/apt-get update',
       "# Don't touch the cache\napt-get update\n# it's ok", 'x="$(apt-get update)"', "sudo sh -c 'apt-get update && apt-get install -y wine'",
+      'echo "$(apt-get update)"', 'echo "done: $(true; apt update)"', 'printf "%s" `apt-get update`', 'x=`apt update`', 'log-echo apt-get update',
     ]) {
       expect(aptRefreshViolations({ steps: [{ run }] }, []), run)
         .toEqual(['runs apt-get update outside scripts/apt-update-ubuntu-archive.sh'])
@@ -650,6 +703,13 @@ describe('Workflow apt index refresh', () => {
     expect(aptRefreshViolations({
       steps: [{ uses: 'actions/checkout@v6' }, { uses: 'actions/checkout@v6', with: { repository: 'centurionarx/other', path: '${{ github.workspace }}' } }, { run: aptUpdateCommand }],
     }, [])).toEqual(notCheckedOut)
+    // Every spelling of the workspace root is the workspace root.
+    for (const path of ['${{github.workspace}}', '${{ github.workspace }}/', './/', '${{github.workspace}}/.']) {
+      expect(afterCheckout({ path }), path).toEqual([])
+      expect(afterCheckout({ path, repository: 'centurionarx/other' }), path).toEqual(notCheckedOut)
+    }
+    expect(afterCheckout({ path: '${{ github.workspace }}/arx' })).toEqual(notCheckedOut)
+    expect(afterCheckout({ repository: '${{github.repository}}' })).toEqual([])
     // A later checkout into the workspace root replaces the one that held the script.
     expect(aptRefreshViolations({
       steps: [
@@ -663,7 +723,7 @@ describe('Workflow apt index refresh', () => {
     }, [])).toEqual([])
   })
 
-  it('requires every push or pull_request path filter to select the script', () => {
+  it('requires every path filter to select the script', () => {
     const job = { steps: [{ uses: 'actions/checkout@v6' }, { run: aptUpdateCommand }] }
 
     expect(aptRefreshViolations(job, [{ event: 'pull_request', paths: ['native/**'] }]))
@@ -674,6 +734,14 @@ describe('Workflow apt index refresh', () => {
       .toEqual(['push paths omit scripts/apt-update-ubuntu-archive.sh'])
     expect(aptRefreshViolations(job, [{ event: 'pull_request', pathsIgnore: ['scripts/*.sh'] }]))
       .toEqual(['pull_request paths-ignore excludes scripts/apt-update-ubuntu-archive.sh'])
+    expect(pathFilters({ on: {
+      push: { paths: ['a/**'] }, pull_request: { 'paths-ignore': ['b/**'] }, pull_request_target: { paths: ['c/**'] },
+      schedule: [{ cron: '0 0 * * *' }],
+    } })).toEqual([
+      { event: 'push', paths: ['a/**'] },
+      { event: 'pull_request', pathsIgnore: ['b/**'] },
+      { event: 'pull_request_target', paths: ['c/**'] },
+    ])
     expect(aptRefreshViolations(job, [
       { event: 'pull_request', paths: [aptUpdateScript] },
       { event: 'push', paths: ['scripts/**'] },
@@ -682,21 +750,24 @@ describe('Workflow apt index refresh', () => {
   })
 })
 
-/** One `push` or `pull_request` path filter of a workflow. */
+/** The events GitHub accepts a path filter on. */
+const PATH_FILTER_EVENTS = ['push', 'pull_request', 'pull_request_target'] as const
+
+/** One event's path filter of a workflow. */
 interface PathFilter {
-  event: 'push' | 'pull_request'
+  event: (typeof PATH_FILTER_EVENTS)[number]
   paths?: string[]
   pathsIgnore?: string[]
 }
 
 /**
- * Reads the `paths` and `paths-ignore` filters of a workflow's `push` and `pull_request` events.
+ * Reads the `paths` and `paths-ignore` filters of a workflow's events.
  * @param workflow The parsed workflow.
  * @returns One entry per event that declares a path filter.
  */
 function pathFilters(workflow: Record<string, unknown>): PathFilter[] {
   const filters: PathFilter[] = []
-  for (const event of ['push', 'pull_request'] as const) {
+  for (const event of PATH_FILTER_EVENTS) {
     const trigger = isRecord(workflow.on) ? workflow.on[event] : undefined
     if (!isRecord(trigger)) continue
     const paths = Array.isArray(trigger.paths) ? trigger.paths.map(String) : undefined
@@ -736,10 +807,11 @@ function pathFilterMatches(patterns: string[], file: string): boolean {
  * @returns Whether the script exists after the step, or undefined when the step does not write the workspace root.
  */
 function checkoutContainsScript(checkoutWith: Record<string, unknown>): boolean | undefined {
-  const path = checkoutWith.path
-  if (path !== undefined && (typeof path !== 'string' || !['', '.', './', '${{ github.workspace }}'].includes(path))) return undefined
+  const path = checkoutWith.path ?? '.'
+  if (typeof path !== 'string') return undefined
+  if (!['.', './'].includes(posix.normalize(path.replace(/\$\{\{\s*github\.workspace\s*\}\}/, '.')))) return undefined
   const repository = checkoutWith.repository
-  if (repository !== undefined && repository !== '${{ github.repository }}') return false
+  if (repository !== undefined && !(typeof repository === 'string' && /^\$\{\{\s*github\.repository\s*\}\}$/.test(repository))) return false
   const sparse = checkoutWith['sparse-checkout']
   if (sparse === undefined) return true
   if (typeof sparse !== 'string') return false
@@ -760,8 +832,8 @@ function checkoutContainsScript(checkoutWith: Record<string, unknown>): boolean 
 
 /**
  * Lists the ways one workflow job breaks the apt index refresh rule: every refresh runs
- * scripts/apt-update-ubuntu-archive.sh after a checkout that contains it, and every `push`
- * or `pull_request` path filter selects the script so a change to it runs the job.
+ * scripts/apt-update-ubuntu-archive.sh after a checkout that contains it, and every path
+ * filter selects the script so a change to it runs the job.
  * @param job The parsed job.
  * @param filters The workflow's path filters.
  * @returns One message per broken requirement; empty when the job complies.
@@ -775,10 +847,11 @@ function aptRefreshViolations(job: Record<string, unknown>, filters: PathFilter[
       checkedOut = checkoutContainsScript(isRecord(step.with) ? step.with : {}) ?? checkedOut
     }
     if (typeof step.run !== 'string') continue
-    // The text an echo or printf prints is not a command; a command inside quotes, such as
-    // `sh -c '...'` or `"$(...)"`, still counts.
-    const printed = step.run.replace(/\b(?:echo|printf)\b[^\n;&|]*/g, 'echo')
-    if (/(?:^|[\s;&|(/'"])apt(?:-get)?(?:\s+(?:-o\s+\S+|-\S+))*\s+update\b/m.test(printed)) {
+    // The text an echo or printf prints is not a command; a command substitution in that text
+    // is one, and so is a command inside other quotes, such as `sh -c '...'`.
+    const commands = step.run.replace(/(?<![\w./-])(?:echo|printf)\b[^\n;&|]*/g,
+      text => `echo ${(text.match(/\$\([^)]*|`[^`]*/g) ?? []).join(' ')}`)
+    if (/(?:^|[\s;&|(/'"`])apt(?:-get)?(?:\s+(?:-o\s+\S+|-\S+))*\s+update\b/m.test(commands)) {
       violations.push(`runs apt-get update outside ${aptUpdateScript}`)
     }
     if (step.run.includes(aptUpdateCommand)) {
