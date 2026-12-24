@@ -445,7 +445,7 @@ export interface ConnectionConfig {
 }
 ```
 
-Source: [`packages/client/connection/src/index.ts:56`](../packages/client/connection/src/index.ts)
+Source: [`packages/client/connection/src/index.ts:59`](../packages/client/connection/src/index.ts)
 
 <a id="arx-aiarx-client-hmr"></a>
 
@@ -1162,11 +1162,16 @@ export interface Config {
   requestTimeoutMs: number
   /**
    * Deadline for each cancellation request to return its quiescent receipt. Cancellations of one user
-   * run in parallel, each with its own deadline. The value must exceed, with margin, the longest time
-   * the supervisor takes to stop a worker, including its forced kill, and deliver the receipt. A receipt
+   * run in parallel, each with its own deadline. The value must exceed `supervisorStopTimeoutMs`, with
+   * margin for delivering the receipt; a value that does not exceed it is refused at load. A receipt
    * that is missing, invalid or later than this deadline closes the adapter for every user.
    */
   cancellationTimeoutMs: number
+  /**
+   * Longest time the configured supervisor takes to stop a worker, including its forced kill. Control
+   * cannot read this value from the supervisor; the operator copies it from the supervisor's configuration.
+   */
+  supervisorStopTimeoutMs: number
   /** Largest buffered HTTP request body. */
   maxRequestBytes: number
   /** Largest unary result or individual SSE frame. */
@@ -1174,7 +1179,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/isolated-project-runtime/src/index.ts:27`](../packages/host/isolated-project-runtime/src/index.ts)
+Source: [`packages/host/isolated-project-runtime/src/index.ts:29`](../packages/host/isolated-project-runtime/src/index.ts)
 
 <a id="arx-aiarx-jobs-local"></a>
 
@@ -1682,6 +1687,11 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
+  /**
+   * Most bytes buffered from the server at once, which bounds one protocol
+   * message; exceeding it closes the connection. Omission uses 64 MiB.
+   */
+  maxMessageBytes?: number
   /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
@@ -1725,7 +1735,7 @@ export interface ReconnectConfig {
 }
 ```
 
-Source: [`packages/mcp/mcp-client/src/index.ts:98`](../packages/mcp/mcp-client/src/index.ts)
+Source: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
 
 <a id="arx-aiarx-message-feedback"></a>
 
@@ -1926,6 +1936,12 @@ export interface Config {
   appendBytes: number
   /** SQLite write reservation wait in milliseconds. */
   busyTimeoutMs: number
+  /**
+   * Most live workspaces one user may own across all projects. Creation beyond it is refused; lowering it
+   * keeps existing workspaces. An open page keeps one worker per workspace running, so the supervisor's
+   * machine limit must cover this value for every concurrently active user.
+   */
+  maxWorkspacesPerUser: number
 }
 ```
 
@@ -2330,7 +2346,7 @@ export enum SessionTelemetryMode {
 }
 ```
 
-Depends on: `BatchLogRecordProcessorOptions` (`@opentelemetry/sdk-logs`) · `OTLPExporterNodeConfigBase` (`@opentelemetry/otlp-exporter-base`)
+Depends on: `BatchLogRecordProcessorOptions` (`@opentelemetry/sdk-logs`) · `OTLPExporterNodeConfigBase` (`@opentelemetry/otlp-exporter-base/node-http`)
 
 Source: [`packages/session/session-telemetry-otel/src/index.ts:91`](../packages/session/session-telemetry-otel/src/index.ts)
 
@@ -4111,3 +4127,4 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@arx-ai/arx-typert-generator` ([`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts))
 - `@arx-ai/arx-typert-protocol` ([`packages/typert/protocol/src/index.ts`](../packages/typert/protocol/src/index.ts))
 - `@arx-ai/arx-typert-registry` ([`packages/typert/registry/src/index.ts`](../packages/typert/registry/src/index.ts))
+- `@arx-ai/arx-web-auth` ([`packages/bundle/web-auth/src/index.ts`](../packages/bundle/web-auth/src/index.ts))

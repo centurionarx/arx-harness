@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-todo",
   "description": "Model-facing todo_write tool over the arx Harness event-sourced session log",
-  "version": "1.0.160",
+  "version": "1.0.177",
   "publishConfig": {
     "access": "public"
   },
@@ -38,7 +38,7 @@
   "license": "MIT",
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@arx-ai/arx-agent": "workspace:^",

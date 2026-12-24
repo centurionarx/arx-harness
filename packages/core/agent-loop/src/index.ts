@@ -504,7 +504,11 @@ export class AgentLoop extends Service implements AgentFactory {
         // to drop the agent, so nothing should still hold it.
         if (machine === undefined) await machineReady.promise
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' })
+          // Only a whole-program stop preserves pending input for the next
+          // resume: the root fiber unloads then, and only then. A subagent's
+          // input is cleared even so, because its parent, not a user, owns it.
+          const keepInbox = loopCtx.root.fiber.state === FiberState.UNLOADING && session.header.origin !== 'subagent'
+          machine.cancel({ kind: 'disposed' }, { keepInbox })
           await machine.whenIdle()
           await machine.scope.dispose()
         }

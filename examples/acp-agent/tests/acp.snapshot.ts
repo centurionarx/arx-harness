@@ -71,6 +71,7 @@ const SUBAGENT_CONTINUABLE_INHERITANCE_CONFIG = fileURLToPath(
   new URL('../subagent-continuable-inheritance.cordis.yml', import.meta.url),
 )
 const LSP_CONFIG = fileURLToPath(new URL('./lsp.cordis.yml', import.meta.url))
+const ASYNC_CREATED_TOOL_CONFIG = fileURLToPath(new URL('./async-created-tool.cordis.yml', import.meta.url))
 const WEB_CONFIG = fileURLToPath(new URL('../web.cordis.yml', import.meta.url))
 const FS_SEARCH_CONFIG = fileURLToPath(new URL('./fs-search.cordis.yml', import.meta.url))
 const PARTIAL_LANDLOCK_CONFIG = fileURLToPath(new URL('../partial-landlock.cordis.yml', import.meta.url))
@@ -438,6 +439,18 @@ const SCENARIOS: Scenario[] = [
     posixOnly: true,
   },
   { name: 'lsp-definition', hasModelTurn: true, recorded: false, pinsHeader: true, headerClass: 'lsp', configPath: LSP_CONFIG },
+  // Authored over the text-turn transcript: a listener installs an agent-scoped
+  // tool after the first prompt was claimed, and the first request header still
+  // carries that tool.
+  {
+    name: 'async-created-tool',
+    hasModelTurn: true,
+    recorded: false,
+    pinsHeader: true,
+    headerClass: 'async-created-tool',
+    systemPromptSource: 'text-turn',
+    configPath: ASYNC_CREATED_TOOL_CONFIG,
+  },
   // web_fetch markdown rendering end to end: the overlay's loopback fixture
   // server supplies deterministic HTML (entities, a GFM table, nesting), the
   // REAL local fetch provider retrieves it, and the tool result pins the

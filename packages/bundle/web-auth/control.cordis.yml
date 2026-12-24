@@ -1,0 +1,166 @@
+# Control of the authenticated Web deployment: accounts, owned projects and session history, the pages of users and of
+# the administrator, and the private history server for the supervisor. It runs no agent and holds no provider credential.
+# `ctx.webAuthControl` carries the validated configuration, which the control program provides before any row mounts.
+
+- id: identity-journal
+  name: '@arx-ai/arx-identity-authority-journal'
+  config: !!js ctx.webAuthControl.journal
+
+- id: web-identity
+  name: '@arx-ai/arx-web-identity-sqlite'
+  config: !!js ctx.webAuthControl.identity
+
+- id: identity-delivery
+  name: '@arx-ai/arx-web-identity-resend'
+  disabled: !!js ctx.webAuthControl.email === undefined
+  config: !!js ctx.webAuthControl.email
+
+- id: session
+  name: '@arx-ai/arx-session'
+
+- id: session-persistence-jsonl
+  name: '@arx-ai/arx-session-persistence-jsonl'
+  config: !!js ctx.webAuthControl.history
+
+- id: project-storage
+  name: '@arx-ai/arx-project-storage'
+  config: !!js ctx.webAuthControl.storage
+
+- id: credentials
+  name: '@arx-ai/arx-credentials-local'
+  config: !!js ctx.webAuthControl.credentials
+
+- id: isolated-project-runtime
+  name: '@arx-ai/arx-isolated-project-runtime'
+  config: !!js ctx.webAuthControl.runtime
+
+# The supervisor alone calls this server. No browser-facing server has its route.
+- id: history-server
+  name: cordis:group
+  group: true
+  isolate:
+    webServer: true
+  config:
+    - id: history-webserver
+      name: '@arx-ai/arx-host-webserver'
+      config: !!js ctx.webAuthControl.historyServer
+
+    - id: history-broker
+      name: '@arx-ai/arx-isolated-project-runtime/broker-http'
+
+# The administrator has another origin, another cookie and no project route.
+- id: admin
+  name: cordis:group
+  group: true
+  isolate:
+    webServer: true
+    webIdentityApi: true
+    clientModules: true
+    connection: true
+  config:
+    - id: admin-webserver
+      name: '@arx-ai/arx-host-webserver'
+      config: !!js ctx.webAuthControl.adminServer
+
+    - id: admin-identity-api
+      name: '@arx-ai/arx-host-web-identity-api'
+      config: !!js ctx.webAuthControl.adminApi
+
+    - id: admin-connection
+      name: '@arx-ai/arx-client-connection'
+      config: !!js ctx.webAuthControl.adminConnection
+
+    - id: admin-modules
+      name: '@arx-ai/arx-client-modules'
+
+    - id: admin-frontend
+      name: '@arx-ai/arx-host-frontend-static'
+      config: !!js ctx.webAuthControl.frontend
+
+- id: webserver
+  name: '@arx-ai/arx-host-webserver'
+  config: !!js ctx.webAuthControl.userServer
+
+- id: identity-api
+  name: '@arx-ai/arx-host-web-identity-api'
+  config: !!js ctx.webAuthControl.userApi
+
+- id: project-storage-http
+  name: '@arx-ai/arx-project-storage/http'
+  config:
+    maxRequestBytes: 65536
+
+- id: connection
+  name: '@arx-ai/arx-client-connection'
+  config: !!js ctx.webAuthControl.userConnection
+
+- id: frontend
+  name: '@arx-ai/arx-host-frontend-static'
+  config: !!js ctx.webAuthControl.frontend
+
+# The browser roster. The server sends each page only the rows that the account may load.
+- id: modules
+  name: '@arx-ai/arx-client-modules'
+- id: api-gateway
+  name: '@arx-ai/arx-api-gateway'
+- id: api-remotes
+  name: '@arx-ai/arx-api-remotes'
+- id: typert-registry
+  name: '@arx-ai/arx-typert-registry'
+- id: slots
+  name: '@arx-ai/arx-client-slots'
+- id: locale
+  name: '@arx-ai/arx-client-locale'
+- id: ui-theme
+  name: '@arx-ai/arx-client-ui-theme'
+- id: ui-renderer
+  name: '@arx-ai/arx-client-ui-renderer'
+- id: ui-auth
+  name: '@arx-ai/arx-client-ui-auth'
+- id: runtime
+  name: '@arx-ai/arx-client-runtime'
+- id: ui-layout
+  name: '@arx-ai/arx-client-ui-layout'
+- id: ui-sidebar
+  name: '@arx-ai/arx-client-ui-sidebar'
+- id: ui-settings
+  name: '@arx-ai/arx-client-ui-settings'
+- id: ui-conversation
+  name: '@arx-ai/arx-client-ui-conversation'
+- id: ui-tool
+  name: '@arx-ai/arx-client-ui-tool'
+- id: ui-commands
+  name: '@arx-ai/arx-client-ui-commands'
+- id: ui-model-selection
+  name: '@arx-ai/arx-client-ui-model-selection'
+- id: ui-jobs
+  name: '@arx-ai/arx-client-ui-jobs'
+- id: ui-goal
+  name: '@arx-ai/arx-client-ui-goal'
+- id: ui-plan
+  name: '@arx-ai/arx-client-ui-plan'
+- id: ui-trajectory
+  name: '@arx-ai/arx-client-ui-trajectory'
+- id: ui-message-feedback
+  name: '@arx-ai/arx-client-ui-message-feedback'
+- id: ui-reference
+  name: '@arx-ai/arx-client-ui-reference'
+- id: ui-input-trigger
+  name: '@arx-ai/arx-client-ui-input-trigger'
+- id: ui-user-questions
+  name: '@arx-ai/arx-client-ui-user-questions'
+- id: ui-attachment
+  name: '@arx-ai/arx-client-ui-attachment'
+# Only the row below needs this service. The guidance reaches the model from the same row in the worker.
+- id: system-prompt
+  name: '@arx-ai/arx-system-prompt'
+- id: ui-deliverables
+  name: '@arx-ai/arx-client-ui-deliverables'
+- id: ui-turn-outline
+  name: '@arx-ai/arx-client-ui-turn-outline'
+- id: ui-brand-official
+  name: '@arx-ai/arx-client-ui-brand-official'
+- id: ui-skill
+  name: '@arx-ai/arx-client-ui-skill'
+- id: ui-file-preview
+  name: '@arx-ai/arx-client-ui-file-preview'

@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-session-turn-outline",
   "description": "Whole-session turn index for conversation navigation",
-  "version": "1.0.160",
+  "version": "1.0.177",
   "publishConfig": {
     "access": "public"
   },
@@ -61,7 +61,7 @@
     "@arx-ai/arx-typert-protocol": "workspace:^"
   },
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/cordis-plugin-include": "workspace:^",

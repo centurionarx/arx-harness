@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, mkdtemp, rm, realpath } from 'node:fs/promises'
@@ -39,9 +39,9 @@ async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] 
       async close() { await harness.close(false); await remove() } }
   } catch (error) { await harness.close(false); await remove(); throw error }
 }
-async function setup() {
+async function setup(runtimeConfig: { cancellationTimeoutMs?: number } = {}) {
   const supervisor = await supervisorFixture(); resources.push(supervisor)
-  const harness = await seededHarness({ endpoint: supervisor.endpoint }); resources.push(harness)
+  const harness = await seededHarness({ endpoint: supervisor.endpoint, runtimeConfig }); resources.push(harness)
   const authority = harness.users[0]!.authority
   const project = await harness.ctx.projectStorage.createProject(authority, 'USER_A')
   const workspace = await harness.ctx.projectStorage.createWorkspace(authority, project.projectId, 'Workspace A')
@@ -187,6 +187,7 @@ describe('isolated project runtime through Loader and HTTP', () => {
     expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
       .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
         f.supervisor.cancelled[0], 'authority-invalidated', 'WebIdentityError', 'RUNTIME_QUIESCENCE']])
+    await f.runtime.closed
   })
   it('rejects mismatched operation receipts, and a missing operator credential never falls back to the host', async () => {
     const f = await setup()
@@ -196,13 +197,173 @@ describe('isolated project runtime through Loader and HTTP', () => {
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 503 })
   })
-  it('names RUNTIME_UNAVAILABLE when the cancellation of a failed request cannot resolve the operator credential', async () => {
+  it('stays open after requests that a restarting supervisor refused, and serves the next ones', async () => {
     const f = await setup()
+    const listenAgain = await f.supervisor.refuseConnections()
+    const page = f.runtime.streamMux(f.authority, new AbortController().signal)[Symbol.asyncIterator]().next()
+      .catch((error: unknown) => error)
+    const prompt = f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    expect(await page).toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    // Without a lease there is nothing to cancel at the supervisor that is not there.
+    await f.runtime.quiesce()
+    const refusals = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    expect(refusals()).toEqual([['isolated runtime: the supervisor refused the connection']])
+    await listenAgain()
+    // Without a kept connection, the next request is refused instead of lost on its way.
+    f.supervisor.rawReply(JSON.stringify({ type: 'server-response', rpcId: prompt.rpcId, result: { ok: true, value: {} } }), { connection: 'close' })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).resolves.toMatchObject({ ok: true })
+    expect(f.supervisor.cancelled).toEqual([])
+    resources.push({ close: await f.supervisor.refuseConnections() })
+    await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503 })
+    expect(refusals()).toEqual([['isolated runtime: the supervisor refused the connection'], ['isolated runtime: the supervisor refused the connection']])
+  })
+  it('ends a request that was cancelled before it was sent only after the receipt of that cancellation', async () => {
+    const f = await setup()
+    const resolving = Promise.withResolvers<undefined>(), resolved = Promise.withResolvers<undefined>()
+    const confirm = Promise.withResolvers<undefined>()
+    const { credentials } = f.harness.ctx, resolve = credentials.resolve.bind(credentials)
+    const gate = vi.spyOn(credentials, 'resolve').mockImplementationOnce(async (...args) => {
+      resolving.resolve(undefined)
+      await resolved.promise
+      return resolve(...args)
+    })
+    try {
+      let ended = false
+      const request = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] }))
+        .catch((error: unknown) => error).finally(() => { ended = true })
+      await resolving.promise
+      f.supervisor.cancellationGate(confirm.promise)
+      const cancelled = f.supervisor.cancelledSignal(), quiescence = f.runtime.quiesce()
+      await cancelled
+      resolved.resolve(undefined)
+      await new Promise(done => setTimeout(done, 50))
+      expect(ended).toBe(false)
+      confirm.resolve(undefined)
+      await quiescence
+      expect(await request).toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+      expect([f.supervisor.accepted, f.supervisor.cancelled.length]).toEqual([[], 1])
+    } finally { gate.mockRestore(); resolved.resolve(undefined); confirm.resolve(undefined) }
+  })
+  /** A running operation whose supervisor has gone away. */
+  async function orphaned(runtimeConfig?: { cancellationTimeoutMs?: number }) {
+    const f = await setup(runtimeConfig)
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal(), page = new AbortController()
+    const running = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] }), page.signal)
+      .catch((error: unknown) => error)
+    await accepted
+    const listenAgain = await f.supervisor.refuseConnections()
+    const errors = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    return { ...f, page, running, listenAgain, errors }
+  }
+  it('repeats a cancellation while the supervisor restarts, and serves the next request', async () => {
+    const f = await orphaned()
+    f.page.abort()
+    let ended = false
+    void f.running.finally(() => { ended = true })
+    await new Promise(done => setTimeout(done, 250))
+    expect([ended, f.supervisor.cancelled]).toEqual([false, []])
+    await f.listenAgain()
+    expect(await f.running).toBeInstanceOf(Error)
+    expect([f.supervisor.cancelled.length, f.errors()]).toEqual([1, []])
+    f.supervisor.hold(false)
+    await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).resolves.toMatchObject({ ok: true })
+  })
+  it.each(['stopping', 'broken'] as const)('repeats a cancellation that a %s supervisor did not confirm', async (state) => {
+    const f = await setup()
+    f.supervisor.hold(true)
+    f.supervisor.unconfirming(state)
+    const accepted = f.supervisor.acceptedSignal(), page = new AbortController()
+    let ended = false
+    const running = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] }), page.signal)
+      .catch((error: unknown) => error).finally(() => { ended = true })
+    await accepted
+    page.abort()
+    await new Promise(done => setTimeout(done, 250))
+    expect(ended).toBe(false)
+    f.supervisor.unconfirming(undefined)
+    expect(await running).toBeInstanceOf(Error)
+    expect([f.supervisor.cancelled.length, f.harness.ctx.logger.buffer.filter(message => message.type === 'error')]).toEqual([1, []])
+  })
+  it('closes when the supervisor stays away for the whole cancellation deadline', async () => {
+    const f = await orphaned({ cancellationTimeoutMs: 300 })
+    f.page.abort()
+    expect(await f.running).toMatchObject({ code: 'RUNTIME_QUIESCENCE' })
+    expect(f.errors()).toEqual([[expect.stringContaining('isolated runtime adapter closed'), expect.any(String), 'request-failed', expect.any(String)]])
+    await f.runtime.closed
+    await f.listenAgain()
+  })
+  it('does not wait for an absent supervisor while control stops', async () => {
+    // Waiting for this deadline would exceed the time of the test.
+    const f = await orphaned({ cancellationTimeoutMs: 600_000 })
+    await f.harness.ctx.fiber.dispose()
+    expect(await f.running).toBeInstanceOf(Error)
+    await f.listenAgain()
+  })
+  it('lists no session after a creation that no worker received, and keeps one whose creation is uncertain', async () => {
+    const f = await setup()
+    const create = (signal?: AbortSignal) => f.runtime.invoke(f.authority, undefined,
+      f.request('session.create', { workspaceId: f.workspace.workspaceId }), signal)
+    const listed = async () => (await f.harness.ctx.projectStorage.list(f.authority,
+      { kind: 'workspace', workspaceId: f.workspace.workspaceId })).sessions.length
+    f.supervisor.rawReply('', { 'x-arx-not-started': 'true' }, 503)
+    await expect(create()).rejects.toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
+    f.supervisor.resetReply()
+    const listenAgain = await f.supervisor.refuseConnections()
+    await expect(create()).rejects.toMatchObject({ status: 503 })
+    await listenAgain()
+    expect([await listed(), f.supervisor.cancelled]).toEqual([1, []])
+
+    // The worker answered with an error, or has the request and does not answer.
+    f.supervisor.rawReply('', {}, 503)
+    await expect(create()).rejects.toMatchObject({ status: 502 })
+    expect(await listed()).toBe(2)
+    f.supervisor.resetReply()
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal(), page = new AbortController()
+    const pending = create(page.signal).catch((error: unknown) => error)
+    await accepted
+    page.abort()
+    expect(await pending).toBeInstanceOf(Error)
+    expect([await listed(), f.supervisor.cancelled.length]).toEqual([3, 2])
+  })
+  it('removes the row of a registration that failed late, and reports the first error when the removal fails', async () => {
+    const f = await setup()
+    const { projectStorage, logger } = f.harness.ctx
+    const create = () => f.runtime.invoke(f.authority, undefined, f.request('session.create', { workspaceId: f.workspace.workspaceId }))
+    const listed = async () => (await projectStorage.list(f.authority,
+      { kind: 'workspace', workspaceId: f.workspace.workspaceId })).sessions.length
+    const register = projectStorage.register.bind(projectStorage)
+    vi.spyOn(projectStorage, 'register').mockImplementationOnce(async (...args) => {
+      await register(...args)
+      throw new Error('fixture revocation')
+    })
+    await expect(create()).rejects.toThrow('fixture revocation')
+    expect(await listed()).toBe(1)
+    vi.spyOn(projectStorage, 'discard').mockRejectedValueOnce(new TypeError('fixture storage'))
+    f.supervisor.rawReply('', { 'x-arx-not-started': 'true' }, 503)
+    await expect(create()).rejects.toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
+    expect(await listed()).toBe(2)
+    expect(logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
+      .toEqual([['isolated runtime: a session that never started stays listed (cause: %s)', 'TypeError']])
+  })
+  it('stays open without the operator credential while nothing runs, and closes when a running operation cannot be cancelled', async () => {
+    const f = await setup()
+    const errors = () => f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args)
+    const missing = ['isolated runtime: the supervisor credential did not resolve']
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal()
+    const running = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id,
+      mode: 'queue', content: [] })).catch((error: unknown) => error)
+    await accepted
     await f.harness.ctx.credentials.unset(credentialRef(FIXTURE_CREDENTIAL))
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 503 })
-    expect(f.harness.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
-      .toEqual([['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
-        expect.any(String), 'request-failed', 'WebIdentityError', 'RUNTIME_UNAVAILABLE']])
+    expect(errors()).toEqual([missing])
+    await expect(f.runtime.quiesce()).rejects.toMatchObject({ status: 503 })
+    expect(await running).toMatchObject({ status: 503 })
+    expect(errors()).toEqual([missing, missing, ['isolated runtime adapter closed: operation %s has no quiescent receipt (trigger: %s, cause: %s, code: %s)',
+      [...f.supervisor.operations.keys()][0], 'quiesce-call', 'WebIdentityError', 'RUNTIME_UNAVAILABLE']])
   })
   it('reuses mux frames, blocks remote host control events and closes suspended streams on revocation', async () => {
     const f = await setup()

@@ -38,7 +38,18 @@ interface RoundAttempt extends RoundIdentity {
 interface DriverState {
   readonly agent: Agent
   attempt: RoundAttempt | undefined
-  competingQueued: boolean
+  /**
+   * The round whose rejection ended the running activity. That activity had
+   * used the wake of every message that waits with the round, so the driver
+   * wakes them when the agent is idle.
+   */
+  rejectedRound: UserMessage | undefined
+  /**
+   * The input claimed by the turn that this driver started for a waiting
+   * message, until that input enters a step or the turn ends without a
+   * rejection. `queued` is the claimed message that came from the queue.
+   */
+  woken: { readonly queued: MessageId | undefined; readonly claimed: UserMessage[] } | undefined
   needsCheckpoint: boolean
   /**
    * A goal pause or clear cancelled the running activity. Until the next idle
@@ -90,7 +101,8 @@ export function apply(ctx: Context): void {
     const state: DriverState = {
       agent,
       attempt: undefined,
-      competingQueued: false,
+      rejectedRound: undefined,
+      woken: undefined,
       needsCheckpoint: false,
       goalCancelledActivity: false,
       requested: false,
@@ -107,13 +119,14 @@ export function apply(ctx: Context): void {
     return ctx.goals.get(state.agent)
   }
 
-  /** Whether this exact lifecycle is quiescent with no competing prompt. */
+  /** Whether this exact lifecycle is quiescent. */
   function readyToDrive(state: DriverState): boolean {
     return ctx.fiber.state === FiberState.ACTIVE
+      // A stopping program closes agent wakes before it unloads this plugin.
+      && ctx.root.fiber.state !== FiberState.UNLOADING
       && !state.stopping
       && ctx.agents.get(state.agent.id) === state.agent
       && state.agent.status === 'idle'
-      && !state.competingQueued
   }
 
   /** Recheck every condition that an awaited checkpoint may have changed. */
@@ -142,10 +155,65 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /**
+   * Remove pending rounds that nothing will start, such as one restored after a
+   * restart or one behind a stopped turn. Step entry rejects such a round, and
+   * that rejection ends the turn that the next user message started.
+   */
+  function discardPendingRounds(agent: Agent): void {
+    for (const message of agent.inbox.nextTurn.filter(candidate => isGoalRoundSource(candidate.source))) {
+      agent.inbox.remove(message.id)
+    }
+  }
+
+  /**
+   * Start the turn of a queued message or of steered user input that a
+   * rejected round left waiting. A follow-up claims the head of the queue
+   * before it returns, so the round is queued only for its wake and then
+   * removed. A step claims all steered input together with the round, so the
+   * last steered input is sent again instead.
+   */
+  function wakeWaitingMessage(state: DriverState, round: UserMessage): void {
+    const { agent } = state
+    const queued = agent.inbox.nextTurn[0]
+    if (queued !== undefined) {
+      state.woken = { queued: queued.id, claimed: [] }
+      agent.followup(round)
+      agent.inbox.remove(round.id)
+      return
+    }
+    const last = agent.inbox.nextStep.at(-1)
+    if (last === undefined || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
+    agent.inbox.remove(last.id)
+    state.woken = { queued: undefined, claimed: [] }
+    agent.steer(last)
+  }
+
+  /**
+   * Put back the input of a woken turn that another listener rejected, so that
+   * it stays visible in the inbox. An armed goal is the exception: its next
+   * round would claim the same input again, so the rejection discards the input
+   * like that of any other turn and the goal continues.
+   */
+  function restoreRejectedInput(state: DriverState): void {
+    const { agent, woken } = state
+    state.woken = undefined
+    if (woken === undefined || currentGoal(state)?.activation === 'armed') return
+    for (const message of woken.claimed.toReversed()) {
+      agent.inbox.prepend(message.id === woken.queued ? 'next-turn' : 'next-step', message)
+    }
+  }
+
   /** Process admitted work at quiescence, then reserve at most one next round. */
   async function drive(state: DriverState): Promise<void> {
-    const { agent } = state
+    const { agent, rejectedRound } = state
     if (!readyToDrive(state)) return
+
+    if (rejectedRound !== undefined) {
+      state.rejectedRound = undefined
+      wakeWaitingMessage(state, rejectedRound)
+      if (!readyToDrive(state)) return
+    }
 
     if (state.needsCheckpoint) {
       state.needsCheckpoint = false
@@ -198,6 +266,16 @@ export function apply(ctx: Context): void {
     state.attempt = reservation
     try {
       agent.followup(message)
+      // A message that already waited, such as one restored after a restart,
+      // takes the turn this wake started. Withdraw the round until the agent is
+      // idle again: a round left behind that message can become invalid and
+      // then end the turn of a later one. Under maintenance the agent claims
+      // nothing yet, and the round must stay: it can be the only pending input,
+      // without which the end of maintenance starts no turn.
+      if (agent.status === 'running' && agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) {
+        state.attempt = undefined
+        agent.inbox.remove(message.id)
+      }
     } catch (error: unknown) {
       state.attempt = undefined
       ctx.logger.warn(`goal-round-driver: could not queue round ${round} for agent "${agent.id}": ${renderThrown(error)}`)
@@ -221,6 +299,10 @@ export function apply(ctx: Context): void {
     let run: Promise<void>
     try {
       run = ctx.agents.withoutInitiator(async () => {
+        // A wake publishes `running` before it returns. Sent while listeners
+        // still receive `idle`, it would reach the later ones first and leave
+        // them with `idle` for a running agent.
+        await Promise.resolve()
         while (state.requested && !state.stopping) {
           state.requested = false
           try {
@@ -261,18 +343,20 @@ export function apply(ctx: Context): void {
     ctx.on('agent/session-start', ({ agent }) => {
       const state = stateFor(agent)
       state.attempt = undefined
-      state.competingQueued = false
+      state.rejectedRound = undefined
+      state.woken = undefined
       state.needsCheckpoint = false
       state.goalCancelledActivity = false
+      discardPendingRounds(agent)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
       if (status === 'idle') {
-        state.competingQueued = false
-        const attempt = state.attempt
+        const { attempt, goalCancelledActivity } = state
         const goal = currentGoal(state)
-        const goalCancelledActivity = state.goalCancelledActivity
         state.goalCancelledActivity = false
+        restoreRejectedInput(state)
+        discardPendingRounds(agent)
         if (!goalCancelledActivity
           && (attempt?.phase === 'queued' || attempt?.phase === 'claimed' || attempt?.cancelled)
           && goal?.phase === 'active' && goal.activation === 'armed') {
@@ -299,11 +383,11 @@ export function apply(ctx: Context): void {
       const state = stateFor(agent)
       const attempt = state.attempt
       if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) return
-      state.competingQueued = true
       if (attempt?.phase === 'queued') attempt.stale = true
     })
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       const state = stateFor(agent)
+      state.woken?.claimed.push(message)
       const attempt = state.attempt
       if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) {
         attempt.phase = 'claimed'
@@ -323,11 +407,20 @@ export function apply(ctx: Context): void {
       const state = stateFor(agent)
       switch (event.type) {
         case 'user/message':
+          state.woken = undefined
           if (state.attempt !== undefined && event.data.id === state.attempt.messageId) {
             state.attempt.phase = 'admitted'
           }
           return
         case 'turn/end':
+          if (event.data.reason.kind === 'blocked') {
+            // No one cancelled a round that waits behind the rejected input.
+            if (state.attempt?.phase === 'queued') state.attempt = undefined
+          } else {
+            // A stop that overtakes the rejection leaves the inbox parked.
+            state.rejectedRound = undefined
+            state.woken = undefined
+          }
           if (event.data.reason.kind === 'max-tokens') {
             disarm(state)
             return
@@ -379,6 +472,7 @@ export function apply(ctx: Context): void {
           state.attempt = undefined
         }
         restoreOtherClaimed(agent, messages, submitted.id)
+        state.rejectedRound = submitted
         requestDrive(state)
         return { kind: 'reject' }
       }
@@ -400,6 +494,7 @@ export function apply(ctx: Context): void {
       }
       if (decision.kind === 'reject') {
         state.attempt = undefined
+        state.rejectedRound = submitted
         const goal = currentGoal(state)
         if (goal !== undefined && goal.id === source.goalId && goal.revision === source.revision
           && goal.phase === 'active' && goal.activation === 'armed') {
@@ -420,6 +515,7 @@ export function apply(ctx: Context): void {
       if (!valid) {
         state.attempt = undefined
         restoreOtherClaimed(agent, decision.messages, submitted.id)
+        state.rejectedRound = submitted
         requestDrive(state)
         return { kind: 'reject' }
       }
@@ -431,6 +527,7 @@ export function apply(ctx: Context): void {
     for (const agent of ctx.agents.list()) {
       const state = stateFor(agent)
       disarm(state)
+      discardPendingRounds(agent)
     }
 
     // Yielded after listener registration, so this close runs first and the
@@ -445,7 +542,9 @@ export function apply(ctx: Context): void {
           attempt.stale = true
           /* v8 ignore next -- followup reserves the live agent before publishing a queued attempt */
           if (state.agent.status === 'running') {
-            state.agent.cancel({ kind: 'parent' })
+            // The root fiber unloads only when the whole program stops, and the
+            // input queued behind this round then belongs to the next process.
+            state.agent.cancel({ kind: 'parent' }, { keepInbox: ctx.root.fiber.state === FiberState.UNLOADING })
             waits.push(state.agent.whenIdle())
           }
         }

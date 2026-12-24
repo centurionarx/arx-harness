@@ -1,0 +1,57 @@
+# One worker process for one workspace volume; %i is the volume name. Everything in it is written by a user of the
+# product. It has its own system user, its own network namespace without a route, and no view of other volumes.
+[Unit]
+Description=arx isolated worker %i
+BindsTo=arx-supervisor.service arx-relay@%i.socket
+After=arx-supervisor.service arx-relay@%i.socket
+CollectMode=inactive-or-failed
+
+[Service]
+# A copy of node with mode 0711. The kernel hides the memory and environment of a process whose program file its user
+# cannot read, so commands of the same user cannot take the relay token from the worker.
+# A readable copy would lose this protection without a sign, so the worker does not start with one.
+ExecStartPre=/bin/sh -c 'if test -r /opt/arx/node/libexec/worker-node; then echo "/opt/arx/node/libexec/worker-node must not be readable: set its mode to 0711" >&2; exit 1; fi'
+ExecStart=/opt/arx/node/libexec/worker-node /opt/arx/current/node_modules/@arx-ai/arx-web-auth/lib/bin.js
+Slice=arxworkers.slice
+DynamicUser=yes
+User=w%i
+StateDirectory=arx-worker/%i
+StateDirectoryMode=0700
+TemporaryFileSystem=/run:ro /var/lib/arx:ro /dev/shm:mode=1777
+BindPaths=/var/lib/arx-worker/%i:/var/lib/arx/volumes/%i
+WorkingDirectory=/var/lib/arx/volumes/%i
+BindPaths=/run/arx-relay/%i.sock:/run/arx-relay.sock
+# PrivateTmp gives each process a new home: content that an earlier process left cannot stop or change this one.
+Environment=HOME=/tmp/home ARX_HOME=/tmp/home/.arx PATH=/opt/arx/node/bin:/usr/bin:/bin
+InaccessiblePaths=-/etc/arx -/var/lib/arx-worker -/var/lib/private/arx-worker
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=all
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd kcmp @mount @swap @reboot @module @raw-io @clock @cpu-emulation @obsolete
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+TasksMax=512
+MemoryMax=2G
+MemorySwapMax=0
+CPUQuota=200%
+LimitCORE=0
+TimeoutStopSec=5
+KillMode=control-group
+Restart=no

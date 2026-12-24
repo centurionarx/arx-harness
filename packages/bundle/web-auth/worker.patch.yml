@@ -1,0 +1,102 @@
+# The isolated project worker over arx-base. One process serves one workspace of
+# one user. The rows read `ctx.workerAssignment`, which the worker program
+# provides before any row mounts.
+
+- id: system-prompt
+  config:
+    persona: >-
+      You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.
+
+- id: hmr
+  disabled: true
+
+# Session history belongs to control, not to this process.
+- id: session-persistence-jsonl
+  disabled: true
+
+# Model access goes through the relay; no user signs in or stores a key here.
+- id: llm-agent-cli
+  disabled: true
+- id: authorization
+  disabled: true
+- id: native-accounts
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+
+# The supervisor's assignment is the only configuration. The agent can write
+# `$ARX_HOME/settings.yaml`, whose sections would override it in a later process.
+- id: settings
+  disabled: true
+
+# The worker has no network.
+- id: tool-web
+  disabled: true
+
+# Control stores only sessions that it allocated, so the first write of a child
+# session is refused and the child fails.
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-report
+  disabled: true
+- id: workflow-worker-thread
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-ralph
+  disabled: true
+
+- id: agent-default-model
+  config: !!js ctx.workerAssignment.defaultModel
+
+- id: llm-pi-ai
+  config:
+    providers: !!js ctx.workerAssignment.providers
+
+- insert:
+    - id: worker-history
+      name: '@arx-ai/arx-isolated-project-runtime/worker'
+      config: !!js ctx.workerAssignment.history
+
+    - id: storage
+      name: '@arx-ai/arx-storage'
+
+    - id: storage-json
+      name: '@arx-ai/arx-storage-json'
+      config:
+        root: !!js arxHomePath('storages')
+
+    - id: storage-domain
+      name: '@arx-ai/arx-storage-domain'
+      config:
+        backend: json
+
+    - id: message-feedback
+      name: '@arx-ai/arx-message-feedback'
+      config:
+        maxNoteBytes: 8192
+
+    - id: file-preview
+      name: '@arx-ai/arx-file-preview'
+
+    # The model names changed files in the form that the page makes clickable.
+    - id: ui-deliverables
+      name: '@arx-ai/arx-client-ui-deliverables'
+
+    - id: session-reference
+      name: '@arx-ai/arx-session-reference'
+
+    - id: file-reference-local
+      name: '@arx-ai/arx-file-reference-local'
+
+    - id: session-turn-outline
+      name: '@arx-ai/arx-session-turn-outline'
+
+    - id: session-stats
+      name: '@arx-ai/arx-session-stats'

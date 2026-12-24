@@ -25,6 +25,9 @@ export type {
 export type { AccessNotice } from './launch-access.ts'
 export { HostConnectionService } from './rpc-host.ts'
 
+export { bridge } from './http-bridge.ts'
+export type { FetchHandler } from './http-bridge.ts'
+
 export { API_PATH, HOST_EVENTS_PATH, MUX_EVENTS_PATH } from './api-path.ts'
 
 export { assertTrustedAuthority, isTrustedApiRequest } from './api-request-trust.ts'

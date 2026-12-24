@@ -3526,6 +3526,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           settingsPath: [...entry.settingsPath],
           active: active.has(entry.provider),
           ...entry.declared === undefined ? {} : { declared: entry.declared },
+          ...entry.unserviceableReason === undefined ? {} : { unserviceableReason: entry.unserviceableReason },
         }))
         // Routes registered without a directory declaration still appear —
         // they exist and serve models — just with no settings address. No
@@ -3617,6 +3618,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       mux(_request, signal) {
         const queue = new FrameQueue<RpcRequest<MuxFrame>>()
         muxQueues.add(queue)
+        const pushPendingInbox = (session: Session): void => {
+          const agent = ctx.agents.get(session.id)
+          if (agent?.session === session && agent.inbox.hasPending) {
+            queue.push(frame({ type: 'session/queue', sessionId: session.id, items: queueItems(agent) }))
+          }
+        }
         for (const session of ctx.sessions.list()) {
           subscribeSession(queue, session)
         }
@@ -3635,12 +3642,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // Queue snapshot baseline (pendingQuestions precedent): frames replayed
         // in arrival order per session; a reconnecting client rebuilds its
         // queue view from these alone.
-        for (const session of ctx.sessions.list()) {
-          const agent = ctx.agents.get(session.id)
-          if (agent?.session === session && agent.inbox.hasPending) {
-            queue.push(frame({ type: 'session/queue', sessionId: session.id, items: queueItems(agent) }))
-          }
-        }
+        for (const session of ctx.sessions.list()) pushPendingInbox(session)
         // Background-task baseline. `ctx.agents.get` is the non-resuming read:
         // a session with no live Agent owns no tasks, so it correctly sees only
         // the unowned ones, and listing never revives a cold session. An empty
@@ -3681,6 +3683,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }),
           ctx.on('session/created', (session: Session) => {
             subscribeSession(queue, session)
+            // A resumed session's agent restored its inbox from the log before
+            // this event, and restoring emits no splice to broadcast.
+            pushPendingInbox(session)
             // The subscribe frame clears the client's task mirror, and a
             // session born after the stream opened missed the baseline loop.
             // Unowned tasks are visible to it from birth, so without this it

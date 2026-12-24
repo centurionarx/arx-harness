@@ -146,6 +146,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'OwnedWorkerPersistence mediates worker history through a control-issued capability; authoritative owner indices and JSONL artifacts remain outside the worker filesystem.',
   },
   {
+    key: 'workerAssignment',
+    pkg: 'web-auth',
+    title: 'Isolated worker assignment values',
+    mode: 'core',
+    note: 'The worker program provides the relay endpoints, default model and history scope of its one assignment before any row mounts; the worker composition patch reads them.',
+  },
+  {
     key: 'attachments',
     pkg: 'attachment',
     title: 'Durable binary attachment storage',
@@ -1396,6 +1403,7 @@ function renderLifecycle(): string {
     '  Note over Agent,Driver: claim pending next-step input plus one queued prompt',
     `  Driver-->>SDK: ${mermaidCode('agent/inbox/spliced')} pure deletion`,
     `  Driver-->>SDK: ${mermaidCode('agent/inbox/claimed')} { message, turn } per message`,
+    '  Note over Agent,Driver: wait for asynchronous agent/created listeners',
     `  Driver->>Hooks: ${mermaidCode('agent/pre-step')} waterfall`,
     '  Hooks-->>Driver: authoritative reject or enter(messages)',
     '  alt proposed step rejected or pre-step failed',

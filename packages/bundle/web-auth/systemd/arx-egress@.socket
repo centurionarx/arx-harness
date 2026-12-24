@@ -1,0 +1,10 @@
+[Unit]
+Description=arx web-auth internet access of worker %i
+BindsTo=arx-worker@%i.service
+
+[Socket]
+ListenStream=/run/arx-egress/%i.sock
+# The worker is the only process that sees this path, as for arx-relay@.socket.
+SocketMode=0666
+DirectoryMode=0755
+RemoveOnStop=yes

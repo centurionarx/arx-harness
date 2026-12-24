@@ -297,6 +297,55 @@ describe('owned history with native worker Loader and ApiProxy', () => {
     abort.abort()
     await mux.return?.()
   })
+  it('stores the final reply of a running turn after the page that wrote its last events disconnects', async () => {
+    const own = await seed()
+    expect(await own.runtime.invoke(own.authority, undefined, request('session.create', { sessionId: own.meta.id })))
+      .toMatchObject({ ok: true })
+    const page = new AbortController()
+    const mux = own.runtime.streamMux(own.authority, page.signal)[Symbol.asyncIterator]()
+    await attach(own, mux)
+    const ctx = supervisor.ctxOf(workspaceId)!, agent = ctx.agents.get(own.meta.id)!
+    const replayPath = join(volumePath, 'native-reload-model-fixture.jsonl')
+    const records = [{ type: 'session', id: 'recorded-reload-turn', createdAt: 1 },
+      ...[toolCallResponse('held-tool', 'held_tool', {}), textResponse('Reply after the reload')]
+        .flatMap((rows, step) => rows.map(chunk => ({ type: 'assistant/chunk', data: { turn: 1, step: step + 1, chunk } })))]
+    await writeFile(replayPath, records.map(row => JSON.stringify(row)).join('\n') + '\n')
+    const replay = installLlmReplay(ctx, { file: replayPath, providers: [{ id: 'native-replay', models: [{ id: 'native-owned-model' }] }] })
+    const running = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    const disposeTool = ctx.tools.register(defineContentToolFixture({ name: 'held_tool', description: 'Wait for the page reload', parameters: {},
+      async execute() { running.resolve(undefined); await release.promise; return [{ type: 'text', text: 'Released' }] } }))
+    const capabilities: (string | null)[] = []
+    const broker = own.runtime.broker.bind(own.runtime)
+    const calls = vi.spyOn(own.runtime, 'broker').mockImplementation(async (incoming, ...rest) => {
+      const { operation } = await incoming.clone().json() as { operation: string }
+      const reply = await broker(incoming, ...rest)
+      if (operation === 'append' && reply.status === 200) capabilities.push(incoming.headers.get(WORKER_CAPABILITY_HEADER))
+      return reply
+    })
+    try {
+      expect(await own.runtime.invoke(own.authority, undefined, request('session.selectModel',
+        { sessionId: own.meta.id, provider: 'native-replay', model: 'native-owned-model' }))).toMatchObject({ ok: true })
+      expect(await own.runtime.invoke(own.authority, undefined, request('session.prompt',
+        { sessionId: own.meta.id, mode: 'queue', content: [{ type: 'text', text: 'Reload the page during this turn' }] })))
+        .toMatchObject({ ok: true })
+      await running.promise
+      // The page's stream stores this event before it sends the frame, which makes its lease the session writer.
+      agent.session.append('session/title', { title: 'Stored by the page', messageSeqs: [], source: { kind: 'user' } })
+      for (let frame = await mux.next(); !JSON.stringify(frame.value).includes('Stored by the page'); frame = await mux.next()) {
+        if (frame.done) throw new Error('page stream ended before the title')
+      }
+      expect(capabilities.at(-1)).toBe(supervisor.streamHeadersOf(workspaceId)?.get(WORKER_CAPABILITY_HEADER))
+      page.abort()
+      expect(await mux.next()).toEqual({ done: true, value: undefined })
+      expect(supervisor.ctxOf(workspaceId)).toBe(ctx)
+      release.resolve(undefined)
+      await agent.whenIdle()
+      await ctx.sessions.flush(agent.session)
+      const stored = (await harness.ctx.sessionPersistence.readFrom(own.meta.id, 0)).events
+      expect(stored.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      expect(JSON.stringify(stored.filter(event => event.type === 'assistant/message'))).toContain('Reply after the reload')
+    } finally { release.resolve(undefined); page.abort(); calls.mockRestore(); replay.dispose(); disposeTool() }
+  })
   it('withholds the native rename receipt and every durable progress claim when the control append fails', async () => {
     const own = await seed()
     expect(await own.runtime.invoke(own.authority, undefined, request('session.create', { sessionId: own.meta.id })))

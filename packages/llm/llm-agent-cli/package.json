@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-llm-agent-cli",
   "description": "LLM adapter that drives a subscription-authenticated vendor CLI as an ordinary model route",
-  "version": "1.0.160",
+  "version": "1.0.177",
   "publishConfig": {
     "access": "public"
   },
@@ -43,7 +43,7 @@
     "@arx-ai/arx-claude-agent-sdk-process": "workspace:^",
     "@arx-ai/schemastery": "workspace:^",
     "@earendil-works/pi-ai": "^0.87.1",
-    "@modelcontextprotocol/sdk": "^1.29.0"
+    "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "devDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",

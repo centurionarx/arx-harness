@@ -32,11 +32,20 @@ function methodName(method: ServiceMethodEntry): string | undefined {
   return /^(?:declare\s+)?(?:readonly\s+)?(?:async\s+)?([A-Za-z_$][\w$]*)/.exec(method.signature)?.[1]
 }
 
+/** Reject a listed name that no declaration has, which the catalog would otherwise omit without a report. */
+function requireListed(kind: string, listed: Iterable<string>, declared: ReadonlySet<string | undefined>): void {
+  const missing = [...listed].filter(name => !declared.has(name))
+  if (missing.length > 0) throw new Error(`gen-cordis-inspect-catalog: no client ${kind} named ${missing.join(', ')}`)
+}
+
 function clientModel(model: CordisCatalogModel): CordisCatalogModel {
+  requireListed('service', Object.keys(CLIENT_SERVICES), new Set(model.services.map(service => service.key)))
+  requireListed('event', CLIENT_EVENTS, new Set(model.events.map(event => event.name)))
   return {
     services: model.services.flatMap((service) => {
       const allowed = CLIENT_SERVICES[service.key]
       if (allowed === undefined) return []
+      requireListed(`${service.key} method`, allowed, new Set(service.methods.map(methodName)))
       const names = new Set(allowed)
       return [{ ...service, methods: service.methods.filter(method => names.has(methodName(method) ?? '')) }]
     }),

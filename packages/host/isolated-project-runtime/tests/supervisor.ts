@@ -34,13 +34,17 @@ export async function supervisorFixture() {
     status: number
     headers: Record<string, string> } | undefined
   let cancelStatus = 200
+  let unconfirming: 'stopping' | 'broken' | undefined
   let onAccepted: (() => void) | undefined
   let onCancelled: (() => void) | undefined
   let cancellationBarrier: Promise<void> | undefined
+  let cancellationHeadersFirst = false
   async function handleFixtureRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const operationId = String(request.headers['x-arx-operation-id'])
     if (request.headers.authorization !== 'Bearer disposable-supervisor-fixture') { response.writeHead(401); response.end(); return }
     if (request.url === '/_arx/operations/' + operationId + '/cancel') {
+      if (unconfirming === 'broken') { request.socket.destroy(); return }
+      if (unconfirming === 'stopping') { response.writeHead(503, { 'x-arx-not-started': 'true' }).end(); return }
       const operation = operations.get(operationId)
       if (operation?.child !== undefined && operation.child.exitCode === null) {
         operation.child.kill('SIGTERM')
@@ -50,8 +54,9 @@ export async function supervisorFixture() {
       operations.delete(operationId)
       cancelled.push(operationId)
       onCancelled?.()
-      await cancellationBarrier
+      if (!cancellationHeadersFirst) await cancellationBarrier
       response.writeHead(cancelStatus, { 'content-type': 'application/json' })
+      if (cancellationHeadersFirst) { response.flushHeaders(); await cancellationBarrier }
       response.end(JSON.stringify({ operationId, quiescent: !invalidQuiescence }))
       return
     }
@@ -131,9 +136,21 @@ export async function supervisorFixture() {
     rawReply(body: string, headers: Record<string, string> = {}, status = 200) { wireReply = { body, headers, status } },
     resetReply() { wireReply = undefined },
     cancelStatus(value: number) { cancelStatus = value },
+    /** Answer cancellations as a supervisor that is stopping, or end their connections, until it is unset. */
+    unconfirming(value: typeof unconfirming) { unconfirming = value },
     acceptedSignal() { return new Promise<void>((resolve) => { onAccepted = resolve }) },
     cancelledSignal() { return new Promise<void>((resolve) => { onCancelled = resolve }) },
-    cancellationGate(barrier?: Promise<void>) { cancellationBarrier = barrier },
+    /** Later cancellation receipts wait for `barrier`; with `headersFirst` only their bodies wait. */
+    cancellationGate(barrier?: Promise<void>, headersFirst = false) {
+      cancellationBarrier = barrier
+      cancellationHeadersFirst = headersFirst
+    },
+    /** Refuse connections, as while the supervisor restarts, until the returned function listens on the same port again. */
+    async refuseConnections() {
+      server.closeAllConnections()
+      server.close(); await once(server, 'close')
+      return async () => { server.listen(address.port, '127.0.0.1'); await once(server, 'listening') }
+    },
     async close() {
       for (const operation of operations.values()) {
         if (operation.child !== undefined

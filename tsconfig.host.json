@@ -15,6 +15,7 @@
   "include": [
     "examples/owned-project-storage/scenario.ts",
     "examples/owned-project-storage/benchmark*.ts",
+    "examples/web-auth-supervisor/*.ts",
     "apps/web/tests/project-workspace.e2e.ts",
     "apps/web/tests/repository-inspection.e2e.ts",
     "examples/repository-inspection/github-fetch-fixture.ts",
@@ -54,6 +55,7 @@
     "apps/web/tests/models-settings.e2e.ts",
     "apps/web/tests/models-settings-agent-cli.e2e.ts",
     "apps/web/tests/models-settings-set-aside.e2e.ts",
+    "apps/web/tests/models-settings-unserviceable.e2e.ts",
     "apps/web/tests/native-accounts.e2e.ts",
     "apps/web/tests/web-search-settings.e2e.ts",
     "apps/web/tests/remote-welcome.e2e.ts",
@@ -296,6 +298,7 @@
     { "path": "./packages/examples/acp-demo" },
     { "path": "./packages/bundle/base" },
     { "path": "./packages/bundle/headless" },
+    { "path": "./packages/bundle/web-auth" },
     { "path": "./packages/bundle/web-app" },
     { "path": "./packages/boot/app-boot" },
     { "path": "./packages/boot/cmdline" },

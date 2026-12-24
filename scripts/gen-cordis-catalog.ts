@@ -118,6 +118,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   projectStorage: 'identity.md',
   isolatedProjectRuntime: 'identity.md',
   ownedWorkerHistory: 'identity.md',
+  workerAssignment: 'identity.md',
   webIdentityApi: 'identity.md',
 }
 
@@ -149,6 +150,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   homeMigration: 'not a service: launcher-provided pre-rename home copy report (HomeMigration | undefined) — packages/boot/cmdline/README.md owns the launcher contract',
   configuredAgentIdentities: 'not a service: launcher-provided boot-context value (ConfiguredAgentIdentities | undefined) — packages/core/agent-loop/README.md owns this launcher contract',
   launcherSessionQueryPath: 'not a service: launcher-provided boot-context value (string | undefined) — packages/session-query/session-query-sqlite/README.md owns this launcher contract',
+  webAuthControl: 'not a service: program-provided configuration of each row in control.cordis.yml — packages/bundle/web-auth/README.md owns the control program',
   arxHomePath: 'not a service: boot-provided root accessor function (typeof arxHomePath | undefined) for Loader !!js config expressions — packages/boot/app-boot/README.md owns the boot contract',
   launchEnvironment: 'not a service: launcher-provided root accessor value (LaunchEnvironmentSnapshot | undefined) — packages/util/launch-environment/README.md owns this launcher contract',
   connection: 'interface-typed (HostConnectionHandle); implementing class HostConnectionService is declared in rpc-host.ts — packages/client/connection/README.md owns the API',
@@ -229,7 +231,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'slash/input-consume-token': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slash/input-insert-reference': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slash/input-insert-text': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
-  'slots/changed': 'client-face slot invalidation signal — packages/client/runtime/README.md owns the API',
+  'slots/changed': 'client-face slot invalidation signal — packages/client/slots/README.md owns the API',
   'theme/change': 'client-face theme switch signal — packages/client/ui-theme/README.md owns the API',
 }
 
