@@ -138,6 +138,23 @@ describe('LocalFileReferenceService', () => {
     expect(list).toHaveBeenCalledTimes(2)
   })
 
+  it('returns prompt installation to the creation notification', async () => {
+    const ctx = await harness()
+    await ctx.plugin(LocalFileReferenceService)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'read',
+      description: 'read',
+      parameters: {},
+      execute: () => Promise.resolve([]),
+    }))
+    const { agent } = await stubAgent(ctx, 'prompt-installation')
+    const pending = ctx.agents.pendingCreation(agent)
+    expect(pending).toBeInstanceOf(Promise)
+    await pending
+    const { sections } = await ctx.systemPrompt.assemble({ agent, scope: agent })
+    expect(sections.map(section => section.name)).toContain('context:file-reference')
+  })
+
   it('logs rejected prompt cleanup without failing service teardown', async () => {
     const ctx = await harness()
     const fiber = ctx.plugin(LocalFileReferenceService)

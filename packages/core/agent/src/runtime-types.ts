@@ -150,13 +150,16 @@ declare module '@arx-ai/cordis' {
      * A fully configured agent and live session were published. Setup is
      * composition-only; `agent/session-start` is the first startup-driving extension point.
      * Synchronous listener failure vetoes publication, while returned-promise
-     * rejection is reported. Detach requested during dispatch waits until every
-     * creation listener has observed the stable entry.
+     * rejection is reported. Publication does not wait for returned promises;
+     * the agent's first prompt assembly does, so a listener must return the
+     * promise of asynchronous tool or prompt installation and must not await
+     * this agent's own turns in it. Detach requested during dispatch waits until
+     * every creation listener has observed the stable entry.
      * @param payload.agent - the newly registered agent with its live session and completed setup.
      * Scope-filtered dispatch (`@arx-ai/arx-scope`): agent-scoped listeners receive only that agent.
      * @mode emit
      */
-    'agent/created'(this: Scoped<Agent>, payload: { agent: Agent }): void
+    'agent/created'(this: Scoped<Agent>, payload: { agent: Agent }): Promise<void> | void
     /**
      * An agent left the registry; AgentLoop emits this after driver quiescence
      * and scoped-registration unwind, but before session detachment. Custom
