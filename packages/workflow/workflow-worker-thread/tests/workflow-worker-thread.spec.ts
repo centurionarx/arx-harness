@@ -356,6 +356,12 @@ describe('arx-workflow-worker-thread', () => {
       expect(logged[0]).not.toContain('data:text/javascript')
     })
 
+    it('a workflow name with a line break keeps its script frames', async () => {
+      const { ctx, parent } = await setup()
+      const result = await run(ctx, parent, scripted("throw new Error('boom')", { name: 'two\nlines' }))
+      expect(result.error?.split('\n').slice(0, 2)).toEqual(['Error: boom', '    at workflow:two lines:1:7'])
+    })
+
     it('a child start failure reaches the script without host frames, and the host log keeps its stack', async () => {
       const { ctx, parent, provider } = await setup({ manual: true, deferStart: true })
       const handle = ctx.workflowEngine.start({ ...scripted("return await agent('p')"), parent })
@@ -364,7 +370,7 @@ describe('arx-workflow-worker-thread', () => {
 
       const result = await handle.result
       await handle.dispose()
-      expect(result.error).toBe('WorkflowError: agent() could not start a child: Error: Error: provider down')
+      expect(result.error).toBe('WorkflowError: agent() could not start a child: Error: provider down')
       expect(retainedLog(ctx)[0]).toMatch(/child start failed: Error: provider down\n +at .*workflow-worker-thread\.spec\.ts/)
     })
 
@@ -430,7 +436,7 @@ describe('arx-workflow-worker-thread', () => {
       const result = await handle.result
       expect(result.value).toMatchObject({ code: 'AGENT_RESULT' })
       expect(childMessageTypes()).toEqual([HostToWorkerType.ChildStarted, HostToWorkerType.ChildFailed])
-      expect((result.value as { message: string }).message).toBe('child agent run failed: Error: Error: backend failed before publication')
+      expect((result.value as { message: string }).message).toBe('child agent run failed: Error: backend failed before publication')
       expect(retainedLog(ctx)).toContainEqual(expect.stringMatching(/child result failed: Error: backend failed before publication\n +at /))
       expect(lifecycle).toEqual(['start', 'end:failed'])
       post.mockRestore()

@@ -15,10 +15,11 @@ export const name = 'client-connection-invariant'
 export const inject = ['invariants']
 
 /**
- * No runtime invariant: the wire layer emits no cordis events and owns no
- * mutable cross-plugin relation — stream/reconnect sequencing is exercised
+ * No runtime invariant: the wire layer's one cordis event, `connection/access`,
+ * is a notice without state, and the layer owns no mutable cross-plugin
+ * relation — stream/reconnect sequencing is exercised
  * directly by its behavior specs, rpcId round-trip discipline is owned by the
- * apiproxy contract layer, and the node half's single route registration's
+ * apiproxy contract layer, and the node half's route registrations'
  * register/dispose symmetry is audited by the webserver package's invariant.
  */
 const install: InvariantInstaller = () => {}

@@ -19,12 +19,17 @@ import { PendingApproval, type ApprovalComposerProps } from '../contract/slots.t
 import { rootToolCall } from '../chat/tool-node-reader.ts'
 import css from './ApprovalPanel.module.css'
 
-/** Extract the shell command from an approval's paired running call (bash-family args carry `command`); undefined hides the line. */
+/**
+ * Extract the command from an approval's paired running call; undefined hides the line. A tool ignores an
+ * argument that it does not declare, so the model could write any text in `command` beside the reason. The
+ * title comes from the tool, and the shell tools use the command for it.
+ */
 export function commandOf(call: RunningToolCall | undefined): string | undefined {
   if (call === undefined) return undefined
   try {
     const args = JSON.parse(call.argsRaw) as Record<string, unknown>
-    return typeof args.command === 'string' ? args.command : undefined
+    if (typeof args.command !== 'string') return undefined
+    return call.callView === null || call.callView.title === args.command ? args.command : undefined
   } catch {
     // Unparseable model args: the panel still renders, just without the command line.
     return undefined

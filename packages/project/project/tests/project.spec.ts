@@ -559,12 +559,17 @@ describe('project aggregate over the JSON storage backend', () => {
     })).rejects.toThrow('semantics are immutable')
     expect(await readFile(join(paths.storageRoot, 'project.json'), 'utf8')).toBe(beforeSemanticChange)
   })
-  it('rejects workspace-listed sessions whose canonical cwd belongs to another workspace', async () => {
+  it.each([
+    ['belongs to another workspace', (foreignPath: string) => foreignPath, 'cwd does not match workspace'],
+    ['is relative, although the path exists', () => '.', 'cwd is unavailable'],
+    ['no longer exists', (foreignPath: string) => join(foreignPath, 'removed'), 'cwd is unavailable'],
+  ])('rejects workspace-listed sessions whose cwd %s', async (_case, cwdOf, refusal) => {
     const paths = await roots()
     const foreignPath = await mkdtemp(join(tmpdir(), 'arx-project-foreign-workspace-'))
     temporaryRoots.push(foreignPath)
     const staleMember = SessionId('stale-workspace-member')
-    const header: SessionHeader = { version: 0, id: staleMember, createdAt: 1, cwd: foreignPath }
+    const cwd = cwdOf(foreignPath)
+    const header: SessionHeader = { version: 0, id: staleMember, createdAt: 1, cwd }
     const { ctx, workspaceId } = await harness({ ...paths, headers: [header] })
     let project = await ctx.projects.create({ workspaceId, name: 'Canonical session ownership' })
     project = await ctx.projects.savePrompt(project.id, project.version, {
@@ -578,10 +583,10 @@ describe('project aggregate over the JSON storage backend', () => {
     await expect(ctx.projects.updateTask(project.id, project.version, {
       planRevision: 1, itemId: 'ownership' as PlanItemId, state: 'running',
       execution: { sessionId: staleMember, prompt: { promptId, revision: 1 } },
-    })).rejects.toThrow('cwd does not match workspace')
+    })).rejects.toThrow(refusal)
     await expect(ctx.projects.startPromptEvaluation(project.id, project.version, {
       promptId, promptRevision: 1, planRevision: 1, parentSessionId: staleMember,
-    })).rejects.toThrow('cwd does not match workspace')
+    })).rejects.toThrow(refusal)
     expect(await readFile(join(paths.storageRoot, 'project.json'), 'utf8')).toBe(before)
   })
 })

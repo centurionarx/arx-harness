@@ -181,13 +181,21 @@ export interface SubagentRuntimeConfig {
    * greater than the largest timer delay (2147483647); 5000 when omitted.
    */
   releaseFlushTimeoutMs: number
+  /**
+   * Most continuable background children that may be live at once below one root
+   * agent, counting every nesting level. At the limit, a start or a follow-up
+   * that would cold-resume a child is rejected with `LIVE_LIMIT`; a follow-up to
+   * a live child is always admitted. A positive safe integer; 10 when omitted.
+   */
+  maxLiveContinuablesPerRoot: number
 }
 
 /** Named provider registry with one-shot runs, durable discovery, and continuable-child operations. */
 export class SubagentRuntime extends Service {
-  /** Validated configuration; `releaseFlushTimeoutMs` defaults to 5 seconds. */
+  /** Validated configuration; defaults are 5 seconds and 10 live continuable children per root. */
   static Config: z<SubagentRuntimeConfig> = z.object({
     releaseFlushTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(5_000),
+    maxLiveContinuablesPerRoot: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(10),
   })
 
   private providers = new Map<string, SubagentProvider>()
@@ -209,6 +217,7 @@ export class SubagentRuntime extends Service {
         prepareContinuable: (name, request) => this.prepareContinuable(name, request),
         observeActivation: (provider, childId, parent) => this.observeActivation(provider, childId, parent),
         flushBeforeRelease: child => flushBeforeRelease(this.ctx, child, this.config.releaseFlushTimeoutMs),
+        maxLiveContinuablesPerRoot: this.config.maxLiveContinuablesPerRoot,
       }, this.setupRegistry)
       this.continuations = manager
       childCtx.effect(() => () => {

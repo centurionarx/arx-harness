@@ -100,6 +100,14 @@ describe('repository read generations', () => {
     expect(getStatus).toHaveBeenCalledTimes(2)
     await controller.dispose()
   })
+  it('has nothing stale before a workspace is selected', async () => {
+    const controller = new RepositoryController(reads())
+    controller.invalidate()
+    controller.select(null)
+    controller.invalidate()
+    expect(controller.getSnapshot()).toMatchObject({ workspaceId: null, phase: 'cold' })
+    await controller.dispose()
+  })
   it('keeps same-path sides separate and suppresses late patches after modal close', async () => {
     const patch = deferred<RepositoryDiff>()
     const diff = vi.fn().mockReturnValueOnce(patch.promise).mockImplementation(async (request: RepositoryDiffRequest) => ({ ...request, binary: false, text: 'working tree' }))

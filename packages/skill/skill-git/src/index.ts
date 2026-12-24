@@ -385,7 +385,9 @@ export class GitSkillService {
     try {
       await lstat(join(mirror, 'HEAD'))
       return mirror
-    } catch {}
+    } catch {
+      // No usable mirror. Whatever `lstat` reported, a lasting cause rejects from the calls below.
+    }
     await mkdir(dirname(mirror), { recursive: true })
     await rm(mirror, { recursive: true, force: true })
     try {

@@ -8,8 +8,8 @@ When a workflow script failed, `arx-workflow-worker-thread` returned the thrown 
 
 ## Decision
 
-- `renderFailure` in `src/realm.ts` renders a thrown value for the workflow's caller: its name and message, then only the stack lines located in the script, whose vm filename is `workflow:<meta.name>`. The engine uses it for `WorkflowResult.error`, for the child failures it reports to the script, and for a throwing read of a script value.
-- `renderThrown` keeps the complete stack and is used only for the host log. The worker sends the complete stack beside the result as `diagnostic`, and the host logs it when that result settles the run. The host also logs child start failures, child result failures, and worker errors with their stacks. These records use `error`: they are the only copy of the stack, and the log service drops `warn` unless an exporter raises its level.
+- `renderFailure` in `src/realm.ts` renders a thrown value for the workflow's caller: its name and message, then only the stack lines located in the script, whose vm filename is `workflow:<meta.name>` with whitespace runs collapsed to one space, so a line break in the name cannot split a frame. The engine uses it for `WorkflowResult.error`, for the child failures it reports to the script, and for a throwing read of a script value.
+- `renderThrown` keeps the complete stack and is used only for the host log. The worker sends the complete stack beside the result as `diagnostic`, and the host logs it, cut at 16,384 characters, when that result settles the run. The host also logs child start failures, child result failures, and worker errors with their stacks. These records use `error`: they are the only copy of the stack, and the log service drops `warn` unless an exporter raises its level.
 - The source-mode bundle ends with a `sourceURL` comment, so V8 names its frames `arx-workflow-worker.bundle.mjs` instead of the `data:` URL.
 
 ## Alternatives considered
@@ -25,6 +25,7 @@ When a workflow script failed, `arx-workflow-worker-thread` returned the thrown 
 ## Consequences
 
 - The `boom` error is 55 characters. A failure with no script frame on its stack, such as the initial-slice timeout or a failed child start, is its name and message alone.
+- A thrown object that has a `stack` but no `message` renders as `String(error)`, usually `[object Object]`. Its `stack` can be one copied from an engine error, so the engine returns only the lines that look like script frames; the host log keeps the rest.
 - Diagnosing an engine fault now needs the host log; the tool result no longer carries the engine stack. The log service keeps its last 1 000 messages in memory and writes them out only through a mounted exporter.
 - A hook error that the script catches keeps its engine frames in `stack` and `cause`. A script that copies `error.stack` into its result or a new message sends those lines to the model. They are few and no longer contain the bundle text, so the engine does not rewrite the error.
 - Text that the script puts in an error message still reaches the model unchanged, bounded only by the tool-output limits that apply to every tool.

@@ -26,6 +26,9 @@ export const name = 'tool-terminal'
 /** Required capability, registry, and prompt services. */
 export const inject = ['terminals', 'tools', 'systemPrompt']
 
+/** Prompt order between the shell tools at 105 and the jobs tool at 106; equal orders would follow plugin load order. */
+const TERMINAL_SECTION_ORDER = 105.5
+
 /** Default cap for one complete model-facing terminal result. */
 export const DEFAULT_MAX_RESULT_BYTES = 256 * 1024
 /** Smallest cap that preserves every counter-backed PTY and job id in its creation acknowledgement. */
@@ -155,7 +158,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   ctx.systemPrompt.section({
     name: 'tool:pty',
-    order: 106,
+    order: TERMINAL_SECTION_ORDER,
     text: 'Use a terminal session only when work needs persistent terminal state or interactive stdin; prefer shell/read/write/edit for bounded one-shot operations. Track every terminal session id and close sessions that no longer matter. An inferred_idle or timeout result does not prove the foreground command exited.',
   })
 
