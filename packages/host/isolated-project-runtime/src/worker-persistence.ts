@@ -17,6 +17,7 @@ import type {
 } from '@arx-ai/arx-session-persistence'
 import type { SessionEvent, SessionHeader, SessionId } from '@arx-ai/arx-session'
 import type { OwnerScope } from '@arx-ai/arx-web-identity'
+import { abortableResponse } from './abortable-response.ts'
 import { WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER, workerCreationHeaderSchema, workerForkHeaderSchema } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
 
@@ -130,12 +131,13 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
   private async call(request: WorkerCall, signal?: AbortSignal): Promise<unknown> {
     const capability = this.requestCapability.getStore() ?? this.capability
     if (capability === undefined) throw new Error('worker history capability unavailable')
-    const response = await fetch(new URL(WORKER_BROKER_PATH, this.origin), {
+    const callSignal = AbortSignal.any([AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal])])
+    const response = abortableResponse(await fetch(new URL(WORKER_BROKER_PATH, this.origin), {
       method: 'POST', redirect: 'error',
       headers: { 'content-type': 'application/json', [WORKER_CAPABILITY_HEADER]: capability },
       body: JSON.stringify({ ...request, workerId: this.config.workerId, workspaceId: this.config.workspaceId }),
-      signal: AbortSignal.any([AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal])]),
-    })
+      signal: callSignal,
+    }), callSignal)
     const reader = response.body?.getReader()
     const chunks: Uint8Array[] = []
     let length = 0

@@ -176,21 +176,21 @@ describe('native owned worker boundary with genuine authority and host frames', 
   /**
    * Hold the session's next append and send it under `capability`, as a write in a flush barrier that another request
    * opened, and run one request whose flush of the session is known to wait on that barrier before it is released.
-   * It assumes that the request's flush starts before the session's 200 ms write-batch timer fires.
+   * It assumes that the request's flush starts before the session's 200 ms write-batch timer fires. With `refusals`
+   * above one, the request's next flushes also carry `capability`, as when each joins a barrier of a further request.
    */
-  async function sharedFlush(capability: string, request: Request, beforeRelease = () => {}) {
+  async function sharedFlush(capability: string, request: Request, beforeRelease = () => {}, refusals = 1) {
     const history = worker.ownedWorkerHistory, sessions = worker.sessions
     const appendBatch = history.appendBatch.bind(history), flushSession = sessions.flush.bind(sessions)
     const scope = { userId: history.config.userId, projectId: history.config.projectId,
       workspaceId: history.config.workspaceId } as OwnerScope
     const marker = new AsyncLocalStorage<true>()
-    let used = false, arrive!: () => void, joined!: () => void, release!: () => void
+    let sent = 0, arrive!: () => void, joined!: () => void, release!: () => void
     const reached = new Promise<void>((resolve) => { arrive = resolve })
     const joining = new Promise<void>((resolve) => { joined = resolve })
     const resumed = new Promise<void>((resolve) => { release = resolve })
     history.appendBatch = async (meta, events, materialized) => {
-      if (used) return appendBatch(meta, events, materialized)
-      used = true
+      if (sent++ >= refusals) return appendBatch(meta, events, materialized)
       arrive()
       await resumed
       return history.runBound(capability, scope, () => appendBatch(meta, events, materialized))
@@ -221,6 +221,30 @@ describe('native owned worker boundary with genuine authority and host frames', 
     expect(retried.mock.results.some(result => result.value === true)).toBe(true)
     retried.mockRestore()
     expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after a refused shared write')
+  })
+
+  it('keeps flushing while each shared write is refused under a further request\'s released lease', async () => {
+    const retried = vi.spyOn(worker.ownedWorkerHistory, 'refusedAnotherLease')
+    try {
+      const response = await sharedFlush(await releasedCapability(),
+        post('session.rename', { sessionId, title: 'Renamed after three refused shared writes' }), () => {}, 3)
+      expect(response.status).toBe(200)
+      // More than one refusal reached the request; a write-batch timer that fired first would leave only later ones.
+      expect(retried.mock.results.filter(result => result.value === true).length).toBeGreaterThan(1)
+    } finally { retried.mockRestore() }
+    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after three refused shared writes')
+  })
+
+  it('fails a request when another request\'s refused session initialization cannot succeed in a later flush', async () => {
+    const history = worker.ownedWorkerHistory
+    const scope = { userId: history.config.userId, projectId: history.config.projectId,
+      workspaceId: history.config.workspaceId } as OwnerScope
+    const released = await releasedCapability()
+    // The session's first storage read carries the released capability, and the session keeps that one refusal.
+    await history.runBound(released, scope, async () => {
+      worker.sessions.create(SessionId(randomUUID()), { meta: { cwd: volumePath } })
+    })
+    await expect(boundary.fetch(post('host.describe'))).rejects.toThrow('worker history operation refused')
   })
 
   it('does not flush again for a request whose operation was cancelled while the shared write was refused', async () => {
