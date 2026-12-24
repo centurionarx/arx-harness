@@ -35,14 +35,18 @@ export function toOwnedWorkerFetch(ctx: Context, defaults: ApiProxyDefaults,
   })
   // A flush joins the session's open write barrier, whose writes carry the capability of the request that opened it.
   // When control refuses a write that carried another request's capability, for instance after it cancelled the
-  // opener's lease, the events stay queued, and a request whose own operation is still live flushes once more, opening
-  // a barrier under its own capability. A refusal of the request's own capability, such as a failed durable append
-  // under it, and any failure of a cancelled operation propagate; the opener therefore never retries under its lease.
+  // opener's lease, the events stay queued, and a request whose own operation is still live keeps flushing until the
+  // events are stored or a barrier under its own capability fails. A refusal of the request's own capability, such as a
+  // failed durable append under it, and any failure of a cancelled operation propagate; the opener therefore never
+  // retries under its lease. The same error object again means that the flush sent no new write: a session whose
+  // initialization was refused keeps that refusal, and flushing it again cannot succeed.
   const flush = async (signal: AbortSignal) => {
     for (const session of ctx.sessions.list()) {
-      try { await ctx.sessions.flush(session) } catch (error) {
-        if (signal.aborted || !history.refusedAnotherLease(error)) throw error
-        await ctx.sessions.flush(session)
+      for (let refusal: unknown; ;) {
+        try { await ctx.sessions.flush(session); break } catch (error) {
+          if (signal.aborted || error === refusal || !history.refusedAnotherLease(error)) throw error
+          refusal = error
+        }
       }
     }
   }
