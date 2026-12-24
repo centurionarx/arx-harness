@@ -209,8 +209,8 @@ describe('arx-agent-spine-demo bundle', () => {
   })
 
   it('stops while the goal driver settles its checkpoint', async () => {
-    // Each lap stops the program one microtask later, so that some lap stops it
-    // between the settled checkpoint and the first goal round.
+    // Each iteration stops the program one microtask later, so that one of them
+    // stops it between the settled checkpoint and the first goal round.
     for (let lead = 0; lead < 24; lead += 1) {
       const ctx = await mount({
         workspaceContext: false,

@@ -160,10 +160,11 @@ export function apply(ctx: Context): void {
   }
 
   /**
-   * Start the turn of a user message that a rejected round left waiting. A
-   * follow-up claims the head of the queue before it returns, so the round is
-   * queued only for its wake and then removed. A step claims all steered input
-   * together with the round, so the last steered input is sent again instead.
+   * Start the turn of a queued message or of steered user input that a
+   * rejected round left waiting. A follow-up claims the head of the queue
+   * before it returns, so the round is queued only for its wake and then
+   * removed. A step claims all steered input together with the round, so the
+   * last steered input is sent again instead.
    */
   function wakeWaitingMessage(agent: Agent, round: UserMessage): void {
     if (agent.inbox.nextTurn.length > 0) {

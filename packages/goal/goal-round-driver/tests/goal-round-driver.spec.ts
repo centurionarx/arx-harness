@@ -971,6 +971,22 @@ describe('same-session goal driving', () => {
       expect(requestText(test.adapter.requests[0]!)).toContain('waiting message')
       await test.agent.whenIdle()
       expect(test.agent.inbox.hasPending).toBe(false)
+      // The round queued again for its wake opens no turn of its own.
+      expect(test.agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(2)
+    })
+
+    it('leaves steered input waiting when none of it comes from the user', async () => {
+      const test = await harness([])
+      const release = hold(test.agent)
+      test.ctx.goals.create(test.agent, { objective: 'end during maintenance' })
+      await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+      test.agent.steer(createUserMessage({ content: [{ type: 'text', text: 'report' }], source: { kind: 'plugin', plugin: 'context' } }))
+      test.ctx.goals.pause(test.agent, refOf(test))
+      await release()
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+
+      expect(test.agent.inbox.nextStep).toHaveLength(1)
+      expect(test.adapter.requests).toHaveLength(0)
     })
 
     it('keeps the order of steered and injected input', async () => {
