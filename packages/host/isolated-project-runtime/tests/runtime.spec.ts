@@ -239,7 +239,7 @@ describe('isolated project runtime through Loader and HTTP', () => {
       expect(ended).toBe(false)
       confirm.resolve(undefined)
       await quiescence
-      expect(await request).toBeInstanceOf(Error)
+      expect(await request).toMatchObject({ status: 503, code: 'RUNTIME_UNAVAILABLE' })
       expect([f.supervisor.accepted, f.supervisor.cancelled.length]).toEqual([[], 1])
     } finally { gate.mockRestore(); resolved.resolve(undefined); confirm.resolve(undefined) }
   })

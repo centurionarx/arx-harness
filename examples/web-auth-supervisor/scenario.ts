@@ -146,8 +146,8 @@ export async function supervisorScenario(): Promise<string> {
       const turn = async (command: string): Promise<string> => { await prompt(command); return await answer() }
       const beat = join(volumePath, 'beat'), stop = join(volumePath, 'stop')
       /**
-       * Start a command that writes to the volume until `finish`, and wait until it runs. It ends by itself after three
-       * minutes, or when the volume is removed, because a killed test run cannot stop it.
+       * Start a command that writes to the volume until `finish`, and wait until it runs. A killed test run cannot stop
+       * it, so it also ends by itself after about three minutes, or when the volume is removed.
        */
       const running = async (): Promise<void> => {
         await Promise.all([rm(beat, { force: true }), rm(stop, { force: true })])
