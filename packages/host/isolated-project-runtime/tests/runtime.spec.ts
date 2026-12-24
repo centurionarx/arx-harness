@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, mkdtemp, rm, realpath } from 'node:fs/promises'
@@ -215,6 +215,33 @@ describe('isolated project runtime through Loader and HTTP', () => {
     resources.push({ close: await f.supervisor.refuseConnections() })
     await expect(f.runtime.invoke(f.authority, undefined, prompt)).rejects.toMatchObject({ status: 503 })
     expect(refusals()).toHaveLength(2)
+  })
+  it('ends a request that was cancelled before it was sent only after the receipt of that cancellation', async () => {
+    const f = await setup()
+    const resolving = Promise.withResolvers<undefined>(), resolved = Promise.withResolvers<undefined>()
+    const confirm = Promise.withResolvers<undefined>()
+    const { credentials } = f.harness.ctx, resolve = credentials.resolve.bind(credentials)
+    const gate = vi.spyOn(credentials, 'resolve').mockImplementationOnce(async (...args) => {
+      resolving.resolve(undefined)
+      await resolved.promise
+      return resolve(...args)
+    })
+    try {
+      let ended = false
+      const request = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] }))
+        .catch((error: unknown) => error).finally(() => { ended = true })
+      await resolving.promise
+      f.supervisor.cancellationGate(confirm.promise)
+      const cancelled = f.supervisor.cancelledSignal(), quiescence = f.runtime.quiesce()
+      await cancelled
+      resolved.resolve(undefined)
+      await new Promise(done => setTimeout(done, 50))
+      expect(ended).toBe(false)
+      confirm.resolve(undefined)
+      await quiescence
+      expect(await request).toBeInstanceOf(Error)
+      expect([f.supervisor.accepted, f.supervisor.cancelled.length]).toEqual([[], 1])
+    } finally { gate.mockRestore(); resolved.resolve(undefined); confirm.resolve(undefined) }
   })
   it('stays open without the operator credential while nothing runs, and closes when a running operation cannot be cancelled', async () => {
     const f = await setup()

@@ -30,13 +30,7 @@ async function listen(server: Server, path?: string): Promise<string> {
   await once(server, 'listening')
   return path ?? `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
 }
-async function eventually(what: string, check: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 60_000
-  while (!await check()) {
-    if (Date.now() > deadline) throw new Error('timed out waiting for ' + what)
-    await delay(50)
-  }
-}
+
 /** A user message of the form `run: <command>`, or `run 3 times: <command>`, makes this model call bash that often and then answer. */
 function scriptedModel(credentials: Set<string | undefined>, requests: ModelRequest[]): RequestListener {
   return (request, response) => {
@@ -96,6 +90,13 @@ export async function supervisorScenario(): Promise<string> {
     const { host, live, stderr } = processHost(root, control.volumeRoot)
     const relaySocket = join(root, 'relay'), egressSocket = join(root, 'egress')
     const lines: string[] = []
+    const eventually = async (what: string, check: () => Promise<boolean>): Promise<void> => {
+      const deadline = Date.now() + 60_000
+      while (!await check()) {
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}; diagnostics: ${JSON.stringify([...lines, ...stderr])}`)
+        await delay(50)
+      }
+    }
     const supervisor = await createSupervisor(supervisorConfigSchema.parse({ credential, controlOrigin: control.url, relaySocket,
       egressSocket, maxWorkers: 2, startTimeoutMs: 50_000, probeTimeoutMs: 10_000, idleWorkerMs: 600_000,
       models: { providers: { 'company/model': { baseURL: provider, headers: { authorization: key },
@@ -144,10 +145,13 @@ export async function supervisorScenario(): Promise<string> {
       }
       const turn = async (command: string): Promise<string> => { await prompt(command); return await answer() }
       const beat = join(volumePath, 'beat'), stop = join(volumePath, 'stop')
-      /** Start a command that writes to the volume until `finish`, and wait until it runs. */
+      /**
+       * Start a command that writes to the volume until `finish`, and wait until it runs. It ends by itself after three
+       * minutes, or when the volume is removed, because a killed test run cannot stop it.
+       */
       const running = async (): Promise<void> => {
         await Promise.all([rm(beat, { force: true }), rm(stop, { force: true })])
-        await prompt('while [ ! -e stop ]; do echo >> beat; sleep 0.1; done; echo finished')
+        await prompt('for i in $(seq 1800); do [ -e stop ] && break; echo >> beat || break; sleep 0.1; done; echo finished')
         await eventually('the command', () => access(beat).then(() => true, () => false)) // The command has not started yet.
       }
       /** Whether that command still writes. A process id does not tell: a sandbox can have its own numbers. */
