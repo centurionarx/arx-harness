@@ -8,7 +8,7 @@ A tool registers on `ctx.tools`. The annotated `defineTool` example (typed `exec
 
 ## A per-agent setup plugin
 
-A plugin that installs agent-scoped tools or prompt sections for every agent listens to `agent/created` and registers on `agent.ctx`. An asynchronous listener must return its promise, and that promise must settle: every turn of the agent waits for it before prompt assembly, and cancelling a turn releases only that turn. Give network and subprocess work a timeout, and do not await the agent's own turns in the listener. The [`arx-agent` README](../../packages/core/agent/README.md#live-events) states the full rule.
+A plugin that installs agent-scoped tools or prompt sections for every agent listens to `agent/created` and registers on `agent.ctx`. The event covers only agents created after the listener is registered, so the plugin also iterates `ctx.agents.list()` to reach agents that are already live; their turns do not wait for that installation. A registration on `agent.ctx` ends with the agent, not with the plugin, so the plugin keeps each disposer and calls it when it unloads. An asynchronous listener must return its promise, and that promise must settle: every turn of the agent waits for it before prompt assembly, and cancelling a turn releases only that turn. Give network and subprocess work a timeout, and do not await the agent's own turns in the listener. The [`arx-agent` README](../../packages/core/agent/README.md#live-events) states the full rule.
 
 ## A hook plugin (permission-gate example)
 
