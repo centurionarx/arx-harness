@@ -695,6 +695,19 @@ enter(agent: Agent, owner: Agent | undefined): () => void
 announce(agent: Agent): void
 
 /**
+ * Read the unsettled asynchronous work that `agent/created` listeners
+ * returned for one live agent. A driver waits for it before its first prompt
+ * assembly, so tools and prompt sections installed by an asynchronous
+ * listener reach the first model request. Listener rejections are already
+ * reported and never reject this promise.
+ * @param agent - the live agent whose creation notification to inspect.
+ * @returns a promise that resolves once every returned promise settles, or
+ *   undefined when no listener returned one, all of them settled, or `agent`
+ *   is not the exact live registry entry for its id.
+ */
+pendingCreation(agent: Agent): Promise<void> | undefined
+
+/**
  * Look up a live agent.
  * @param id - the shared agent/session id to look up.
  * @returns the agent, or undefined when no live agent has that id.
@@ -736,20 +749,23 @@ Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index
 
 #### `agent/created` — emit
 
-A fully configured agent and live session were published. Setup is composition-only; `agent/session-start` is the first startup-driving extension point. Synchronous listener failure vetoes publication, while returned-promise rejection is reported. Detach requested during dispatch waits until every creation listener has observed the stable entry.
+A fully configured agent and live session were published. Setup is composition-only; `agent/session-start` is the first startup-driving extension point. Synchronous listener failure vetoes publication, while returned-promise rejection is reported. Publication does not wait for returned promises; the agent's first prompt assembly does, so a listener must return the promise of asynchronous tool or prompt installation and must not await this agent's own turns in it. Detach requested during dispatch waits until every creation listener has observed the stable entry.
 
 ```ts cordis-catalog
 /**
  * A fully configured agent and live session were published. Setup is
  * composition-only; `agent/session-start` is the first startup-driving extension point.
  * Synchronous listener failure vetoes publication, while returned-promise
- * rejection is reported. Detach requested during dispatch waits until every
- * creation listener has observed the stable entry.
+ * rejection is reported. Publication does not wait for returned promises;
+ * the agent's first prompt assembly does, so a listener must return the
+ * promise of asynchronous tool or prompt installation and must not await
+ * this agent's own turns in it. Detach requested during dispatch waits until
+ * every creation listener has observed the stable entry.
  * @param payload.agent - the newly registered agent with its live session and completed setup.
  * Scope-filtered dispatch (`@arx-ai/arx-scope`): agent-scoped listeners receive only that agent.
  * @mode emit
  */
-'agent/created'(this: Scoped<Agent>, payload: { agent: Agent }): void
+'agent/created'(this: Scoped<Agent>, payload: { agent: Agent }): Promise<void> | void
 ```
 
 Types: [Scoped](scope.md)

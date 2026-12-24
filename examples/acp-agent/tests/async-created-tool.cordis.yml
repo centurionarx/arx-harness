@@ -1,0 +1,9 @@
+# Install an agent-scoped tool from an asynchronous agent/created listener.
+- id: base
+  name: '@arx-ai/cordis-plugin-include'
+  config:
+    path: ../cordis.yml
+    patches:
+      - insert:
+          - id: async-created-tool
+            name: './tests/fixtures/async-created-tool.ts'

@@ -230,6 +230,13 @@ interface AgentEntry {
   announced: boolean
   announcing: boolean
   detachRequested: boolean
+  /** Unsettled work returned by `agent/created` listeners; undefined once all of it settles. */
+  pendingCreation: Promise<void> | undefined
+}
+
+/** Whether a listener's return value is work to await, such as a Promise or a plugin fiber. */
+function isThenable(value: unknown): boolean {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null && 'then' in value
 }
 
 /** One tracked boundary plus its inherited nesting chain. */
@@ -490,6 +497,7 @@ export class AgentRegistry extends Service {
       announced: false,
       announcing: false,
       detachRequested: false,
+      pendingCreation: undefined,
     }
     this.store.set(id, entry)
     let entered = true
@@ -561,20 +569,41 @@ export class AgentRegistry extends Service {
     entry.announcing = true
     entry.announced = true
     const args: unknown[] = [entry.carrier, 'agent/created', { agent: entry.agent }]
+    const pending: Promise<void>[] = []
     try {
       for (const callback of this.ctx.events.dispatch('emit', args)) {
         // A synchronous creation failure vetoes publication and rolls back.
         // Returned-promise rejection happens after this synchronous boundary, so
         // observe and report it instead of leaking an unhandled rejection.
         const returned: unknown = callback(...args)
-        void Promise.resolve(returned).catch((error: unknown) => {
+        const settled = Promise.resolve(returned).then(() => undefined, (error: unknown) => {
           this.ctx.logger.warn(`agent "${entry.id}": agent/created listener rejected: ${String(error)}`)
         })
+        if (isThenable(returned)) pending.push(settled)
+      }
+      if (pending.length > 0) {
+        entry.pendingCreation = Promise.all(pending).then(() => { entry.pendingCreation = undefined })
       }
     } finally {
       entry.announcing = false
       if (entry.detachRequested) this.detachEntered(entry)
     }
+  }
+
+  /**
+   * Read the unsettled asynchronous work that `agent/created` listeners
+   * returned for one live agent. A driver waits for it before its first prompt
+   * assembly, so tools and prompt sections installed by an asynchronous
+   * listener reach the first model request. Listener rejections are already
+   * reported and never reject this promise.
+   * @param agent - the live agent whose creation notification to inspect.
+   * @returns a promise that resolves once every returned promise settles, or
+   *   undefined when no listener returned one, all of them settled, or `agent`
+   *   is not the exact live registry entry for its id.
+   */
+  pendingCreation(agent: Agent): Promise<void> | undefined {
+    const entry = this.store.get(agent.id)
+    return entry?.agent === agent ? entry.pendingCreation : undefined
   }
 
   /**
