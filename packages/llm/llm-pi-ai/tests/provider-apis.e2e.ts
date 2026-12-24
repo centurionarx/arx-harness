@@ -46,7 +46,7 @@ const providerCases: ProviderCase[] = [
     provider: 'anthropic',
     api: 'anthropic-messages',
     model: process.env.ARX_PI_AI_ANTHROPIC_MODEL ?? 'claude-opus-4-8',
-    ...anthropicApiKey === undefined ? {} : { apiKey: anthropicApiKey },
+    ...anthropicApiKey ? { apiKey: anthropicApiKey } : {},
     ...anthropicBaseURL === undefined ? {} : { baseURL: anthropicBaseURL },
   },
 ]

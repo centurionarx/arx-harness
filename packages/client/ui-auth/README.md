@@ -10,7 +10,7 @@ In a document originally served at `/reset` or `/invite`, the same publisher cap
 
 USER metadata and history remain available without the runtime grant through a neutral application tree. Workspace execution, resume, and branch require genuine project runtime services. Resume of a session the runtime session list does not hold yet waits for that list's pull, reusing one already in flight, while the panel stays busy; a session still unknown after the pull, including after a failed pull, shows an error, creates no session, and a retry starts a new pull. Default history omits its technical session header; the explicit owner-only JSONL export preserves original bytes and may include paths from that owner's volume. Removing grouping does not delete files or log artifacts.
 
-Source HTTP and built browser fixtures use real identity, journal, Loader, owner storage, and request-rendered HTML. Only disposable external email/model providers may be substituted. The [application composition proposal](../../../.agents/notes/proposed/architecture/2026-10-08-native-application-slots-and-boot-lifetime.md) records the framework changes and outstanding operational acceptance.
+Source HTTP and built browser fixtures use real identity, journal, Loader, owner storage, and request-rendered HTML. Only disposable external email/model providers may be substituted. The [application composition decision](../../../.agents/notes/implemented/architecture/2026-10-08-native-application-slots-and-boot-lifetime.md) records the framework changes and outstanding operational acceptance.
 
 ## Model Experience
 

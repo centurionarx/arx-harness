@@ -5,9 +5,10 @@
  * inner search input takes focus, plain typing filters the loaded options
  * locally, Enter/↑↓ drive the filtered highlight (scrolled into view), Escape
  * dismisses back to the composer, and ←→ keep the search input's native
- * caret. Any pointer interaction outside the box dismisses (the click's own
- * target takes focus). Closed state renders null; the overlay slot stays
- * mounted. The card height clamps to the space above the composer.
+ * caret. Any pointer interaction outside the box, or focus moving out of it
+ * (Tab, Shift+Tab), dismisses and leaves focus on the new target. Closed state
+ * renders null; the overlay slot stays mounted. The card height clamps to the
+ * space above the composer.
  */
 import { useEffect, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
@@ -25,6 +26,8 @@ const MAX_HEIGHT = 320
 export interface PopupSelectInjected {
   /** The session's shell controller (state store + verbs; the view never touches the open-context type). */
   popup: PopupSelectController
+  /** Bind the callback that focuses the message box; the disposer unbinds it. */
+  bindComposerFocus: (focus: () => void) => () => void
 }
 
 /** Full shell props: injected face + the locale seat. */
@@ -35,7 +38,7 @@ export type PopupSelectViewProps = PopupSelectInjected & PropsLocale<'command'>
  * @param props - injected face: the session's shell controller; `t` rides the standard locale seat.
  * @returns the select card while open; null while closed.
  */
-export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
+export function PopupSelectView({ popup, bindComposerFocus, t }: PopupSelectViewProps) {
   const state = useSyncExternalStore(
     fn => popup.state.subscribe(fn),
     () => popup.state.getSnapshot(),
@@ -46,6 +49,17 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // the space above it, re-measured on every store update.
   const maxHeight = useAnchoredMaxHeight(cardRef, MAX_HEIGHT, state)
   const active = state.open ? state.active : null
+
+  // Resolve the message box from the wrapper, which stays mounted while the risk
+  // confirmation replaces the card, and keep it for the focus after the shell closes.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  useEffect(() => {
+    if (state.open) composerRef.current = rootRef.current?.closest('[data-composer-card]')?.querySelector('textarea') ?? null
+  }, [state.open])
+  useEffect(() => bindComposerFocus(() => {
+    composerRef.current?.focus({ preventScroll: true })
+  }), [bindComposerFocus])
 
   // The search input keeps focus while arrows move a virtual highlight, so
   // the browser never scrolls the active row into view — do it here.
@@ -58,21 +72,38 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // pointer interaction dismisses —
   // capture phase so a click landing anywhere else (textarea included)
   // closes the shell before its own handlers run; that click's target then
-  // takes focus naturally, so no focusComposer here.
+  // takes focus naturally, so no focusComposer here. A control outside the card
+  // that takes focus dismisses the same way. Focus and Escape are observed on the
+  // document because a press on a row or on plain card text moves focus to the
+  // page body, where the card's own handlers no longer run.
   useEffect(() => {
     if (!state.open || state.confirming !== null) return
-    const onPointerDown = (ev: PointerEvent): void => {
-      if (cardRef.current !== null && ev.target instanceof Node && cardRef.current.contains(ev.target)) return
+    const onOutside = (ev: Event): void => {
+      // The confirmation dialog takes focus in the commit that removes the card, before this effect is cleaned up.
+      if (cardRef.current === null) return
+      if (ev.target instanceof Node && cardRef.current.contains(ev.target)) return
       popup.dismiss()
     }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
+    const onEscape = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape') return
+      ev.preventDefault()
+      popup.dismiss({ focusComposer: true })
+    }
+    document.addEventListener('pointerdown', onOutside, true)
+    document.addEventListener('focusin', onOutside)
+    document.addEventListener('keydown', onEscape)
+    return () => {
+      document.removeEventListener('pointerdown', onOutside, true)
+      document.removeEventListener('focusin', onOutside)
+      document.removeEventListener('keydown', onEscape)
+    }
   }, [state.open, state.confirming, popup])
 
-  // Focus the search input after it mounts (separate effect so the ref is populated).
+  // Focus the search input after it mounts (separate effect so the ref is populated), and again
+  // when a retry starts, because the focused retry button unmounts.
   useEffect(() => {
     if (state.open && state.confirming === null) searchRef.current?.focus()
-  }, [state.open, state.confirming])
+  }, [state.open, state.confirming, state.status])
 
   if (!state.open) return null
 
@@ -95,16 +126,12 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
         ev.preventDefault()
         void popup.select(state.active)
         return
-      case 'Escape':
-        ev.preventDefault()
-        popup.dismiss({ focusComposer: true })
-        return
       default:
     }
   }
 
   return (
-    <>
+    <div ref={rootRef}>
       {state.confirming === null && (
         <div
           ref={cardRef}
@@ -171,6 +198,6 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           onConfirm={() => { void popup.confirm() }}
         />
       )}
-    </>
+    </div>
   )
 }

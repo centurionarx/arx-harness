@@ -4,6 +4,7 @@
  * @module arx-isolated-project-runtime/worker-persistence
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAbsolute } from 'node:path'
 import { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import {
@@ -26,7 +27,7 @@ export interface WorkerPersistenceConfig {
   userId: string
   projectId: string
   workspaceId: string
-  /** Operator-assigned worker mount path, never supplied by browser RPC. */
+  /** Operator-assigned absolute worker mount path, never supplied by browser RPC. */
   volumePath: string
   fixtureLoopback?: boolean
   requestTimeoutMs: number
@@ -77,6 +78,7 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
       || this.origin.username !== '' || this.origin.password !== '' || this.origin.hash !== '' || this.origin.search !== '') {
       throw new Error('worker control origin must be a credential-free HTTPS origin')
     }
+    if (!isAbsolute(config.volumePath)) throw new Error('worker volume path must be absolute')
     ctx.provide('ownedWorkerHistory', this)
     this.coordinator = new PersistenceCoordinator(ctx, this, {
       preparedSessionCacheSize: DEFAULT_PREPARED_SESSION_CACHE_SIZE,

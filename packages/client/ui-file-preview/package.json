@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-client-ui-file-preview",
   "description": "Safe current-file document previews alongside the conversation",
-  "version": "1.0.152",
+  "version": "1.0.162",
   "publishConfig": {
     "access": "public"
   },

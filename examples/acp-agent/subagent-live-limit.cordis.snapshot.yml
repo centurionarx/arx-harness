@@ -1,0 +1,50 @@
+# Keyless counterpart to subagent-live-limit.cordis.yml: replace the live
+# adapter with replay, keeping the one-child limit and the spawn-turn fence.
+- id: base
+  name: '@arx-ai/cordis-plugin-include'
+  config:
+    path: ./cordis.yml
+    patches:
+      - id: llm
+        name: '@arx-ai/arx-llm-pi-ai'
+        disabled: true
+      - id: acp-agent
+        name: '@arx-ai/arx-acp-demo'
+        config:
+          provider: deepseek-official
+          model: deepseek-v4-flash
+          persistenceRoot: !!js process.env.ARX_SNAPSHOT_SESSIONS_ROOT ?? './.sessions'
+          persistenceCompression: none
+          workspaceContext:
+            userGlobalMaxBytes: 65536
+            projectMaxBytes: 65536
+          persona: |
+            You are a coding assistant powered by the {{model}} model. Your working directory is {{cwd}}. Your bash tool runs under a file sandbox — a `[sandbox: file access denied …]` result is policy, not a command bug.
+
+            Verify your work by running the code or tests. Keep answers brief and factual.
+      - id: sandbox
+        name: '@arx-ai/arx-sandbox-local'
+        config:
+          runnerCommand:
+            - bash
+            - -c
+            - while [ "$1" != "--" ]; do shift; done; shift; exec "$@"
+            - passthrough-runner
+          runnerFailureSignatures:
+            - 'passthrough-runner: profile rejected'
+      - id: subagent
+        name: '@arx-ai/arx-subagent'
+        config:
+          maxLiveContinuablesPerRoot: 1
+      - insert:
+          - id: llm-replay
+            name: '@arx-ai/arx-llm-replay'
+            config:
+              providers:
+                - id: deepseek-official
+                  name: DeepSeek
+                  models:
+                    - id: deepseek-v4-flash
+                    - id: deepseek-v4-pro
+          - id: spawn-turn-fence
+            name: './tests/fixtures/subagent-spawn-turn-fence.ts'

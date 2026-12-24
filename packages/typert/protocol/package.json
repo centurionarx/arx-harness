@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-typert-protocol",
   "description": "Compiler-independent Remote metadata and Typert provider protocols",
-  "version": "1.0.152",
+  "version": "1.0.162",
   "publishConfig": {
     "access": "public"
   },

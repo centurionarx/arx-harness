@@ -10,7 +10,7 @@ Audience cookies are separate `__Host-arx-user` and `__Host-arx-admin`, Secure, 
 
 Body and rate admission are bounded. Socket IP is used without trusting arbitrary X-Forwarded-For, and identifiers are digested for their separate TTL limiter. Cancelled connections propagate abort to native password work before mutation admission. Failures use fixed text without submitted identifier/password/token; responses use no-store/no-referrer/nosniff.
 
-This consumer exposes no model tools. `allowInsecureLoopbackFixture` is a test flag, not TLS evidence. The [keyless fixture](../../../examples/web-identity/README.md) exercises actual Node HTTP and Fetch Request carriers, while [the deployment proposal](../../../.agents/notes/proposed/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md) owns public cutover requirements.
+This consumer exposes no model tools. `allowInsecureLoopbackFixture` is a test flag, not TLS evidence. The [keyless fixture](../../../examples/web-identity/README.md) exercises actual Node HTTP and Fetch Request carriers, while [the control-plane decision](../../../.agents/notes/implemented/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md) owns public cutover requirements.
 
 ## Model Experience
 
