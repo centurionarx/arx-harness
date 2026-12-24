@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-launch-environment",
   "description": "Immutable arx Harness launch environment that records which layer supplied each value",
-  "version": "1.0.165",
+  "version": "1.0.166",
   "publishConfig": {
     "access": "public"
   },

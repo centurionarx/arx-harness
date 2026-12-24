@@ -1649,6 +1649,9 @@ importers:
 
   packages/bundle/web-auth:
     dependencies:
+      '@arx-ai/arx-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@arx-ai/arx-agent-default-model':
         specifier: workspace:^
         version: link:../../core/agent-default-model
@@ -1676,6 +1679,9 @@ importers:
       '@arx-ai/arx-message-feedback':
         specifier: workspace:^
         version: link:../../feedback/message-feedback
+      '@arx-ai/arx-project-storage':
+        specifier: workspace:^
+        version: link:../../identity/project-storage
       '@arx-ai/arx-session-reference':
         specifier: workspace:^
         version: link:../../context/session-reference
@@ -1716,6 +1722,9 @@ importers:
       '@arx-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@earendil-works/pi-ai':
+        specifier: ^0.87.1
+        version: 0.87.1(@modelcontextprotocol/sdk@1.29.0(supports-color@9.4.0)(zod@4.4.3))(supports-color@9.4.0)(ws@8.23.4)(zod@4.4.3)
 
   packages/client/connection:
     dependencies:

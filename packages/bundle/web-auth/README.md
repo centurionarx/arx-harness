@@ -1,6 +1,6 @@
 # `@arx-ai/arx-web-auth`
 
-The isolated project worker of the authenticated Web deployment. One process serves one workspace of one user: it receives its assignment once from a supervisor, boots the arx composition with [`worker.patch.yml`](worker.patch.yml) over [`arx-base`](../base/README.md), and answers the [isolated runtime protocol](../../host/isolated-project-runtime/README.md) on the same socket. The supervisor and the service manager units that start this process are not part of the package yet.
+The isolated project worker of the authenticated Web deployment, and the supervisor that starts it. One worker process serves one workspace of one user: it receives its assignment once from the supervisor, boots the arx composition with [`worker.patch.yml`](worker.patch.yml) over [`arx-base`](../base/README.md), and answers the [isolated runtime protocol](../../host/isolated-project-runtime/README.md) on the same socket. The supervisor (`@arx-ai/arx-web-auth/supervisor`) is a library: the program and the service manager units that run it are not part of the package yet. The [runnable example](../../../examples/web-auth-supervisor/README.md) composes control, the supervisor and worker processes without isolation.
 
 The package isolates nothing. The service manager must give the process its own system user, mounts, private network namespace and resource limits, and must bind the workspace volume at the same absolute path that control records as the session cwd. The agent's commands run as the same system user as the worker. Unless the service manager restricts process tracing or the command sandbox hides the worker, they can read its memory; see [Trust](#trust).
 
@@ -16,11 +16,11 @@ The first POST to `/_arx/assign` carries the assignment as JSON ([`workerAssignm
 
 | State | `/_arx/assign` | Every other request |
 | --- | --- | --- |
-| Not assigned, or booting | 204 after boot; 409 for a second assignment | 503 |
-| Serving | 409 | Owner-scoped API; unary responses from the API carry `x-arx-quiescent`, event streams and refusals do not |
+| Not assigned, or booting | 200 after boot, with a response that stays open; 409 for a second assignment | 503 |
+| Serving | 409 | `/_arx/idle` answers 204 when no agent is busy and 409 otherwise. `/_arx/settled/<operation id>` answers 204 once the closed request of that operation has ended, and the worker refuses the id from then on. Owner-scoped API; unary responses from the API carry `x-arx-quiescent`, event streams and refusals do not |
 | Assignment refused or boot failed | 500 with an empty body, then the process exits with 1, also when the sender has disconnected | 503 |
 
-An assignment is final, so a process never changes its workspace or user. The cause of a failed assignment can name operator configuration and is written only to stderr. SIGTERM closes the socket and disposes the composition; the service manager owns the deadline and the kill. The exit code is 0, or 1 when the composition reported an error while it stopped, for example because control refused the last history writes. Error lines on stderr name the reporting plugin and the class of each logged error, never the message, which can quote user content.
+An assignment is final, so a process never changes its workspace or user. The worker never ends the response of an accepted assignment, so its end tells the supervisor that the process ended. The cause of a failed assignment can name operator configuration and is written only to stderr. SIGTERM closes the socket and disposes the composition; the service manager owns the deadline and the kill. The exit code is 0, or 1 when the composition reported an error while it stopped, for example because control refused the last history writes. Error lines on stderr name the reporting plugin and the class of each logged error, never the message, which can quote user content.
 
 ## Relay
 
@@ -29,9 +29,23 @@ The worker reaches nothing but the relay socket. It listens on a loopback port o
 - `/_arx/worker-history` — session history in control, with the capability of the current request.
 - `/_arx/model/<encoded provider route>/…` — model requests with `Authorization: Bearer <relayToken>`. The worker replaces `baseURL` and `apiKeyEnv` of every provider profile and refuses an assignment whose profile has `headers`, so the supervisor adds real endpoints and credentials only on its side of the relay. The relay token identifies the worker; it opens nothing outside the relay.
 
+## Supervisor
+
+`createSupervisor(config, host, log)` returns two HTTP listeners: `control` answers the isolated runtime protocol for control, and `relay` serves the workers' relay socket. The caller opens both servers and protects the control one with TLS. A `WorkerHost` starts and kills the processes; its `stop` must resolve only when neither the worker nor anything that it started can still run, because control ends a login on that confirmation. Its `start` must always settle, with its own deadline: the supervisor never stops a process whose start is pending, so a start that never settles leaves its cancellation unconfirmed.
+
+- **Start** — before it serves, the supervisor stops every worker that an earlier supervisor process left. Restart the supervisor whenever control restarts: a new control process does not know the operations of the old one, so nothing would cancel them.
+- **Requests** — a scoped request starts the worker of its workspace when none runs. Control's credential never reaches a worker, and only listed headers pass in either direction. A request without a workspace goes to a running worker of the user, and is refused when there is none.
+- **Cancellation** — the confirmation waits until the work has stopped. Any request that did not declare itself quiescent may have started a turn, so its cancellation stops the whole worker. A request that leaves no running work, which is an event stream, a read, a new session or an answer to a question, ends alone while the worker has another request of the same workspace and confirms the end of this one. A page reload therefore does not end a turn: the worker's history calls move to a lease that is still live. Work of a page that was abandoned while it changed something else, such as a rename, still stops the worker. When the stop fails, the answer is 503 without a confirmation and the next request for that worker tries the stop again.
+- **Capacity** — `maxWorkers` bounds the processes of the machine. A new workspace takes the place of the longest unused worker whose agents are idle, and is refused with 503 when there is none. A user's session list needs a worker for each of the user's workspaces at the same time, so `maxWorkers` must cover the users expected at one time multiplied by control's `maxWorkspacesPerUser`. A worker without requests and with idle agents stops after `idleWorkerMs`.
+- **Model use** — the relay exchanges the worker's token for the operator's credential and forwards only the inference request of the configured protocol, for the models of the profile. A request, its messages and their content may have only the fields and types that the model adapters send, and the relay forwards the values that it checked, not the received bytes. It therefore refuses tool schemas that refer to an address, and tools that the provider runs itself, such as Web search or remote MCP servers, and images or documents by URL or stored file id: with these, the provider reaches sites that the deployment's network rules do not see. Requests of the Responses protocol always tell the provider not to store the answer. A new field of a model adapter needs an entry in [`relay.ts`](src/relay.ts). `requestsPerHour` and `concurrentRequests` apply to one user over all workspaces and count refused requests as well; a request over a limit receives 429. The hour is a fixed window, so twice the limit can run around its end. Error answers of a provider lose every occurrence of the configured credential.
+
+The deadlines depend on each other. `startTimeoutMs` bounds the start of a process and its boot, and control's `requestTimeoutMs` must exceed it, because the first request of a workspace waits for that start. `probeTimeoutMs` bounds each question to a running worker; no answer means busy, or not ended. Control's `cancellationTimeoutMs` must exceed the longest `WorkerHost.start` and `WorkerHost.stop` together plus `probeTimeoutMs`.
+
+The configuration contains the provider credentials and control's credential. Only the supervisor's own system user may read it.
+
 ## Trust
 
-Treat everything the worker sends as written by the agent. Commands share its loopback port and its system user, so they may obtain the relay token and the current history capability while the worker runs. With them they can send model requests, which the relay must bound per worker, and read every session of this workspace, append events and create forks; stored events cannot be changed or deleted. They gain no access to another workspace, because control checks each capability against its scope. The relay token is absent from the environment of commands, and descriptor 3 is not inherited; both only make this harder.
+Treat everything the worker sends as written by the agent. Commands share its loopback port and its system user, so they may obtain the relay token and the current history capability while the worker runs. With them they can send model requests, which the relay bounds per user, and read every session of this workspace, append events and create forks; stored events cannot be changed or deleted. They gain no access to another workspace, because control checks each capability against its scope. The relay token is absent from the environment of commands, and descriptor 3 is not inherited; both only make this harder. A command that gains control of the worker process itself could also declare a request quiescent that left work running. Control then ends its lease, and that work can outlast a logout or a block until the supervisor stops the worker after `idleWorkerMs`. It still has no history access, because control refuses the ended lease.
 
 ## Model Experience
 
@@ -39,7 +53,7 @@ Treat everything the worker sends as written by the agent. Commands share its lo
 
 #### What the model sees
 
-The base composition with this persona and without the Web tools; commands, files and searches run in the assigned volume.
+The base composition with this persona and without the Web, subagent and workflow tools; commands, files and searches run in the assigned volume.
 
 ##### Persona
 
@@ -49,7 +63,7 @@ You are a coding agent powered by the {{model}} model. Your working directory is
 
 #### Token effect
 
-Fixed: one persona sentence, minus the schemas of the Web tools that the worker does not mount.
+Fixed: one persona sentence, minus the schemas and the guidance of the tools that the worker does not mount.
 
 #### KV Cache effect
 
@@ -57,8 +71,12 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 
 ## Known Limitations and Deferred Work
 
-- **No supervisor yet** — nothing in the repository assigns this worker outside tests, so no runnable example or assembled transcript covers it until the supervisor lands.
+- **No service manager host yet** — the only `WorkerHost` in the repository starts plain processes of the calling user for the example and the tests. It isolates nothing.
+- **Model limits are not a spending limit** — they count requests, not tokens or money, and restart from zero with the supervisor. Do not open a deployment to unknown users until each of them has a spending limit.
+- **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.
+- **An idle stop ends background jobs** — a job that outlives its turn does not make an agent busy, so it ends with the worker after `idleWorkerMs` or when another workspace needs the place.
 - **No network** — Web search and fetch are not mounted, and package managers fail unless the deployment adds an egress path.
+- **No subagents and no workflows** — control stores only sessions that it allocated, and a child session gets its id in the worker. The tools that start children are therefore not mounted. Support needs an allocation of child sessions in control.
 - **Linux only** — the process needs an inherited listening descriptor and a Unix-domain relay socket.
 - **User settings do not persist** — no settings provider is mounted, so a saved default model lasts as long as the process.
 - **Local records last as long as `ARX_HOME`** — message feedback and other stored records live in the worker's own directory and are lost when the deployment removes it. Session history is in control and is not affected.

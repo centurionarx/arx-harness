@@ -100,7 +100,7 @@ describe('a restarted worker takes over a session writer only after the old leas
     expect(f.supervisor.cancelled).toEqual([old.id])
     expect(await old.outcome).toBe('cancelled')
     expect((await f.broker(next.capability, newWorker, f.first.id, 'append')).status).toBe(200)
-    expect((await f.broker(old.capability, oldWorker, f.first.id)).status).toBe(403)
+    expect((await f.broker(old.capability, oldWorker, f.first.id)).status).toBe(401)
   })
 
   it('never cancels a live writer lease for the same worker', async () => {
@@ -143,7 +143,7 @@ describe('a restarted worker takes over a session writer only after the old leas
     expect(refused.status).toBe(503)
     expect(await refused.json()).toEqual({ error: 'Worker operation refused' })
     // A missing receipt closes the adapter: neither worker can write afterwards.
-    expect((await f.broker(next.capability, newWorker, f.first.id, 'append')).status).toBe(403)
+    expect((await f.broker(next.capability, newWorker, f.first.id, 'append')).status).toBe(401)
     await expect(f.runtime.invoke(f.authority, undefined, { type: 'client-request', method: 'llm.providers',
       payload: {}, rpcId: RpcId(randomUUID()) })).rejects.toMatchObject({ status: 503 })
     expect(f.h.ctx.logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
@@ -333,6 +333,27 @@ describe('a worker that keeps running after its writer lease was cancelled keeps
     closed.abort()
     expect(await ended).toEqual({ done: true, value: undefined })
     expect(f.supervisor.cancelled).toEqual([operation.id])
+    expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
+    expect(await f.stored()).toEqual(events)
+  })
+
+  it('refuses an append whose lease ended during it like one of an ended lease, so that it can repeat under another lease', async () => {
+    const f = await writing()
+    const live = await f.retained()
+    const closed = new AbortController(), opened = f.supervisor.acceptedSignal()
+    const ended = f.runtime.streamMux(f.authority, closed.signal)[Symbol.asyncIterator]().next()
+    await opened
+    const { capability } = [...f.supervisor.operations.values()].at(-1)!
+    await f.start(capability)
+    const storage = f.h.ctx.projectStorage, append = storage.executionAppend.bind(storage)
+    const held = vi.spyOn(storage, 'executionAppend').mockImplementationOnce(async (...args) => {
+      const commit = await append(...args)
+      closed.abort()
+      await vi.waitFor(() => { expect(f.supervisor.cancelled).toHaveLength(1) })
+      return commit
+    })
+    try { expect((await f.send(capability, 'append', f.worker, rest)).status).toBe(401) } finally { held.mockRestore() }
+    expect(await ended).toEqual({ done: true, value: undefined })
     expect((await f.send(live.capability, 'append', f.worker, rest)).status).toBe(200)
     expect(await f.stored()).toEqual(events)
   })

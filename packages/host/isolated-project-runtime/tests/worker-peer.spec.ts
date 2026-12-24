@@ -180,6 +180,8 @@ describe('native worker provider over a real private broker transport', () => {
     await expect(persistence.list()).rejects.toThrow('response limit')
     override = () => ({ body: '{"error":"fixture broker error"}' })
     await expect(persistence.list()).rejects.toThrow('operation refused')
+    override = () => ({ status: 204, body: '' })
+    await expect(persistence.list()).rejects.toThrow(SyntaxError)
     override = (_operation, value) => ({ status: 503, body: JSON.stringify(value) })
     await expect(persistence.list()).rejects.toThrow('operation refused')
     override = undefined

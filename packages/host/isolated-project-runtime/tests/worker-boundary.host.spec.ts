@@ -7,7 +7,6 @@ import type { Context } from '@arx-ai/cordis'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { strFromU8, unzipSync } from 'fflate'
 import { RpcId } from '@arx-ai/arx-host-apiproxy/api'
 import type { ClientRequest } from '@arx-ai/arx-host-apiproxy/api'
@@ -173,90 +172,67 @@ describe('native owned worker boundary with genuine authority and host frames', 
     if (released === undefined || released === null) throw new Error('released native lease not captured')
     return released
   }
-  /**
-   * Hold the session's next append and send it under `capability`, as a write in a flush barrier that another request
-   * opened, and run one request whose flush of the session is known to wait on that barrier before it is released.
-   * It assumes that the request's flush starts before the session's 200 ms write-batch timer fires. With `refusals`
-   * above one, the request's next flushes also carry `capability`, as when each joins a barrier of a further request.
-   */
-  async function sharedFlush(capability: string, request: Request, beforeRelease = () => {}, refusals = 1) {
-    const history = worker.ownedWorkerHistory, sessions = worker.sessions
-    const appendBatch = history.appendBatch.bind(history), flushSession = sessions.flush.bind(sessions)
-    const scope = { userId: history.config.userId, projectId: history.config.projectId,
-      workspaceId: history.config.workspaceId } as OwnerScope
-    const marker = new AsyncLocalStorage<true>()
-    let sent = 0, arrive!: () => void, joined!: () => void, release!: () => void
-    const reached = new Promise<void>((resolve) => { arrive = resolve })
-    const joining = new Promise<void>((resolve) => { joined = resolve })
-    const resumed = new Promise<void>((resolve) => { release = resolve })
-    history.appendBatch = async (meta, events, materialized) => {
-      if (sent++ >= refusals) return appendBatch(meta, events, materialized)
-      arrive()
-      await resumed
-      return history.runBound(capability, scope, () => appendBatch(meta, events, materialized))
-    }
-    sessions.flush = async (session) => {
-      if (marker.getStore() === true && session.id === sessionId) joined()
-      return flushSession(session)
-    }
-    try {
-      const response = marker.run(true, () => boundary.fetch(request))
-      await reached
-      await joining
-      beforeRelease()
-      release()
-      return await response
-    } finally {
-      history.appendBatch = appendBatch
-      sessions.flush = flushSession
-    }
+  const ownScope = (): OwnerScope => {
+    const { userId, projectId, workspaceId } = worker.ownedWorkerHistory.config
+    return { userId, projectId, workspaceId } as OwnerScope
   }
 
-  it('flushes again under its own lease when control refused a write under another request\'s released lease', async () => {
-    const retried = vi.spyOn(worker.ownedWorkerHistory, 'refusedAnotherLease')
-    const response = await sharedFlush(await releasedCapability(),
-      post('session.rename', { sessionId, title: 'Renamed after a refused shared write' }))
-    expect(response.status).toBe(200)
-    // The request saw the refusal of the other lease; a write-batch timer that fired first would bypass the retry.
-    expect(retried.mock.results.some(result => result.value === true)).toBe(true)
-    retried.mockRestore()
-    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after a refused shared write')
+  it('sends a shared write again under a live lease when the leases that ended before it are refused', async () => {
+    const history = worker.ownedWorkerHistory
+    const opener = await releasedCapability(), later = await releasedCapability()
+    // The worker was not told that the lease of `later` has ended, as after a page that left.
+    history.bind(later, ownScope())
+    // The write belongs to a flush barrier that the opener's request started and that this request joins.
+    const appendBatch = history.appendBatch.bind(history)
+    const append = vi.spyOn(history, 'appendBatch').mockImplementationOnce((...args) =>
+      history.runBound(opener, ownScope(), () => { history.bind(later, ownScope()); return appendBatch(...args) }))
+    const broker = vi.spyOn(harness.ctx.isolatedProjectRuntime, 'broker')
+    try {
+      const response = await boundary.fetch(post('session.rename', { sessionId, title: 'Renamed after refused shared writes' }))
+      expect(response.status).toBe(200)
+      const answers = await Promise.all(broker.mock.results.map(result => result.value as Promise<Response>))
+      expect(answers.map(({ status }) => status).filter(status => status !== 200)).toEqual([401, 401])
+    } finally { append.mockRestore(); broker.mockRestore() }
+    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after refused shared writes')
   })
 
-  it('keeps flushing while each shared write is refused under a further request\'s released lease', async () => {
-    const retried = vi.spyOn(worker.ownedWorkerHistory, 'refusedAnotherLease')
+  it('keeps a live lease for shared work after control refused one session under it', async () => {
+    const history = worker.ownedWorkerHistory
+    const opener = await releasedCapability()
+    const appendBatch = history.appendBatch.bind(history)
+    const append = vi.spyOn(history, 'appendBatch').mockImplementationOnce(async (...args) => {
+      // A child session that the worker created itself is unknown to control.
+      await expect(history.readCreationHeader(SessionId(randomUUID()))).rejects.toThrow('refused')
+      await history.runBound(opener, ownScope(), () => appendBatch(...args))
+    })
+    const broker = vi.spyOn(harness.ctx.isolatedProjectRuntime, 'broker')
     try {
-      const response = await sharedFlush(await releasedCapability(),
-        post('session.rename', { sessionId, title: 'Renamed after three refused shared writes' }), () => {}, 3)
-      expect(response.status).toBe(200)
-      // More than one refusal reached the request; a write-batch timer that fired first would leave only later ones.
-      expect(retried.mock.results.filter(result => result.value === true).length).toBeGreaterThan(1)
-    } finally { retried.mockRestore() }
-    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after three refused shared writes')
+      expect((await boundary.fetch(post('session.rename', { sessionId, title: 'Renamed after a refused session' }))).status).toBe(200)
+      const answers = await Promise.all(broker.mock.results.map(result => result.value as Promise<Response>))
+      expect(answers.map(({ status }) => status).filter(status => status !== 200)).toEqual([403, 401])
+    } finally { append.mockRestore(); broker.mockRestore() }
+    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed after a refused session')
+  })
+
+  it('does not repeat a refused fork allocation, because each one is another session', async () => {
+    const history = worker.ownedWorkerHistory
+    const ended = await releasedCapability(), other = await releasedCapability()
+    history.bind(ended, ownScope())
+    const broker = vi.spyOn(harness.ctx.isolatedProjectRuntime, 'broker')
+    try {
+      await expect(history.runBound(other, ownScope(), () => history.allocateForkSessionId(sessionId, 1))).rejects.toThrow('refused')
+      expect(broker).toHaveBeenCalledTimes(1)
+    } finally { broker.mockRestore() }
   })
 
   it('fails a request when another request\'s refused session initialization cannot succeed in a later flush', async () => {
     const history = worker.ownedWorkerHistory
-    const scope = { userId: history.config.userId, projectId: history.config.projectId,
-      workspaceId: history.config.workspaceId } as OwnerScope
     const released = await releasedCapability()
     // The session's first storage read carries the released capability, and the session keeps that one refusal.
-    await history.runBound(released, scope, async () => {
+    await history.runBound(released, ownScope(), async () => {
       worker.sessions.create(SessionId(randomUUID()), { meta: { cwd: volumePath } })
     })
     await expect(boundary.fetch(post('host.describe'))).rejects.toThrow('worker history operation refused')
-  })
-
-  it('does not flush again for a request whose operation was cancelled while the shared write was refused', async () => {
-    const cancelled = new AbortController()
-    const request = new Request(post('session.rename', { sessionId, title: 'Renamed by a cancelled operation' }),
-      { signal: cancelled.signal })
-    // Another request's capability is refused, so flushing again would succeed; only the cancellation prevents it.
-    await expect(sharedFlush(await releasedCapability(), request, () => { cancelled.abort() }))
-      .rejects.toThrow('worker history operation refused')
-    // The refused batch stays queued; the next live request writes it.
-    expect((await boundary.fetch(post('host.describe'))).status).toBe(200)
-    expect((await harness.ctx.sessionPersistence.readRaw(sessionId))?.content).toContain('Renamed by a cancelled operation')
   })
 
   it('lets the next flush write a batch whose committed append control refused, without writing it twice', async () => {

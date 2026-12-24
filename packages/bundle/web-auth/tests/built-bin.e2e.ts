@@ -47,9 +47,11 @@ async function start() {
 describe.skipIf(process.platform === 'win32')('arx-web-auth-worker process', () => {
   it('serves its assignment on the inherited socket and exits cleanly on SIGTERM', async () => {
     const worker = await start()
-    expect((await worker.assign(assignment(peer))).status).toBe(204)
+    const life = await worker.assign(assignment(peer))
+    expect(life.status).toBe(200)
     expect((await worker.assign(assignment(peer))).status).toBe(409)
     worker.child.kill('SIGTERM')
+    await expect(life.text()).rejects.toThrow()
     expect(await worker.exited).toEqual([0, null])
     expect(await worker.stderr).toBe('')
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)

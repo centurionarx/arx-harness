@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { Context } from '@arx-ai/cordis'
+import type {} from '@arx-ai/arx-agent'
 import type {} from '@arx-ai/arx-agent-default-model'
 import type { TypertGatewayService } from '@arx-ai/arx-api-gateway'
 import { boot, healProfilesModuleFallback, initProfile, loadProfile, resolveProfileDir } from '@arx-ai/arx-app-boot'
@@ -28,6 +29,13 @@ import type { OwnerScope } from '@arx-ai/arx-web-identity'
 export const WORKER_NAME = 'arx-web-auth-worker'
 /** Path that receives the one assignment; the supervisor never forwards a control request to it. */
 export const WORKER_ASSIGNMENT_PATH = '/_arx/assign'
+/** Path that answers 204 when no agent of the worker is busy, and 409 otherwise. */
+export const WORKER_IDLE_PATH = '/_arx/idle'
+/**
+ * Path prefix, followed by an operation id: answers 204 once the request of that operation has ended in this process,
+ * and refuses the id from then on. The caller closes that request first.
+ */
+export const WORKER_SETTLED_PATH = '/_arx/settled/'
 /** Relay path prefix for model requests, followed by the encoded provider route and the provider's own path. */
 export const MODEL_RELAY_PATH = '/_arx/model/'
 /** Environment variable that carries the relay token to the model adapter inside this process. */
@@ -105,7 +113,7 @@ async function forwardTo(path: string): Promise<TcpServer> {
 }
 
 /** Boot the worker composition for `assignment`; the current directory is the assigned workspace volume. */
-async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHandler; dispose(): Promise<void> }> {
+async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHandler; idle(): boolean; dispose(): Promise<void> }> {
   // The default home belongs to a person, and this program replaces a profile in the home it uses.
   if (!process.env.ARX_HOME) throw new Error('ARX_HOME must name a directory of this worker alone')
   const forwarder = await forwardTo(assignment.relaySocket)
@@ -147,6 +155,7 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
       } })
     })
     // The registry lists stored sessions when it mounts, so it follows the capability.
+    const { agents } = ctx
     ctx.ownedWorkerHistory.bind(assignment.capability, { userId, projectId, workspaceId } as OwnerScope)
     await ctx.loader.create({ name: '@arx-ai/arx-workspace' })
     await ctx.loader.await()
@@ -155,7 +164,7 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
     const gateway = ctx.typertGateway as TypertGatewayService
     const carrier = toOwnedWorkerFetch(ctx, { cwd: process.cwd(),
       defaultModelSelection: () => agentDefaultModel.currentSelection() }, gateway.dispatchRpc.bind(gateway))
-    return { carrier, dispose }
+    return { carrier, idle: () => agents.list().every(agent => agent.status === 'idle'), dispose }
   } catch (error) {
     // The boot error is the cause; each disposal error is already on stderr.
     await Promise.allSettled([dispose()])
@@ -174,13 +183,16 @@ async function start(assignment: WorkerAssignment): Promise<{ carrier: FetchHand
  */
 export function serveWorker(server: Server, failed: (error: unknown) => void): Worker {
   let running: ReturnType<typeof start> | undefined
-  let carrier: FetchHandler | undefined
+  let serving: Awaited<ReturnType<typeof start>> | undefined
+  const requests = new Map<string, Promise<void>>()
+  const settled = new Set<string>()
   const assign = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     if (running !== undefined) { response.writeHead(409).end(); return }
     running = json(request).then(body => start(workerAssignmentSchema.parse(body)))
     try {
-      carrier = (await running).carrier
-      response.writeHead(204).end()
+      serving = await running
+      // The response stays open for the life of the process, so its end tells the supervisor that the process ended.
+      response.writeHead(200).flushHeaders()
     } catch (error) {
       // The cause can name operator configuration, so only this process reports it.
       finished(response, () => { failed(error) })
@@ -189,12 +201,22 @@ export function serveWorker(server: Server, failed: (error: unknown) => void): W
   }
   server.on('request', (request: IncomingMessage, response: ServerResponse) => {
     if (request.url === WORKER_ASSIGNMENT_PATH) { void assign(request, response); return }
-    if (carrier === undefined) { response.writeHead(503).end(); return }
-    bridge(request, response, carrier).catch((error: unknown) => {
+    if (serving === undefined) { response.writeHead(503).end(); return }
+    if (request.url === WORKER_IDLE_PATH) { response.writeHead(serving.idle() ? 204 : 409).end(); return }
+    if (request.url?.startsWith(WORKER_SETTLED_PATH) === true) {
+      const target = request.url.slice(WORKER_SETTLED_PATH.length)
+      // The closed request can still be unread in its own connection.
+      settled.add(target)
+      void Promise.resolve(requests.get(target)).then(() => { response.writeHead(204).end() })
+      return
+    }
+    const id = String(request.headers['x-arx-operation-id'])
+    if (settled.has(id)) { response.writeHead(403).end(); return }
+    requests.set(id, bridge(request, response, serving.carrier).catch((error: unknown) => {
       // The message can quote user content, so only the class is reported.
       process.stderr.write(`${WORKER_NAME}: request failed: ${(error as Error).name}\n`)
       response.destroy()
-    })
+    }).finally(() => { requests.delete(id) }))
   })
   return {
     async close() {

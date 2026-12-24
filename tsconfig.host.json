@@ -15,6 +15,7 @@
   "include": [
     "examples/owned-project-storage/scenario.ts",
     "examples/owned-project-storage/benchmark*.ts",
+    "examples/web-auth-supervisor/*.ts",
     "apps/web/tests/project-workspace.e2e.ts",
     "apps/web/tests/repository-inspection.e2e.ts",
     "examples/repository-inspection/github-fetch-fixture.ts",

@@ -30,6 +30,9 @@
       "path": "../../context/session-reference"
     },
     {
+      "path": "../../core/agent"
+    },
+    {
       "path": "../../core/agent-default-model"
     },
     {
@@ -40,6 +43,9 @@
     },
     {
       "path": "../../host/isolated-project-runtime"
+    },
+    {
+      "path": "../../identity/project-storage"
     },
     {
       "path": "../../identity/web-identity"

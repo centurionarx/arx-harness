@@ -2,13 +2,13 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
-import type { IncomingHttpHeaders, Server } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, Server } from 'node:http'
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { serveWorker, WORKER_ASSIGNMENT_PATH } from '../src/index.ts'
+import { serveWorker, WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH, WORKER_SETTLED_PATH } from '../src/index.ts'
 import type { Worker, WorkerAssignment } from '../src/index.ts'
 import { assignment, relay } from './relay.ts'
 
@@ -50,6 +50,10 @@ async function worker(name = 'worker.sock') {
   const post = (path: string, body: unknown, headers: IncomingHttpHeaders = {}) =>
     new Promise<{ status: number; headers: IncomingHttpHeaders; body: string }>((resolve, reject) => {
       const request = httpRequest({ socketPath, path, method: 'POST', headers: { 'content-type': 'application/json', ...headers } }, (response) => {
+        // An accepted assignment stays open for the life of the worker.
+        if (path === WORKER_ASSIGNMENT_PATH && response.statusCode === 200) {
+          response.on('error', () => {}).resume(); resolve({ status: 200, headers: response.headers, body: '' }); return
+        }
         text(response).then((value) => { resolve({ status: response.statusCode!, headers: response.headers, body: value }) }, reject)
       })
       request.on('error', reject)
@@ -71,7 +75,12 @@ describe('isolated web-auth worker', () => {
     await writeFile(join(root, 'home', 'settings.yaml'), JSON.stringify({ 'llm-pi-ai': { providers: { 'company/model': {
       api: 'openai-completions', baseURL: 'http://127.0.0.1:9', models: [{ id: 'small', contextWindow: 65536, maxTokens: 1024 }] } } } }))
     expect((await served.call(own, 'session.models', { sessionId: peer.sessionId })).status).toBe(503)
-    expect((await served.post(WORKER_ASSIGNMENT_PATH, own)).status).toBe(204)
+    const idle = async () => (await served.post(WORKER_IDLE_PATH, '')).status
+    expect(await idle()).toBe(503)
+    expect((await served.post(WORKER_ASSIGNMENT_PATH, own)).status).toBe(200)
+    expect(await idle()).toBe(204)
+    const model = Promise.withResolvers<undefined>()
+    peer.faults.model = model.promise
     expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer, { userId: 'user-2' }))).status).toBe(409)
     expect((await served.call(own, 'session.list', {}, 'user-2')).status).toBe(403)
 
@@ -79,9 +88,12 @@ describe('isolated web-auth worker', () => {
       .toMatchObject({ result: { ok: true, value: { sessionId: peer.sessionId } } })
     expect(JSON.parse((await served.call(own, 'session.prompt', { sessionId: peer.sessionId, mode: 'queue',
       content: [{ type: 'text', text: 'hello' }] })).body)).toMatchObject({ result: { ok: true } })
+    expect(await idle()).toBe(409)
+    model.resolve(undefined)
     await vi.waitFor(async () => {
       expect((await served.call(own, 'session.models', { sessionId: peer.sessionId })).headers['x-arx-quiescent']).toBe('true')
       expect(peer.events.map(event => event.type)).toContain('turn/end')
+      expect(await idle()).toBe(204)
     }, { timeout: 15_000 })
 
     const turn = peer.models.find(model => model.body.tools !== undefined)!
@@ -98,22 +110,15 @@ describe('isolated web-auth worker', () => {
         "get_goal",
         "glob",
         "grep",
-        "interrupt_agent",
         "job_kill",
         "job_list",
         "job_output",
-        "list_agents",
-        "ralph",
         "read",
         "read_image",
-        "send_message",
         "skill",
         "str_replace_editor",
-        "subagent",
-        "subagent_fork",
         "todo_write",
         "update_goal",
-        "workflow",
         "write",
       ]
     `)
@@ -142,7 +147,7 @@ describe('isolated web-auth worker', () => {
     const other = join(root, 'home', 'profiles', 'other')
     await mkdir(other, { recursive: true })
     const peer = await openRelay(), served = await worker()
-    expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer))).status).toBe(204)
+    expect((await served.post(WORKER_ASSIGNMENT_PATH, assignment(peer))).status).toBe(200)
     await access(other)
     vi.stubEnv('ARX_HOME', '')
     const homeless = await worker('second.sock')
@@ -158,6 +163,29 @@ describe('isolated web-auth worker', () => {
     await vi.waitFor(async () => { expect((await served.post(WORKER_ASSIGNMENT_PATH, {})).status).toBe(409) })
     request.destroy()
     await vi.waitFor(() => { expect(served.failed).toHaveBeenCalledTimes(1) })
+  })
+
+  it('confirms that a closed request has ended, and refuses the operation afterwards', async () => {
+    const peer = await openRelay(), served = await worker(), own = assignment(peer)
+    await served.post(WORKER_ASSIGNMENT_PATH, own)
+    const call = (id: string, path: string) => {
+      const request = httpRequest({ socketPath: join(root, 'worker.sock'), path, headers: { accept: 'text/event-stream',
+        'x-arx-operation-id': id, 'x-arx-user-id': own.userId, 'x-arx-project-id': own.projectId, 'x-arx-workspace-id': own.workspaceId,
+        'x-arx-worker-capability': own.capability } })
+      request.on('error', () => { /* The test destroys this request. */ })
+      const response = once(request, 'response') as Promise<[IncomingMessage]>
+      request.end()
+      return { request, status: async () => (await response)[0].resume().statusCode }
+    }
+    const stream = call('stream', '/api/events.host')
+    expect(await stream.status()).toBe(200)
+    const settled = call('probe', WORKER_SETTLED_PATH + 'stream').status()
+    const early = await Promise.race([settled, new Promise((resolve) => { setTimeout(resolve, 50, 'waiting') })])
+    expect(early).toBe('waiting')
+    stream.request.destroy()
+    expect(await settled).toBe(204)
+    expect(await call('stream', '/api/events.host').status()).toBe(403)
+    expect(await call('probe', WORKER_SETTLED_PATH + 'unknown').status()).toBe(204)
   })
 
   it('rejects its stop when control refuses the last history writes', async () => {
@@ -179,7 +207,7 @@ describe('isolated web-auth worker', () => {
   it('drops a request whose handling fails, logs only the error class and keeps serving', async () => {
     const peer = await openRelay(), served = await worker(), own = assignment(peer)
     const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
-    expect((await served.post(WORKER_ASSIGNMENT_PATH, own)).status).toBe(204)
+    expect((await served.post(WORKER_ASSIGNMENT_PATH, own)).status).toBe(200)
     await expect(served.post('/api/session.list', 'private text', { 'x-arx-user-id': own.userId })).rejects.toThrow('socket hang up')
     expect(log).toHaveBeenCalledWith('arx-web-auth-worker: request failed: SyntaxError\n')
     expect((await served.call(own, 'session.list', {})).status).toBe(200)

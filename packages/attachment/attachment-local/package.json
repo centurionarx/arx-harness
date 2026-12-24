@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-attachment-local",
   "description": "Private content-addressed ARX_HOME attachment storage",
-  "version": "1.0.165",
+  "version": "1.0.166",
   "publishConfig": {
     "access": "public"
   },

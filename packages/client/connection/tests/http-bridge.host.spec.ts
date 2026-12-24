@@ -35,6 +35,25 @@ describe('HTTP bridge abort', () => {
     expect(destroyed).toHaveLength(1)
   })
 
+  it('reads the rest of a response whose client has left, and ends', async () => {
+    const written: unknown[] = []
+    let read = 0
+    // A destroyed response accepts no data and emits neither `drain` nor `close` again.
+    const events = new EventEmitter()
+    const response = Object.assign(events, {
+      destroyed: false, writableEnded: false,
+      writeHead() { return this },
+      write(chunk: unknown) { written.push(chunk); this.destroyed = true; queueMicrotask(() => { events.emit('close') }); return false },
+      end() { return this },
+    }) as unknown as ServerResponse
+    await bridge(Object.assign(Readable.from([]), { url: '/', method: 'GET', headers: {} }) as unknown as IncomingMessage, response, {
+      fetch: () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+        pull(controller) { if (read === 3) controller.close(); else { read += 1; controller.enqueue(new Uint8Array(1)) } },
+      }))),
+    }, 1000)
+    expect([read, written.length]).toEqual([3, 1])
+  })
+
   it('aborts a pending native picker request when the browser disconnects', async () => {
     const body = JSON.stringify({
       type: 'client-request', rpcId: 'picker-1', method: 'host.pickDirectory', payload: {},

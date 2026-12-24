@@ -1,6 +1,6 @@
 {
   "name": "@arx-ai/arx-root",
-  "version": "1.0.165",
+  "version": "1.0.166",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -155,6 +155,7 @@
     "test:auth:browser:project": "tsx examples/web-identity/tests/native-project-browser-gate.host.ts",
     "test:auth:browser:history": "tsx examples/web-identity/tests/native-history-after-restart.host.ts",
     "test:auth:storage:snapshot": "tsx examples/owned-project-storage/snapshot.ts",
+    "test:auth:supervisor:snapshot": "tsx examples/web-auth-supervisor/snapshot.ts",
     "test:auth:benchmark:native": "tsx examples/owned-project-storage/benchmark-native.ts",
     "test:auth:benchmark:micro": "tsx examples/owned-project-storage/benchmark.ts",
     "test:auth:benchmark:micro:worker": "tsx examples/owned-project-storage/benchmark-worker.ts"
