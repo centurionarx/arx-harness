@@ -1,6 +1,6 @@
 /** The control composition in process, on real loopback servers. Workers and the supervisor are not under test here. */
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { createServer } from 'node:net'
@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@arx-ai/cordis'
-import { controlConfigSchema, initializeControl, startControl } from '../src/control.ts'
+import { assertPages, controlConfigSchema, initializeControl, startControl } from '../src/control.ts'
 import type { ControlConfig } from '../src/control.ts'
 
 const FIRST = 'first-password-1234', SECOND = 'second-password-1234', USER = 'arx.example', ADMIN = 'admin.arx.example'
@@ -66,6 +66,13 @@ describe.skipIf(process.platform === 'win32')('control', () => {
     expect(controlConfigSchema.parse(config)).toEqual(config)
   })
 
+  it('refuses an installation without the built pages and names the file', async () => {
+    const index = join(root, 'index.html')
+    await expect(assertPages(index)).rejects.toThrow(`the pages are missing: ${index}`)
+    await writeFile(index, '')
+    await expect(assertPages(index)).resolves.toBeUndefined()
+  })
+
   it('refuses a normal start without the journal of an initialized deployment', async () => {
     await expect(start()).rejects.toThrow('Current identity authority required')
   }, 60_000)
@@ -109,10 +116,12 @@ describe.skipIf(process.platform === 'win32')('control', () => {
     expect((await call(user.port, USER, '/api/host.describe', describeHost, maria.session)).json).toMatchObject({ result: { ok: true } })
     expect((await call(user.port, USER, '/api/host.describe', { ...describeHost, payload: { filler: 'x'.repeat(config.maxRequestBytes) } }, maria.session)).status).toBe(413)
 
-    // An error line has the class of an error object and never its message.
+    // An error line has the class of an object and never its content.
     const output = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     running?.logger('part').error('operation %s failed', 'o1', new TypeError('secret-value'))
-    expect(output.mock.calls).toEqual([['arx-web-auth-control: error in part: operation o1 failed TypeError\n']])
+    running?.logger('part').error('response', { cause: new TypeError('secret-value') }, null)
+    expect(output.mock.calls).toEqual([['arx-web-auth-control: error in part: operation o1 failed TypeError\n'],
+      ['arx-web-auth-control: error in part: response [object Object] null\n']])
     output.mockRestore()
 
     // Only the history server knows the route of the supervisor.

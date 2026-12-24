@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { workspaceVolumeName } from '@arx-ai/arx-project-storage'
 import type { OwnerScope } from '@arx-ai/arx-web-identity'
 import { leavesNoWork } from '@arx-ai/arx-isolated-project-runtime'
-import { WORKER_CAPABILITY_HEADER } from '@arx-ai/arx-isolated-project-runtime/broker-contract'
+import { NOT_STARTED_HEADER, WORKER_CAPABILITY_HEADER } from '@arx-ai/arx-isolated-project-runtime/broker-contract'
 import { WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH, WORKER_SETTLED_PATH, workerAssignmentSchema } from './index.ts'
 import type { WorkerAssignment } from './index.ts'
 import { createRelay, modelRelaySchema } from './relay.ts'
@@ -354,6 +354,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
         }
       }
     } catch (error) {
+      if (operation.worker === undefined) outgoing.setHeader(NOT_STARTED_HEADER, 'true')
       // A cancelled or abandoned request did not fail.
       throw signal.aborted ? new Refusal(503) : error
     } finally {

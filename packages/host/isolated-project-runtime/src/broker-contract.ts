@@ -41,3 +41,5 @@ export type WorkerBrokerRequest = z.infer<typeof workerBrokerRequestSchema>
 export const WORKER_BROKER_PATH = '/_arx/worker-history'
 /** Capability remains confined to trusted supervisor/control traffic. */
 export const WORKER_CAPABILITY_HEADER = 'x-arx-worker-capability'
+/** Response header with which the supervisor states that no worker received the request; its operation needs no cancellation. */
+export const NOT_STARTED_HEADER = 'x-arx-not-started'

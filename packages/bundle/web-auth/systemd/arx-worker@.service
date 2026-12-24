@@ -10,7 +10,7 @@ CollectMode=inactive-or-failed
 # A copy of node with mode 0711. The kernel hides the memory and environment of a process whose program file its user
 # cannot read, so commands of the same user cannot take the relay token from the worker.
 # A readable copy would lose this protection without a sign, so the worker does not start with one.
-ExecStartPre=/bin/sh -c '! test -r /opt/arx/node/libexec/worker-node'
+ExecStartPre=/bin/sh -c 'if test -r /opt/arx/node/libexec/worker-node; then echo "/opt/arx/node/libexec/worker-node must not be readable: set its mode to 0711" >&2; exit 1; fi'
 ExecStart=/opt/arx/node/libexec/worker-node /opt/arx/current/node_modules/@arx-ai/arx-web-auth/lib/bin.js
 Slice=arxworkers.slice
 DynamicUser=yes

@@ -270,7 +270,8 @@ describe('cancellation receipts', () => {
     }
     const first = await read()
     expect(await f.cancel(first.id)).toEqual(receipt(first.id))
-    expect((await first.response).status).toBe(503)
+    const ended = await first.response
+    expect([ended.status, ended.headers.get('x-arx-not-started')]).toEqual([503, null])
     expect(f.log).toEqual(['stop all', 'start ' + f.volume('a')])
     f.script.settledAnswer = answer
     const second = await read()
@@ -518,7 +519,9 @@ describe('worker life', () => {
     const f = await setup({ maxWorkers: 1, startTimeoutMs: 100 })
     await (await f.send('/api/session.prompt', { workspace: 'a' }).response).text()
     f.script.idleAnswer = false
-    expect((await f.send('/api/session.history', { workspace: 'b' }).response).status).toBe(503)
+    const refused = await f.send('/api/session.history', { workspace: 'b' }).response
+    // Control needs no confirmation for a request that no worker received.
+    expect([refused.status, refused.headers.get('x-arx-not-started')]).toEqual([503, 'true'])
     expect(f.worker('a')).toBeDefined()
   })
 

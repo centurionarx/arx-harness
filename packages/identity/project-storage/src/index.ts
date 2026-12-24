@@ -503,6 +503,20 @@ export class ProjectStorage extends Service {
   }
 
   /**
+   * Remove the index row of a registered session that no worker received, so that listings do not show it. The caller
+   * must know that no worker can have created the session. The ownership record stays, because deleting it would stop
+   * every running operation of the user. This also works after the authority was revoked.
+   * @param authority - Authority that registered the session.
+   * @param id - Registered session. One with events, or of another user, stays unchanged.
+   */
+  async discard(authority: RequestAuthority, id: SessionId): Promise<void> {
+    await this.exclusive(id, () => {
+      this.database().prepare('DELETE FROM history WHERE session=? AND user=? AND next_seq=0').run(id, authority.principal.userId)
+      return Promise.resolve()
+    })
+  }
+
+  /**
    * Read committed creation metadata without materializing or inspecting a log.
    * @param authority - Current issued USER authority.
    * @param id - Already registered owned session.

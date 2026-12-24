@@ -419,6 +419,15 @@ async provision(authority: RequestAuthority, workspaceId: WorkspaceId, signal?: 
 async register(authority: RequestAuthority, workspaceId: WorkspaceId, header: SessionHeader, signal?: AbortSignal): Promise<SessionHeader>
 
 /**
+ * Remove the index row of a registered session that no worker received, so that listings do not show it. The caller
+ * must know that no worker can have created the session. The ownership record stays, because deleting it would stop
+ * every running operation of the user. This also works after the authority was revoked.
+ * @param authority - Authority that registered the session.
+ * @param id - Registered session. One with events, or of another user, stays unchanged.
+ */
+async discard(authority: RequestAuthority, id: SessionId): Promise<void>
+
+/**
  * Read committed creation metadata without materializing or inspecting a log.
  * @param authority - Current issued USER authority.
  * @param id - Already registered owned session.

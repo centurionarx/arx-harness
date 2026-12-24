@@ -3,7 +3,7 @@
  * the administrator, and the private history server for the supervisor.
  * @module @arx-ai/arx-web-auth/control
  */
-import { mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { format } from 'node:util'
@@ -98,8 +98,27 @@ function composition(config: ControlConfig, secrets: string, initialize: boolean
     historyServer: server(config.historyPort, 'local'),
     adminServer: server(config.admin.port, 'authenticated'), adminApi: api('admin'), adminConnection: connection('admin'),
     userServer: server(config.user.port, 'authenticated'), userApi: api('user'), userConnection: connection('user'),
-    frontend: { distIndex: join(dirname(createRequire(import.meta.url).resolve('@arx-ai/arx-web-frontend/package.json')), 'dist', 'index.html') },
+    frontend: { distIndex: pagesIndex() },
   }
+}
+
+/** Start page of the installed Web frontend. */
+function pagesIndex(): string {
+  return join(dirname(createRequire(import.meta.url).resolve('@arx-ai/arx-web-frontend/package.json')), 'dist', 'index.html')
+}
+
+/**
+ * Refuse an installation without the built pages, which would answer every page with 404. A source checkout has them
+ * only after a build, so {@link startControl} does not call this.
+ * @param index - Path of the start page.
+ */
+export async function assertPages(index = pagesIndex()): Promise<void> {
+  try { await access(index) } catch (error) { throw new Error(`the pages are missing: ${index}`, { cause: error }) }
+}
+
+/** An object can carry a credential or a response, so a line on stderr names only its class. */
+function withoutContent(value: unknown): unknown {
+  return value instanceof Error ? value.name : typeof value === 'object' && value !== null ? Object.prototype.toString.call(value) : value
 }
 
 declare module '@arx-ai/cordis' {
@@ -125,9 +144,9 @@ export async function startControl(config: ControlConfig, secrets: string, optio
   const ctx = await boot(CONTROL_NAME, file, [], (host) => {
     host.provide('webAuthControl', composition(config, secrets, options.initialize ?? false))
     // Set directly, because `exporter()` binds it to the root fiber and it would miss the errors of disposal. Level 0 is
-    // errors. An error object can carry a credential or a response in its message, so only its class is written.
+    // errors.
     host.logger.exporters.set(-1, { levels: { default: 0 }, export: ({ name, args }) => {
-      process.stderr.write(`${CONTROL_NAME}: error in ${name}: ${format(...args.map((arg: unknown) => arg instanceof Error ? arg.name : arg))}\n`)
+      process.stderr.write(`${CONTROL_NAME}: error in ${name}: ${format(...args.map(withoutContent))}\n`)
     } })
   })
   await ctx.credentials.set(credentialRef(SUPERVISOR_CREDENTIAL), config.supervisor.credential)

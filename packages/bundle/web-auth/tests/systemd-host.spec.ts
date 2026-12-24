@@ -1,4 +1,5 @@
 /** The systemd host against a recording `systemctl` and plain files in place of the control groups, and its polkit rule. */
+import { spawnSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -57,6 +58,18 @@ describe.skipIf(process.platform === 'win32')('systemd worker host', () => {
     await writeFile(join(root, 'fail'), '')
     await expect(host().start(volume)).rejects.toThrow()
     await expect(host().stop(volume)).rejects.toThrow()
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('worker unit', () => {
+  it('names the reason when the user of the worker can read its program file', async () => {
+    const unit = await readFile(new URL('../systemd/arx-worker@.service', import.meta.url), 'utf8')
+    const program = join(root, 'worker-node')
+    const check = /^ExecStartPre=\/bin\/sh -c '(.*)'$/m.exec(unit)![1]!.replaceAll('\\"', '"').replaceAll('/opt/arx/node/libexec/worker-node', program)
+    expect(spawnSync('/bin/sh', ['-c', check], { encoding: 'utf8' })).toMatchObject({ status: 0, stderr: '' })
+    await writeFile(program, '')
+    expect(spawnSync('/bin/sh', ['-c', check], { encoding: 'utf8' }))
+      .toMatchObject({ status: 1, stderr: `${program} must not be readable: set its mode to 0711\n` })
   })
 })
 

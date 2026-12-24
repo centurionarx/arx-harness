@@ -5,7 +5,7 @@
  * @module @arx-ai/arx-web-auth/control-bin
  */
 import { readFile } from 'node:fs/promises'
-import { CONTROL_NAME, controlConfigSchema, initializeControl, startControl } from './control.ts'
+import { assertPages, CONTROL_NAME, controlConfigSchema, initializeControl, startControl } from './control.ts'
 import { readServiceConfig, runService } from './service.ts'
 
 const [configPath, passwordPath] = process.argv.slice(2)
@@ -13,6 +13,7 @@ const secrets = process.env.RUNTIME_DIRECTORY
 if (configPath === undefined || !secrets) throw new Error('usage: RUNTIME_DIRECTORY=<private directory> arx-web-auth-control <configuration> [<first password>]')
 const config = await readServiceConfig(configPath, controlConfigSchema)
 if (passwordPath === undefined) {
+  await assertPages()
   const ctx = await startControl(config, secrets)
   runService(CONTROL_NAME, () => ctx.fiber.dispose())
   // This process can no longer confirm the end of any work. The unhandled rejection ends it with 1, and the service
