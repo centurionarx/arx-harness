@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
+import { branchStamp, pullRequestStamp } from '../../.arx/integrations/graphify/stamp.mjs'
 import {
   countVisibleUnits,
   issueSnapshot,
   nextResolvingIssueStatus,
   parseReferences,
+  pullRequestErrors,
+  pullRequestSnapshot,
   retainIssueReferences,
   resolvingIssueStatusCommand,
   requiresPullRequestPolicy,
   validateBody,
+  validateGraphStamp,
   validateIssue,
   validatePullRequest,
 } from './policy.mjs'
@@ -421,26 +429,127 @@ test('allows missing Priority only when resolving Issues are also unprioritized'
   )
 })
 
-test('issue snapshots treat a missing number or a pull request as no Issue and keep other API failures fatal', async (t) => {
+function serveApi(t, responses) {
   const previousToken = process.env.GH_TOKEN
   process.env.GH_TOKEN = 'test-token'
   t.after(() => {
     if (previousToken === undefined) delete process.env.GH_TOKEN
     else process.env.GH_TOKEN = previousToken
   })
-  const responses = new Map([
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname, searchParams } = new URL(url)
+    const respond = responses.get(pathname.replace(/^\/repos\/[^/]+\/[^/]+/, ''))
+    assert(respond, `unexpected request ${url}`)
+    return respond(searchParams)
+  })
+}
+
+test('issue snapshots treat a missing number or a pull request as no Issue and keep other API failures fatal', async (t) => {
+  serveApi(t, new Map([
     ['/issues/744', () => new Response('{"message":"Not Found"}', { status: 404 })],
     ['/issues/20', () => Response.json({ number: 20, pull_request: {} })],
     ['/issues/9', () => new Response('unavailable', { status: 500 })],
-  ])
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    const path = new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, '')
-    const respond = responses.get(path)
-    assert(respond, `unexpected request ${url}`)
-    return respond()
-  })
+  ]))
 
   assert.equal(await issueSnapshot(744, null), null)
   assert.equal(await issueSnapshot(20, null), null)
   await assert.rejects(issueSnapshot(9, null), /GET \/repos\/.+\/issues\/9: 500/)
+})
+
+const blob = (digit) => digit.repeat(40)
+const changedCode = [{ filename: 'packages/a/src/index.ts', status: 'modified', sha: blob('1') }]
+const stampedPull = (overrides) => ({ isDraft: false, isStacked: false, authorType: 'User', body: '', files: changedCode, ...overrides })
+
+test('requires the Graphify stamp of the current head from a ready human PR that changes code', () => {
+  const stamp = pullRequestStamp(changedCode)
+  assert.match(validateGraphStamp(stampedPull())[0], /não tem o selo do Graphify deste head/)
+  assert.deepEqual(validateGraphStamp(stampedPull({ body: `Selo: ${stamp}` })), [])
+  const pushed = [{ ...changedCode[0], sha: blob('2') }]
+  assert.equal(validateGraphStamp(stampedPull({ body: `Selo: ${stamp}`, files: pushed })).length, 1)
+  for (const exempt of [
+    { isDraft: true },
+    { isStacked: true },
+    { authorType: 'Bot' },
+    { files: [{ filename: 'docs/testing.md', status: 'modified', sha: blob('1') }, { filename: 'package.json', status: 'modified', sha: blob('2') }] },
+  ]) {
+    assert.deepEqual(validateGraphStamp(stampedPull(exempt)), [])
+  }
+})
+
+test('the PR check reads every page of files and exempts a PR stacked on another branch', async (t) => {
+  const files = Array.from({ length: 101 }, (_, index) => ({ filename: `src/${index}.ts`, status: 'modified', sha: blob('1') }))
+  const pull = { body: '', draft: false, user: { type: 'User' }, labels: [], base: { ref: 'master', repo: { default_branch: 'master' } } }
+  serveApi(t, new Map([
+    ['/pulls/7', () => Response.json(pull)],
+    ['/pulls/7/files', (query) => Response.json(files.slice((query.get('page') - 1) * 100, query.get('page') * 100))],
+    ['/pulls/7/requested_reviewers', () => Response.json({ users: [], teams: [] })],
+    ['/pulls/7/reviews', () => Response.json([])],
+  ]))
+  const errorCount = async () => pullRequestErrors(await pullRequestSnapshot(7)).length
+
+  assert.equal(await errorCount(), 1)
+  pull.body = `Selo: ${pullRequestStamp(files.slice(0, 100))}`
+  assert.equal(await errorCount(), 1)
+  pull.body = `Selo: ${pullRequestStamp(files)}`
+  assert.equal(await errorCount(), 0)
+  pull.body = ''
+  pull.base.ref = 'claude/lower-layer'
+  assert.equal(await errorCount(), 0)
+})
+
+test('the branch stamp equals the stamp of the files GitHub lists and ignores what master changed', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'arx-graph-stamp-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const git = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout.trim()
+  }
+  const write = (path, text) => writeFileSync(join(root, path), text)
+  const commit = () => {
+    git('add', '--all')
+    git('commit', '--quiet', '--message', 'change')
+  }
+  const markMaster = () => git('update-ref', 'refs/remotes/origin/master', 'master')
+
+  git('init', '--quiet', '--initial-branch', 'master')
+  for (const path of ['edited.ts', 'deleted.py', 'moved.mjs', 'other.ts']) write(path, `original ${path}\n`)
+  commit()
+  markMaster()
+  git('checkout', '--quiet', '-b', 'topic')
+  assert.equal(branchStamp(root), null)
+
+  write('edited.ts', 'changed\n')
+  assert.throws(() => branchStamp(root), /uncommitted code: edited\.ts/)
+  write('added file.tsx', 'new\n')
+  write('notes.md', 'prose\n')
+  rmSync(join(root, 'deleted.py'))
+  renameSync(join(root, 'moved.mjs'), join(root, 'target.mjs'))
+  commit()
+  const sha = (path) => git('rev-parse', `HEAD:${path}`)
+  const listed = [
+    { filename: 'added file.tsx', status: 'added', sha: sha('added file.tsx') },
+    { filename: 'deleted.py', status: 'removed', sha: blob('9') },
+    { filename: 'edited.ts', status: 'modified', sha: sha('edited.ts') },
+    { filename: 'notes.md', status: 'added', sha: sha('notes.md') },
+    { filename: 'target.mjs', status: 'renamed', previous_filename: 'moved.mjs', sha: sha('target.mjs') },
+  ]
+  const stamp = branchStamp(root)
+  assert.equal(stamp, pullRequestStamp(listed))
+
+  git('checkout', '--quiet', 'master')
+  write('other.ts', 'moved on\n')
+  commit()
+  markMaster()
+  git('checkout', '--quiet', 'topic')
+  git('merge', '--quiet', '--no-edit', 'master')
+  assert.equal(branchStamp(root), stamp)
+
+  write('edited.ts', 'changed again\n')
+  commit()
+  assert.notEqual(branchStamp(root), stamp)
+
+  git('checkout', '--quiet', '--orphan', 'unrelated')
+  commit()
+  assert.throws(() => branchStamp(root), /shares no history with origin\/master in this clone/)
 })

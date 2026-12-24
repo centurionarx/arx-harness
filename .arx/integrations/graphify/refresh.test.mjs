@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { beginExtraction, bound, changedSince, renderIntegrations, timeoutScale } from './refresh.mjs';
+import { beginExtraction, bound, changedSince, describeStamp, renderIntegrations, timeoutScale } from './refresh.mjs';
 
 const entry = fileURLToPath(new URL('./refresh.mjs', import.meta.url));
 const root = resolve(dirname(entry), '../../..');
@@ -91,6 +91,10 @@ test('an invalid timeout scale fails before any Graphify subprocess and cannot r
   const stderr = launch(cwd, process.execPath, { ARX_GRAPHIFY_TIMEOUT_SCALE: 'slow' });
   assert.match(stderr, /Invalid ARX_GRAPHIFY_TIMEOUT_SCALE "slow"/);
   assert.doesNotMatch(stderr, /Graphify command failed/);
+});
+
+test('a clone that cannot be compared with origin/master gets a reason instead of a stamp', t => {
+  assert.match(describeStamp(temporary(t)), /^No Graphify stamp: git status failed: .*not a git repository/s);
 });
 
 test('missing repository prerequisites remove stale success and release lock', t => {

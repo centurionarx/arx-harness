@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
+import { pullRequestStamp } from '../../.arx/integrations/graphify/stamp.mjs'
+
 import config from './config.json' with { type: 'json' }
 
 const API_VERSION = '2026-03-10'
@@ -154,6 +156,23 @@ export function validateBody({
   return errors
 }
 
+const isAutomated = (authorType) => authorType === 'Bot' || authorType === 'App'
+
+/**
+ * Require the Graphify stamp of the current head in the body of a PR that changes code. A stacked PR, whose base is
+ * another PR's branch, is exempt until its base becomes the default branch: the refresh compares with that branch.
+ * @param {{isDraft: boolean, isStacked: boolean, authorType: string, body: string, files: Parameters<typeof pullRequestStamp>[0]}} input PR snapshot with every changed file.
+ * @returns {string[]} Validation errors.
+ */
+export function validateGraphStamp({ isDraft, isStacked, authorType, body, files }) {
+  if (isDraft || isStacked || isAutomated(authorType)) return []
+  const expected = pullRequestStamp(files)
+  if (expected === null || body.includes(expected)) return []
+  return [
+    'o PR muda código e o corpo não tem o selo do Graphify deste head: com o código commitado, rode node .arx/integrations/graphify/refresh.mjs e cole no corpo o selo que ele imprime',
+  ]
+}
+
 /**
  * Decide whether the human-review policy applies to a PR.
  * @param {{isDraft: boolean, authorType: string, reviewRequestCount: number, reviewCount: number}} input PR state.
@@ -165,8 +184,7 @@ export function requiresPullRequestPolicy({
   reviewRequestCount,
   reviewCount,
 }) {
-  const automated = authorType === 'Bot' || authorType === 'App'
-  return !isDraft && !automated && (reviewRequestCount > 0 || reviewCount > 0)
+  return !isDraft && !isAutomated(authorType) && (reviewRequestCount > 0 || reviewCount > 0)
 }
 
 /**
@@ -619,8 +637,25 @@ async function resolvingReferencesSnapshot(number, pull) {
   }
 }
 
-async function pullRequestSnapshot(number) {
-  const [pull, reviewRequests, reviews] = await Promise.all([
+async function pullRequestFiles(number) {
+  const files = []
+  for (let page = 1; ; page += 1) {
+    const batch = await api(
+      `/repos/${config.organization}/${config.repository}/pulls/${number}/files?per_page=100&page=${page}`,
+    )
+    files.push(...batch)
+    if (batch.length < 100) return files
+  }
+}
+
+/**
+ * Read a PR with everything the policy judges.
+ * @param {number} number PR number.
+ * @returns {Promise<Parameters<typeof validatePullRequest>[0] & Parameters<typeof validateGraphStamp>[0]>} Body, base, labels, review counts, changed files, and referenced Issues.
+ */
+export async function pullRequestSnapshot(number) {
+  const [files, pull, reviewRequests, reviews] = await Promise.all([
+    pullRequestFiles(number),
     api(`/repos/${config.organization}/${config.repository}/pulls/${number}`),
     api(`/repos/${config.organization}/${config.repository}/pulls/${number}/requested_reviewers`),
     api(`/repos/${config.organization}/${config.repository}/pulls/${number}/reviews?per_page=100`),
@@ -628,7 +663,10 @@ async function pullRequestSnapshot(number) {
   const resolving = await resolvingReferencesSnapshot(number, pull)
   return {
     ...resolving,
+    files,
+    body: pull.body ?? '',
     isDraft: pull.draft,
+    isStacked: pull.base.ref !== pull.base.repo.default_branch,
     authorType: pull.user?.type ?? 'User',
     reviewRequestCount: reviewRequests.users.length + reviewRequests.teams.length,
     reviewCount: reviews.length,
@@ -657,9 +695,18 @@ async function transitionResolvingIssues(pull, command) {
   }
 }
 
+/**
+ * List what a PR snapshot breaks in the policy.
+ * @param {Parameters<typeof validatePullRequest>[0] & Parameters<typeof validateGraphStamp>[0]} pull PR snapshot.
+ * @returns {string[]} Validation errors.
+ */
+export function pullRequestErrors(pull) {
+  return [...validateGraphStamp(pull), ...validatePullRequest(pull)]
+}
+
 async function runPullRequestCheck(event) {
   const pull = await pullRequestSnapshot(event.pull_request.number)
-  const errors = validatePullRequest(pull)
+  const errors = pullRequestErrors(pull)
   if (errors.length > 0) {
     for (const error of errors) process.stdout.write(`::error::${error}\n`)
     throw new Error(`a Issue policy não passou: ${errors.length} problema(s)`)
