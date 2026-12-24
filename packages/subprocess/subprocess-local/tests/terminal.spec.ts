@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { IDisposable, IPty } from 'node-pty'
-import { LocalTerminalHandle } from '@arx-ai/arx-subprocess-local/src/terminal.ts'
+import { deliverOutputBeforeEnd, LocalTerminalHandle } from '@arx-ai/arx-subprocess-local/src/terminal.ts'
 import type {
   ProcessIdentity,
   ProcessInspector,
@@ -89,6 +93,41 @@ function makeHandle(pty: FakePty, inspector: ProcessInspector, graceMs: number):
   // the win32 branches get their own platform-explicit tests below.
   return new LocalTerminalHandle(pty.asPty(), inspector, graceMs, 'linux')
 }
+
+describe('deliverOutputBeforeEnd', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'arx-terminal-end-'))
+  afterAll(() => { rmSync(directory, { recursive: true, force: true }) })
+
+  /** End a socket whose descriptor still holds `held`, and return the text that the socket delivers. */
+  async function delivered(held: string, readable = true): Promise<string> {
+    const file = join(directory, 'held-output')
+    writeFileSync(file, held)
+    const fd = openSync(file, readable ? 'r' : 'a')
+    try {
+      const socket = new Readable({ read: () => {} })
+      socket.setEncoding('utf8')
+      deliverOutputBeforeEnd({ fd, _socket: socket } as unknown as IPty)
+      socket.push('first ')
+      socket.push(null)
+      return (await socket.toArray() as string[]).join('')
+    } finally {
+      closeSync(fd)
+    }
+  }
+
+  it('delivers output still held by the descriptor, with characters split between reads', async () => {
+    const held = `x${'\u00e9'.repeat(5_000)}`
+    expect(await delivered(held)).toBe(`first ${held}`)
+  })
+
+  it('stops at its limit when the descriptor keeps returning output', async () => {
+    expect(await delivered('x'.repeat(100_000))).toBe(`first ${'x'.repeat(64 * 1024)}`)
+  })
+
+  it('ends normally when the descriptor cannot be read', async () => {
+    expect(await delivered('unreadable', false)).toBe('first ')
+  })
+})
 
 describe('LocalTerminalHandle', () => {
   it('force-kills descendants around the shell during synchronous host exit', () => {

@@ -264,7 +264,7 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     await expect.poll(async () => {
       const response = await fetch(`${scaffold.baseUrl}/api/session.list`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...scaffold.accessHeaders },
         body: JSON.stringify({
           type: 'client-request', rpcId: 'creator-draft-stage', method: 'session.list', payload: {},
         }),

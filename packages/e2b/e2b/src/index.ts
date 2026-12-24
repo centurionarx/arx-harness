@@ -137,7 +137,8 @@ export class E2BRuntime extends Service {
       try {
         sandbox = await this.ready
       } catch (_sandboxSetupFailure) {
-        // open() either acquired no sandbox or already made the POC's one rollback attempt.
+        // open() acquired no sandbox, made the POC's one rollback attempt, or left the deletion of a
+        // sandbox that arrives after the creation limit to run on its own.
         return
       }
       try {

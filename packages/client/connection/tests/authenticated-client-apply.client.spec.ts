@@ -71,7 +71,7 @@ describe('authenticated connection composition', () => {
       request(init?: RequestInit): Promise<Response> { return this.doFetch(new URL('https://user.fixture.test/api/example'), init) }
     }
     const send = vi.fn<RpcFetch>(async () => new Response(null))
-    const client = new Probe(send)
+    const client = new Probe(send, () => [])
     await client.request()
     await client.request({ method: 'HEAD' })
     expect(send.mock.calls.map(call => call[1])).toEqual([{}, { method: 'HEAD' }])

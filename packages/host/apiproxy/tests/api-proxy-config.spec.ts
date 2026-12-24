@@ -31,6 +31,7 @@ import type { HostFrame } from '../src/api/index.ts'
 import type { RpcRequest, RpcResponse } from '../src/api/rpc.ts'
 import { RpcId } from '../src/api/rpc.ts'
 import { AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE } from '@arx-ai/arx-agent-default-model'
+import { llmProvidersValueSchema } from '../src/api/llm.schema.ts'
 import { createApiProxy } from '../src/api-proxy.ts'
 
 const DEFAULTS = { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' }
@@ -874,6 +875,36 @@ describe('llm domain', () => {
       // interrogated on its behalf either.
       { provider: 'undeclared', displayName: 'Undeclared', settingsNs: '', settingsPath: [], active: true },
     ])
+  })
+
+  it('forwards why a stored route cannot be served, for a dormant route and for one still serving', async () => {
+    const ctx = await harness({ configurableProviders: false })
+    const reason = 'provider "acme" has an empty baseURL'
+    ctx.llm.registerConfigurableProviders([
+      {
+        provider: 'acme', displayName: 'acme', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'acme'],
+        declared: true, unserviceableReason: reason,
+      },
+      {
+        provider: 'kept', displayName: 'kept', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'kept'],
+        unserviceableReason: 'provider "kept" has an empty displayName',
+      },
+    ])
+    ctx.llm.registerAdapter(['kept'], new CatalogAdapter('kept', ['k-1']))
+    const api = createApiProxy(ctx, DEFAULTS)
+    const value = expectOk(await api.llm.providers(request({})))
+    expect(value.providers).toEqual([
+      {
+        provider: 'acme', displayName: 'acme', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'acme'],
+        active: false, declared: true, unserviceableReason: reason,
+      },
+      {
+        provider: 'kept', displayName: 'kept', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'kept'],
+        active: true, unserviceableReason: 'provider "kept" has an empty displayName',
+      },
+    ])
+    // The carrier parses responses through this schema, which drops unknown keys.
+    expect(llmProvidersValueSchema.parse(value)).toEqual(value)
   })
 
   it('serves the host-scoped catalog with per-provider failures contained', async () => {

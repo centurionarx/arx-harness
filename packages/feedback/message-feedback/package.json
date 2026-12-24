@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-message-feedback",
   "description": "Lifecycle-bound per-message rating and note sidecar for the arx Harness",
-  "version": "1.0.150",
+  "version": "1.0.170",
   "publishConfig": {
     "access": "public"
   },
@@ -60,7 +60,7 @@
   },
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/cordis-plugin-include": "workspace:^",

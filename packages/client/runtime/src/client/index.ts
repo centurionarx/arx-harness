@@ -153,12 +153,6 @@ declare module '@arx-ai/arx-client-ui-slots' {
 declare module '@arx-ai/cordis' {
   interface Events {
     /**
-     * A slot's definition or registration set changed.
-     * @mode emit
-     * @param key - the mutated SlotMap key.
-     */
-    'slots/changed'(key: string): void
-    /**
      * A connection generation was (re-)established. Wire-derived caches must
      * treat their state as stale and repull (commands directory; the queue
      * mirrors reset themselves through the session resync path).

@@ -24,6 +24,15 @@
       "path": "../code-runtime"
     },
     {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     },
     {

@@ -8,7 +8,7 @@ The session projection cache stores each unit's state as JSON and validates it o
 
 ## Decision
 
-`@arx-ai/arx-session-projection` exports two zod schemas for persisted state: `jsonValue`, which accepts a JSON value, and `plainRecord(value)`, which accepts a string-keyed record whose own values satisfy `value`. Both return the input reference instead of a copy, so every own key, `__proto__` included, survives. A plain object is one whose prototype is `Object.prototype` or null; numbers must be finite. `plainRecord` uses its value schema only to validate, so that schema must not transform or default.
+`@arx-ai/arx-session-projection` exports two zod schemas for persisted state: `jsonValue`, which accepts a JSON value, and `plainRecord(value)`, which accepts a string-keyed record whose own values satisfy `value`. Both return the input reference instead of a copy, so every own key, `__proto__` included, survives. A plain object is one whose prototype is `Object.prototype` or null; numbers must be finite. A refused value reports the path of the part that failed. `plainRecord` uses its value schema only to validate, so that schema must not transform or default.
 
 The cache row schema (`session-projection-cache/src/spec.ts`) validates `val` with `jsonValue`, and `session-stats` validates `pendingCalls` with `plainRecord`. Neither the domain version nor the unit's `stateVersion` changes: the accepted values are the same, and existing rows were already valid.
 

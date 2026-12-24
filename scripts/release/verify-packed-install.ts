@@ -33,16 +33,23 @@ import { packedIdentity } from './tarball.ts'
 
 /**
  * Environment for the installed artifact: no host Node hooks, no host harness
- * home, and no ambient npm user agent that would confuse npm.
+ * home, no ambient npm user agent that would confuse npm, and an npm cache inside
+ * the consumer directory. The host cache can hold a tarball that the registry no
+ * longer serves, which would hide a broken external release.
  * @param consumerRoot - the throwaway consumer directory.
+ * @param ambient - the environment to derive from; this process's by default.
  * @returns The child environment.
  */
-function consumerEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
-  const environment = { ...process.env }
+export function consumerEnvironment(consumerRoot: string, ambient: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  // npm reads its `npm_config_` variables in any letter case, so an ambient
+  // spelling of the cache setting is removed by its lowercase name.
+  const environment: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(ambient)
+    .filter(([name]) => name.toLowerCase() !== 'npm_config_cache'))
   delete environment.npm_config_user_agent
   delete environment.NPM_CONFIG_USER_AGENT
   delete environment.NODE_OPTIONS
   delete environment.NODE_PATH
+  environment.npm_config_cache = resolve(consumerRoot, '.npm-cache')
   environment.ARX_HOME = resolve(consumerRoot, '.arx')
   environment.ARX_AGENTS_HOME = resolve(consumerRoot, '.agents')
   environment.ARX_TELEMETRY_DISABLED = '1'

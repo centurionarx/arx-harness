@@ -587,6 +587,30 @@ describe('FileSystemSkillProvider', () => {
     })
   })
 
+  it.each(['errorResolvePaths', 'errorStatPaths'] as const)('uses the cwd as the project root when a .git probe fails (%s)', async (failure) => {
+    const home = await tempDir('skill-root-probe-failure')
+    const ancestor = await tempDir('skill-ancestor-project')
+    const project = join(ancestor, 'nested')
+    const cwd = join(project, 'app')
+    await mkdir(join(ancestor, '.git'), { recursive: true })
+    await mkdir(join(project, '.git'), { recursive: true })
+    await writeSkill(join(ancestor, '.agents/skills'), 'ancestor-skill', 'Ancestor skill')
+    await writeSkill(join(project, '.agents/skills'), 'project-skill', 'Project skill')
+    await writeSkill(join(cwd, '.agents/skills'), 'cwd-skill', 'Cwd skill')
+    await writeSkill(join(home, '.agents/skills'), 'user-skill', 'User skill')
+    const ctx = new Context()
+    await ctx.plugin(TestFileSystem)
+    const fs = ctx.fs as TestFileSystem
+    await ctx.plugin(SkillRegistry)
+    await ctx.plugin(SkillFileSystem, { arxHome: join(home, '.arx'), agentsHome: join(home, '.agents'), watch: false })
+
+    fs[failure].add(join(project, '.git'))
+    const snapshot = await ctx.skills.snapshot({ cwd })
+
+    expect(snapshot.skills.map(skill => skill.name)).toEqual(['cwd-skill', 'user-skill'])
+    expect(snapshot.complete).toBe(true)
+  })
+
   it('distinguishes transient filesystem entry failures from confirmed disappearance', async () => {
     const home = await tempDir('skill-transient-entry')
     const root = join(home, '.agents/skills')

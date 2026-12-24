@@ -21,42 +21,52 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Whether a value is JSON: a string, finite number, boolean, null, array of
- * JSON values, or plain object whose own enumerable string-keyed values are
- * JSON values. A cyclic value exceeds the call stack instead of failing.
+ * Find the first part of a value that is not JSON: a string, finite number,
+ * boolean, null, array of JSON values, or plain object whose own enumerable
+ * string-keyed values are JSON values. A cyclic value exceeds the call stack
+ * instead of failing.
  * @param value - the value to check.
- * @returns true when `value` is a JSON value.
+ * @returns the path of that part, empty for `value` itself, or `undefined` when `value` is JSON.
  */
-function isJsonValue(value: unknown): value is JsonValue {
-  switch (typeof value) {
-    case 'string':
-    case 'boolean':
-      return true
-    case 'number':
-      return Number.isFinite(value)
-    case 'object':
-      if (value === null) return true
-      if (Array.isArray(value)) return value.every(isJsonValue)
-      return isPlainRecord(value) && Object.values(value).every(isJsonValue)
-    default:
-      return false
+function nonJsonPath(value: unknown): (string | number)[] | undefined {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return undefined
+  if (typeof value === 'number') return Number.isFinite(value) ? undefined : []
+  if (!Array.isArray(value) && !isPlainRecord(value)) return []
+  for (const [key, member] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+    const path = nonJsonPath(member)
+    if (path !== undefined) return [key, ...path]
   }
+  return undefined
 }
 
-/** A JSON value schema that returns the parsed input unchanged, own `__proto__` keys included. */
-export const jsonValue: ZodType<JsonValue> = z.custom<JsonValue>(isJsonValue, { message: 'Expected a JSON value' })
+/**
+ * A JSON value schema that returns the parsed input unchanged, own `__proto__`
+ * keys included. Its issue carries the path of the first part that is not JSON.
+ */
+export const jsonValue: ZodType<JsonValue> = z.custom<JsonValue>().superRefine((value, ctx) => {
+  const path = nonJsonPath(value)
+  if (path !== undefined) ctx.addIssue({ code: 'custom', path, message: 'Expected a JSON value' })
+})
 
 /**
  * A string-keyed record schema that returns the parsed input unchanged, own
  * `__proto__` keys included. `value` only validates each entry and its output
  * is discarded: the matching input and output types reject a transform, and
- * the schema must not set a default either, which the types still accept.
+ * the schema must not set a default either, which the types still accept. An
+ * entry `value` refuses reports its own issues under the entry's key.
  * @param value - the schema every own enumerable value must satisfy.
  * @returns the record schema.
  */
 export function plainRecord<T>(value: ZodType<T, T>): ZodType<Record<string, T>> {
-  return z.custom<Record<string, T>>(
-    input => isPlainRecord(input) && Object.values(input).every(entry => value.safeParse(entry).success),
-    { message: 'Expected a record of valid values' },
-  )
+  return z.custom<Record<string, T>>().superRefine((input, ctx) => {
+    if (!isPlainRecord(input)) {
+      ctx.addIssue({ code: 'custom', message: 'Expected a record' })
+      return
+    }
+    for (const [key, entry] of Object.entries(input)) {
+      for (const issue of value.safeParse(entry).error?.issues ?? []) {
+        ctx.addIssue({ code: 'custom', path: [key, ...issue.path], message: issue.message })
+      }
+    }
+  })
 }

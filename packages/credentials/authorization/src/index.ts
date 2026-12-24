@@ -349,7 +349,7 @@ export class AuthorizationService extends Service {
 
   /** Contained-listener diagnostic shared by the sync and async failure paths. */
   private warnSettledListenerFailure(key: CredentialKey, error: unknown): void {
-    this.ctx.logger.warn('authorization: an authorization/settled listener for "%s" failed', key)
+    this.ctx.logger.warn('authorization: an authorization/settled listener failed for "%s"', key)
     this.ctx.logger.warn(error)
   }
 

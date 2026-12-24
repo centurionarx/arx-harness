@@ -25,7 +25,7 @@ class FakeWebSocket extends EventTarget {
   readonly url: string
   readyState = FakeWebSocket.CONNECTING
 
-  constructor(url: string | URL) {
+  constructor(url: string | URL, readonly protocols: string[] = []) {
     super()
     this.url = String(url)
     sockets.push(this)
@@ -251,6 +251,36 @@ describe('connection client apply', () => {
     expect(sockets.every(socket => socket.readyState === FakeWebSocket.CLOSED)).toBe(true)
     errors.mockRestore()
     fetch.mockRestore()
+  })
+
+  it.each([
+    ['local', undefined, ['arx.access', 'stored-key'], 'stored-key'],
+    ['authenticated', { accessMode: 'authenticated', csrfToken: 'fixture-verifier' }, [], null],
+  ] as const)('sends the stored page key on calls and downlinks in local mode only: %s', async (_mode, config, protocols, header) => {
+    vi.stubGlobal('location', { hostname: 'localhost', search: '', origin: 'http://localhost:3080' })
+    vi.stubGlobal('localStorage', { getItem: () => 'stored-key' })
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const headers: Headers[] = []
+    vi.stubGlobal('fetch', async (_input: URL, init: RequestInit) => {
+      headers.push(new Headers(init.headers))
+      return new Response(null, { status: 503 })
+    })
+    try {
+      const ctx = new Context()
+      await ctx.plugin({ apply, inject: [] }, config)
+      const handle = ctx.get('connection') as ConnectionHandle
+      await handle.api.host.describe({}).catch(() => {})
+      await handle.rpc.call('/channel', 'example', {}).catch(() => {})
+      expect(headers.map(sent => sent.get('x-arx-access'))).toEqual([header, header])
+      const abort = new AbortController()
+      const frame = handle.api.events.mux({}, abort.signal)[Symbol.asyncIterator]().next()
+      await vi.waitFor(() => { expect(sockets).toHaveLength(1) })
+      expect(sockets[0]!.protocols).toEqual(protocols)
+      abort.abort()
+      await frame
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('maps an HTTPS page origin to a secure WebSocket URL', async () => {

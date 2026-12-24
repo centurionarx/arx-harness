@@ -31,8 +31,15 @@ interface CodeRunRequest {
    * binding calls are the CALLER's to settle — the runtime only stops asking.
    */
   signal?: AbortSignal
+  /**
+   * Session on whose behalf the program runs. A runtime uses its file policy (`ctx.sandboxPolicy`);
+   * without a session the deployment's default policy applies.
+   */
+  session?: Session
 }
 ```
+
+The shipped runtime runs the program in a thread of the harness process under full access, and in a confined child process under the other file policies; without a usable barrier the run fails ([decision](../../.agents/notes/implemented/architecture/2026-12-23-run-code-runs-under-the-shell-barrier.md)).
 
 The result reports an error as a **field**, never a rejection of `run()` — reporting a failed program is the caller's job, not an exception path (matching `ShellExecutor.run`'s resolve-on-failure contract):
 
@@ -139,7 +146,7 @@ Failure kinds are **orthogonal outcomes reported independently** (per [defensive
  * (per docs/defensive-patterns.md): a budget expiry is not an exception, an
  * abort is not a timeout, and a substrate death is neither.
  *
- * - `'exception'` — the program threw or failed to parse/transform.
+ * - `'exception'` — the program threw, failed to parse/transform, or left too many binding calls unanswered.
  * - `'timeout'` — an implementation-owned budget expired; the message says which.
  * - `'abort'` — {@link CodeRunRequest.signal} fired.
  * - `'worker-exit'` — the execution substrate died without settling (e.g. OOM).

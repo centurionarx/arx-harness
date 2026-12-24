@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-session-stats",
   "description": "Whole-log conversation counts and wall times projection (sessionStats) for the arx Harness",
-  "version": "1.0.150",
+  "version": "1.0.170",
   "publishConfig": {
     "access": "public"
   },
@@ -48,7 +48,7 @@
     "@arx-ai/cordis": "workspace:^"
   },
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/cordis-plugin-include": "workspace:^",

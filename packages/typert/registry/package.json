@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-typert-registry",
   "description": "Runtime registry for generated package reflection and Zod schemas",
-  "version": "1.0.150",
+  "version": "1.0.170",
   "publishConfig": {
     "access": "public"
   },
@@ -54,7 +54,7 @@
   "license": "MIT",
   "dependencies": {
     "@arx-ai/arx-typert-protocol": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",

@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-goal",
   "description": "Event-sourced same-session goal state and lifecycle service for the arx Harness",
-  "version": "1.0.150",
+  "version": "1.0.170",
   "publishConfig": {
     "access": "public"
   },
@@ -65,7 +65,7 @@
   },
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/arx-agent": "workspace:^",

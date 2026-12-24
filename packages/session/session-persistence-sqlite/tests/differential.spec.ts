@@ -12,6 +12,15 @@ import SessionPersistenceJsonl from '@arx-ai/arx-session-persistence-jsonl'
 import SessionPersistenceSqlite from '@arx-ai/arx-session-persistence-sqlite'
 import { meta } from '../../session-persistence/tests/contract.ts'
 import { testSql } from './test-sql.ts'
+import { laneTimeoutAtLeast } from '../../../../scripts/coverage-partitions.ts'
+
+/**
+ * Both cases drive the two durable backends through many reopens, so their
+ * duration follows the runner's fsync latency. The slowest recent Windows run
+ * took 22 s for the randomized case and 3.9 s for the matrix, and an earlier
+ * one exceeded 30 s.
+ */
+const DIFFERENTIAL_TIMEOUT_MS = laneTimeoutAtLeast(60_000)
 
 type BackendName = 'jsonl-zstd' | 'sqlite'
 
@@ -284,7 +293,7 @@ describe('SQLite cross-backend differential behavior', () => {
         }
       }
     }
-  }, 30_000)
+  }, DIFFERENTIAL_TIMEOUT_MS)
 
   it('matches JSONL/Zstandard across randomized logical logs and append partitions', async () => {
     // One store per backend holds every case as its own session, so a case
@@ -327,6 +336,6 @@ describe('SQLite cross-backend differential behavior', () => {
         await reopened.dispose()
       }
     }
-  }, 60_000)
+  }, DIFFERENTIAL_TIMEOUT_MS)
 
 })

@@ -10,11 +10,14 @@ import {
 } from '@arx-ai/arx-cordis-host-runner'
 import type { DynamicCordisReference } from '@arx-ai/arx-cordis-host-runner'
 import { createUserMessage } from '@arx-ai/arx-llm'
+import { approveEscalation } from '@arx-ai/arx-sandbox'
+import type {} from '@arx-ai/arx-sandbox-policy'
 import type { JsonValue } from '@arx-ai/arx-session'
 import type { UserMessage } from '@arx-ai/arx-session'
 import { defineTool } from '@arx-ai/arx-tools'
 import type { ToolExecution } from '@arx-ai/arx-tools'
 import type {} from '@arx-ai/arx-system-prompt'
+import type {} from '@arx-ai/arx-user-approval'
 import { missingServices, providedServices } from './inspect.ts'
 import {
   presentDefineCall, presentInspectListCall, presentInspectQueryCall, presentInspectSelfCall, presentRunCall,
@@ -29,6 +32,38 @@ export const inject = ['tools', 'systemPrompt', 'dynamicCordisRunner', 'cordisIn
 function requireAgent(exec: ToolExecution): Agent {
   if (exec.agent === undefined) throw new Error('Cordis dynamic tools require an Agent-backed session')
   return exec.agent
+}
+
+/** Longest part of a model-chosen package name that an approval request shows. */
+const MAX_SHOWN_NAME_CHARS = 80
+
+/** Quote a model-chosen name so that it cannot hide or reorder the text around it. */
+function quoteName(name: string): string {
+  const shown = name.length > MAX_SHOWN_NAME_CHARS ? `${name.slice(0, MAX_SHOWN_NAME_CHARS)}…` : name
+  return JSON.stringify(shown).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '\uFFFD')
+}
+
+/**
+ * Ask the user before plugin code runs in a session whose file policy confines it. Host code runs in this
+ * process and uses its live services. Client code runs in the page with the user's own controls, and can
+ * start Host code through them. No barrier can hold either, so each activation is a grant of full access.
+ * A composition without `ctx.sandboxPolicy` declares no file policy.
+ * @returns whether the user approved; `false` when the session needs no approval here.
+ * @throws when the user refuses or nobody can answer.
+ */
+async function approveActivation(ctx: Context, exec: ToolExecution, packageRef: string, packageName: string): Promise<boolean> {
+  const agent = requireAgent(exec)
+  const effectiveMode = ctx.get('sandboxPolicy')?.resolve({ session: agent.session }).mode ?? 'danger-full-access'
+  if (effectiveMode === 'danger-full-access') return false
+  await approveEscalation({
+    requestedMode: 'danger-full-access',
+    effectiveMode,
+    subject: 'activation',
+    justification: 'this plugin code runs inside arx with full access to your computer, and no sandbox limits it. '
+      + `It can read, change, and delete any of your files and start programs. Package ${packageRef}, `
+      + `named by the model: ${quoteName(packageName)}`,
+  }, { approver: ctx.get('approval'), agent, callId: exec.callId, toolName: exec.name, signal: exec.signal })
+  return true
 }
 
 /** Prompt order after the workflow tool's section at 115; equal orders would follow plugin load order. */
@@ -249,7 +284,9 @@ export function apply(ctx: Context): void {
       + 'returns awaiting-approval; an authorized Package returns starting and continues asynchronously in the '
       + 'browser. Neither result waits for the final outcome inside the Tool. currentPackageId changes only after '
       + 'complete success; on failure, the old current and target next remain. Asynchronous success, rejection, or '
-      + 'technical failure is reported through state and steering. After a technical failure, read diagnostics with '
+      + 'technical failure is reported through state and steering. In a read-only or workspace-write session, every '
+      + 'activation first asks the user to approve full access to the computer, and fails '
+      + 'when the user refuses or nobody can answer. After a technical failure, read diagnostics with '
       + 'cordis_inspect_self, correct the same Plugin, and retry autonomously. Do not request approval again after '
       + 'the user rejects it.',
     parameters: {
@@ -291,7 +328,10 @@ export function apply(ctx: Context): void {
       const agent = requireAgent(exec)
       const pluginId = CordisDynamicPluginId(args.pluginId)
       const packageId = CordisDynamicPackageId(args.packageId)
-      const receipt = await ctx.dynamicCordisRunner.run(agent, pluginId, packageId, args.mode, exec.signal)
+      const receipt = await ctx.dynamicCordisRunner.run(
+        agent, pluginId, packageId, args.mode, exec.signal,
+        packageName => approveActivation(ctx, exec, `${pluginId}/${packageId}`, packageName),
+      )
       if (!receipt.ok) throw new Error(receipt.message)
       if (receipt.status !== 'running') {
         return {
