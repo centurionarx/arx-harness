@@ -88,12 +88,21 @@ export function UserBrowser(props: BrowserProps): ReactNode {
       </form>
       <ul className={css.list}>{state.workspaces.map(workspace => <li className={css.user} key={workspace.workspaceId}>
         <strong>{workspace.name}</strong>
+        {!workspace.grouped && <span className={css.secondary}>{props.t('ungrouped')}</span>}
         <div className={css.row}>
-          <button className={css.button} type="button" disabled={state.busy || !props.projectRuntimeAvailable}
+          <button className={css.button} type="button" disabled={state.busy || !props.projectRuntimeAvailable || !workspace.grouped}
             onClick={() => { props.openWorkspace(workspace.workspaceId) }}>{props.t('openWorkspace')}</button>
           {workspace.grouped && <button className={css.button} type="button" disabled={state.busy}
             onClick={() => { props.ungroup(workspace.workspaceId) }}>{props.t('ungroup')}</button>}
+          <button className={css.button} type="button" disabled={state.busy}
+            onClick={() => { setDeleteId(deleteId === workspace.workspaceId ? undefined : workspace.workspaceId) }}
+          >{props.t(deleteId === workspace.workspaceId ? 'cancel' : 'deleteWorkspace')}</button>
         </div>
+        {deleteId === workspace.workspaceId && <>
+          <p className={css.secondary} role="alert">{props.t('deleteWorkspaceNote')}</p>
+          <button className={css.button} type="button" disabled={state.busy}
+            onClick={() => { props.deleteWorkspace(workspace.workspaceId); setDeleteId(undefined) }}>{props.t('confirmDeleteWorkspace')}</button>
+        </>}
       </li>)}</ul>
       <p className={css.secondary}>{props.t('ungroupNote')}</p>
       {state.workspaces.length === 0 && !state.busy && <p>{props.t('noWorkspaces')}</p>}

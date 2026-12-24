@@ -1,6 +1,7 @@
 /** The closed authority surface is separate from canonical Typert business codecs. */
 import { describe, expect, it } from 'vitest'
 import { isOwnerRemoteActivity, ownerRemoteAdmission, ownerRemoteEventAdmission } from '../src/allowed-remotes.ts'
+import { leavesNoWork } from '../src/index.ts'
 
 describe('native owner Remote admission', () => {
   it('selects the existing Agent and feedback Session identities before business dispatch', () => {
@@ -44,6 +45,14 @@ describe('native owner Remote business activity', () => {
   it('keeps unknown methods and every read passive despite a supplied success-looking value', () => {
     for (const method of ['unknown', 'commands/list', 'messageFeedback/list', 'filePreviews/read'])
       expect(isOwnerRemoteActivity(method, { ok: true, result: { kind: 'success' } })).toBe(false)
+  })
+  it('tells a supervisor which routes of a page leave no running work behind', () => {
+    for (const route of ['session.history', 'session.models', 'session.create', 'session.export', 'respond', 'events.mux', 'events.host',
+      'commands/list', 'fileReferences/list', 'sessionReferenceResolver/candidates', 'filePreviews/read', 'turnOutlines/page',
+      'messageFeedback/list']) expect(leavesNoWork(route)).toBe(true)
+    for (const route of ['session.prompt', 'session.updateQueue', 'subagent.prompt', 'commands/execute', 'goals/resume', 'unknown', '']) {
+      expect(leavesNoWork(route)).toBe(false)
+    }
   })
   it('requires the canonical command success tag rather than the RPC envelope alone', () => {
     for (const value of [undefined, null, [], {}, { result: undefined }, { result: null },

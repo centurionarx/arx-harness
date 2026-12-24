@@ -136,4 +136,41 @@ describe('broker cancellation and durable control projection', () => {
     await expect(h.ctx.projectStorage.append(authority, header.id, events)).rejects.toThrow('seq mismatch')
     expect((await h.ctx.sessionPersistence.readFrom(header.id, 0)).events).toEqual(events)
   })
+  it('keeps the index at the end of the log when a worker resends a batch that the log already continues', async () => {
+    const { h, authority, header } = await owned()
+    const events = oneTurnLog()
+    await h.ctx.projectStorage.executionAppend(authority, header.id, events)
+    expect(await h.ctx.projectStorage.executionAppend(authority, header.id, events.slice(0, 2)))
+      .toEqual({ sessionId: header.id, nextSeq: events.length })
+    const db = new DatabaseSync(h.index, { readOnly: true })
+    try { expect(db.prepare('SELECT next_seq FROM history WHERE session=?').get(header.id)?.next_seq).toBe(events.length) }
+    finally { db.close() }
+  })
+  it('withholds the receipt when the index commit fails after the append', async () => {
+    const { h, authority, header } = await owned()
+    const db = new DatabaseSync(h.index)
+    try {
+      // A deferred foreign key fails only when the index statement commits, as a full disk or an I/O error does.
+      db.exec(`CREATE TABLE fixture_parent(id INTEGER PRIMARY KEY);
+        CREATE TABLE fixture_child(id INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER fixture_commit AFTER UPDATE ON history BEGIN INSERT INTO fixture_child VALUES(1); END`)
+      await expect(h.ctx.projectStorage.executionAppend(authority, header.id, oneTurnLog())).rejects.toThrow('FOREIGN KEY')
+      expect(db.prepare('SELECT next_seq FROM history WHERE session=?').get(header.id)?.next_seq).toBe(0)
+    } finally { db.close() }
+  })
+  it('starts no append when the worker batch is cancelled while the held events are read', async () => {
+    const { h, authority, header } = await owned()
+    const events = oneTurnLog(), controller = new AbortController(), reason = new Error('fixture cancelled during the read')
+    await h.ctx.projectStorage.executionAppend(authority, header.id, events.slice(0, 2))
+    const original = h.ctx.sessionPersistence.readFrom.bind(h.ctx.sessionPersistence)
+    vi.spyOn(h.ctx.sessionPersistence, 'readFrom').mockImplementationOnce(async (...args) => {
+      const held = await original(...args)
+      controller.abort(reason)
+      return held
+    })
+    const append = vi.spyOn(h.ctx.sessionPersistence, 'append')
+    await expect(h.ctx.projectStorage.executionAppend(authority, header.id, events, controller.signal)).rejects.toBe(reason)
+    expect(append).not.toHaveBeenCalled()
+    expect((await h.ctx.sessionPersistence.readFrom(header.id, 0)).events).toEqual(events.slice(0, 2))
+  })
 })

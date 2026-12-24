@@ -1,0 +1,15 @@
+# One forwarder per worker, so one worker can use up only its own connections.
+[Unit]
+Description=arx web-auth relay forwarder of worker %i
+BindsTo=arx-worker@%i.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=64 /run/arx-relay/supervisor.sock
+DynamicUser=yes
+User=r%i
+SupplementaryGroups=arx-relay
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+CapabilityBoundingSet=

@@ -105,6 +105,7 @@ export interface UserBrowserInjected {
   export(sessionId: StoredSessionSummary['sessionId']): void
   deleteSession(sessionId: StoredSessionSummary['sessionId']): void
   ungroup(workspaceId: UserWorkspaceSummary['workspaceId']): void
+  deleteWorkspace(workspaceId: UserWorkspaceSummary['workspaceId']): void
   rename(sessionId: StoredSessionSummary['sessionId'], title: string): void
   openWorkspace(workspaceId: UserWorkspaceSummary['workspaceId']): void
 }

@@ -87,7 +87,7 @@ it.each(['logout', 'deleteWorkspace'] as const)('releases identity writes before
     expect(lease.child?.exitCode !== null || lease.child?.signalCode !== null).toBe(true)
     expect(acknowledged).toBe(false)
     const refused = await broker
-    expect(refused.status).toBe(operation === 'logout' ? 401 : 403)
+    expect(refused.status).toBe(401)
     expect(await refused.json()).toEqual({ error: 'Worker operation refused' })
     // Authentication writes must progress independently of the pending process receipt.
     const freshLogin = await identity.login(user.username, user.password, 'user')

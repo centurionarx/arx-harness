@@ -19,9 +19,10 @@ import { ModuleId, ProjectId, WebIdentityError, allowsProjectAccess } from '@arx
 import type { OwnerResource, OwnedResource, RequestAuthority, WebUserId, WebAuthSessionId } from '@arx-ai/arx-web-identity'
 import type { WorkspaceId } from '@arx-ai/arx-workspace'
 import type {} from '@arx-ai/arx-project-storage'
+import { abortableResponse } from './abortable-response.ts'
 import { workerBrokerRequestSchema, WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
-import { ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
+import { isReadOnlyRemote, ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
 
 /** Deployment configuration is not mutable through USER or MASTER APIs. */
 export interface Config {
@@ -38,11 +39,16 @@ export interface Config {
   requestTimeoutMs: number
   /**
    * Deadline for each cancellation request to return its quiescent receipt. Cancellations of one user
-   * run in parallel, each with its own deadline. The value must exceed, with margin, the longest time
-   * the supervisor takes to stop a worker, including its forced kill, and deliver the receipt. A receipt
+   * run in parallel, each with its own deadline. The value must exceed `supervisorStopTimeoutMs`, with
+   * margin for delivering the receipt; a value that does not exceed it is refused at load. A receipt
    * that is missing, invalid or later than this deadline closes the adapter for every user.
    */
   cancellationTimeoutMs: number
+  /**
+   * Longest time the configured supervisor takes to stop a worker, including its forced kill. Control
+   * cannot read this value from the supervisor; the operator copies it from the supervisor's configuration.
+   */
+  supervisorStopTimeoutMs: number
   /** Largest buffered HTTP request body. */
   maxRequestBytes: number
   /** Largest unary result or individual SSE frame. */
@@ -94,6 +100,16 @@ const METHODS: ReadonlyMap<string, 'passive' | 'active' | 'new-session'> = new M
  * @returns Whether isolated USER dispatch admits the method.
  */
 export function isIsolatedProjectMethod(method: string): boolean { return METHODS.has(method) }
+/**
+ * Tell a supervisor which requests leave no running work once their handler has ended. An answer to a question
+ * continues a turn, but that turn belongs to the prompt that started it.
+ * @param method - Path of the request below `/api/`: an ApiProxy method, a Remote or a fixed route.
+ * @returns False for a method that can start a turn, and for an unknown one.
+ */
+export function leavesNoWork(method: string): boolean {
+  return METHODS.get(method) === 'passive' || isReadOnlyRemote(method)
+    || ['session.create', 'session.export', 'respond', 'events.mux', 'events.host'].includes(method)
+}
 
 interface Lease {
   readonly capability: string
@@ -181,6 +197,7 @@ export class IsolatedProjectRuntime extends Service {
     endpoint: z.string(), credentialRef: z.string(), fixtureLoopback: z.boolean().default(false),
     requestTimeoutMs: z.number().step(1).min(1).required(),
     cancellationTimeoutMs: z.number().step(1).min(1).required(),
+    supervisorStopTimeoutMs: z.number().step(1).min(1).required(),
     maxRequestBytes: z.number().step(1).min(1).required(),
     maxResponseBytes: z.number().step(1).min(1).required(),
   })
@@ -197,14 +214,25 @@ export class IsolatedProjectRuntime extends Service {
   // Upgrade path: drop a user's entry on ownership deletion and a workspace's entry when its grouping is removed.
   private readonly archives = new Map<WebUserId, Map<WorkspaceId, readonly unknown[]>>()
   private readonly archiveTails = new Map<WebUserId, Promise<void>>()
+  // Worker that last hydrated or appended each session, and the lease it used; the entry outlives that lease.
+  // ponytail: one small entry per session this process served, never pruned; upgrade path as for `archives`.
   private readonly writers = new Map<ReturnType<typeof sessionId>, { workerId: string
     lease: Lease }>()
   private closing = false
   private unsafe = false
+  /** Whether the last request found no supervisor; the log names this once until a request gets through. */
+  private unreachable = false
+  private readonly closure = Promise.withResolvers<void>()
+  /**
+   * Resolves when a cancellation without a receipt closes the adapter for the rest of the process. The host then
+   * replaces the process, after every worker has stopped.
+   */
+  readonly closed: Promise<void> = this.closure.promise
 
   constructor(ctx: Context, readonly config: Config) {
     super(ctx, 'isolatedProjectRuntime')
     if ((config.endpoint === undefined) !== (config.credentialRef === undefined)) throw new Error('isolated runtime endpoint and credentialRef must be configured together')
+    if (config.cancellationTimeoutMs <= config.supervisorStopTimeoutMs) throw new Error('isolated runtime cancellationTimeoutMs must exceed supervisorStopTimeoutMs')
     if (config.endpoint !== undefined) {
       const endpoint = new URL(config.endpoint)
       const fixture = config.fixtureLoopback === true && endpoint.protocol === 'http:'
@@ -267,7 +295,10 @@ export class IsolatedProjectRuntime extends Service {
 
   private async headers(lease: Lease): Promise<Headers> {
     const credential = await this.ctx.credentials.resolve(credentialRef((this.config.credentialRef as string)))
-    if (credential === undefined) failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+    if (credential === undefined) {
+      this.ctx.logger.error('isolated runtime: the supervisor credential did not resolve')
+      failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+    }
     const headers = new Headers({
       authorization: `Bearer ${credential.value}`,
       'x-arx-operation-id': lease.operationId,
@@ -298,10 +329,11 @@ export class IsolatedProjectRuntime extends Service {
     lease.controller.abort(new DOMException('Authority invalidated', 'AbortError'))
     lease.cancelling = (async () => {
       try {
-        const response = await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
-          method: 'POST', headers: await this.headers(lease), redirect: 'error',
-          signal: AbortSignal.timeout(this.config.cancellationTimeoutMs),
-        })
+        const headers = await this.headers(lease)
+        const signal = AbortSignal.timeout(this.config.cancellationTimeoutMs)
+        const response = abortableResponse(await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
+          method: 'POST', headers, redirect: 'error', signal,
+        }), signal)
         if (!response.ok) failure('RUNTIME_QUIESCENCE', 503, 'Worker quiescence was not confirmed')
         const result: unknown = JSON.parse(Buffer.from(await boundedBody(response, this.config.maxResponseBytes)).toString())
         const receipt = object(result)
@@ -311,11 +343,13 @@ export class IsolatedProjectRuntime extends Service {
         await lease.settled
         await Promise.allSettled([...lease.brokerTasks])
         this.leases.delete(lease.operationId)
-        for (const [id, writer] of this.writers) if (writer.lease === lease) this.writers.delete(id)
+        // The writer entry stays: a receipt ends this operation, not the worker, and a worker that keeps running still
+        // holds the session's uncommitted events. A stopped worker is replaced under a new id, which hydrates cold.
         for (const [id, pending] of this.pendingReplies) if (pending.lease === lease) this.pendingReplies.delete(id)
       } catch (error) {
         const closes = !this.unsafe
         this.unsafe = true
+        this.closure.resolve()
         // The adapter stays closed until the process restarts; this line is the only record of what closed it.
         // It names the error class and, for a WebIdentityError, its code, a fixed string of this package.
         // Never the message, cause or stack: they can carry the supervisor credential or response bytes.
@@ -365,6 +399,7 @@ export class IsolatedProjectRuntime extends Service {
    */
   async broker(request: Request): Promise<Response> {
     const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+    let ended = (): boolean => false
     try {
       request.signal.throwIfAborted()
       if (request.method !== 'POST'
@@ -374,7 +409,8 @@ export class IsolatedProjectRuntime extends Service {
       const capability = request.headers.get(WORKER_CAPABILITY_HEADER)
       const lease = [...this.leases.values()].find(value => value.capability === capability)
       if (lease === undefined || lease.controller.signal.aborted || this.closing || this.unsafe
-      ) failure('RUNTIME_BROKER', 403, 'Worker operation unavailable')
+      ) failure('RUNTIME_BROKER', 401, 'Worker operation unavailable')
+      ended = () => lease.controller.signal.aborted
       const text = Buffer.from(await boundedBody(new Response(request.body), this.config.maxRequestBytes)).toString()
       request.signal.throwIfAborted()
       const parsed = workerBrokerRequestSchema.safeParse(JSON.parse(text))
@@ -392,7 +428,10 @@ export class IsolatedProjectRuntime extends Service {
       } finally { lease.brokerTasks.delete(job) }
     } catch (error) {
       return Response.json({ error: 'Worker operation refused' },
-        { status: error instanceof WebIdentityError ? error.status : 503, headers })
+        // 401 says that the lease has ended, before or during the operation, and any other status refuses the operation
+        // itself. After 401 the worker may repeat the call under another lease, which an append supports even when
+        // control had already committed it.
+        { status: ended() ? 401 : error instanceof WebIdentityError ? error.status : 503, headers })
     }
   }
 
@@ -560,6 +599,7 @@ export class IsolatedProjectRuntime extends Service {
     if (linkedLease !== undefined) await this.revalidateReplyLease(linkedLease)
     signal?.throwIfAborted()
     const lease = this.lease(authority, scope)
+    let sent = false
     try {
       // The lease exists before the attach, so a downlink opening concurrently finds this workspace.
       const unaryDeadline = phase === 'unary' ? AbortSignal.timeout(this.config.requestTimeoutMs) : undefined
@@ -582,12 +622,14 @@ export class IsolatedProjectRuntime extends Service {
       const timer = phase === 'stream' ? setTimeout(() => {
         headerDeadline.abort(new DOMException('Worker response headers timed out', 'TimeoutError'))
       }, this.config.requestTimeoutMs) : undefined
+      const requestSignal = AbortSignal.any([lease.controller.signal, unaryDeadline ?? headerDeadline.signal,
+        ...(signal === undefined ? [] : [signal])])
       let response: Response
+      sent = true
       try {
-        response = await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
-          signal: AbortSignal.any([lease.controller.signal,
-            unaryDeadline ?? headerDeadline.signal,
-            ...(signal === undefined ? [] : [signal])]) })
+        response = abortableResponse(await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
+          signal: requestSignal }), requestSignal)
+        this.unreachable = false
       } finally { clearTimeout(timer) }
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
@@ -595,6 +637,18 @@ export class IsolatedProjectRuntime extends Service {
       return { response, lease }
     } catch (error) {
       lease.settle()
+      // The supervisor has no operation to confirm when the request never left or its connection was refused. A
+      // cancellation that is already running still needs its receipt.
+      const refused = object(object(error)?.cause)?.code === 'ECONNREFUSED'
+      if (lease.cancelling === undefined && (!sent || refused)) {
+        this.leases.delete(lease.operationId)
+        if (refused) {
+          if (!this.unreachable) this.ctx.logger.error('isolated runtime: the supervisor refused the connection')
+          this.unreachable = true
+          failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+        }
+        throw error
+      }
       await this.cancel(lease, 'request-failed')
       throw error
     }
@@ -657,6 +711,14 @@ export class IsolatedProjectRuntime extends Service {
     }
     if (request.method === 'workspace.insertBefore') {
       return this.orderWorkspace(authority, request.payload as ReturnType<typeof parseApiMethodPayload<'workspace.insertBefore'>>)
+    }
+    if (request.method === 'workspace.delete') {
+      // Control answers without a lease: the deletion cancels every lease of the user before it returns.
+      this.available()
+      const payload = request.payload as ReturnType<typeof parseApiMethodPayload<'workspace.delete'>>
+      await this.ctx.projectStorage.deleteWorkspace(authority, payload.workspaceId as WorkspaceId)
+      await this.ctx.webIdentity.revalidate(authority, { activity: true })
+      return { ok: true, value: { deleted: true } }
     }
     let allocatedSessionId: ReturnType<typeof sessionId> | undefined
     let newSessionId: ReturnType<typeof sessionId> | undefined
@@ -1066,13 +1128,13 @@ export class IsolatedProjectRuntime extends Service {
       for await (const frame of stream) {
         // Control owns workspace order; a worker only knows its own workspace.
         if (frame.payload.type === 'stream/error' || frame.payload.type === 'host/workspace-order-changed') continue
-        if (frame.payload.type === 'host/remote-event') {
-          const event = ownerRemoteEventAdmission(frame.payload.event, frame.payload.args)
-          if (event === undefined) continue
-          if (event.resource !== undefined) await this.ctx.webIdentity.authorizeOwner(authority, event.resource)
-        }
-        try { await this.ownedReferences(authority, frame.payload, lease.scope) }
-        catch (error) {
+        const event = frame.payload.type === 'host/remote-event'
+          ? ownerRemoteEventAdmission(frame.payload.event, frame.payload.args) : {}
+        if (event === undefined) continue
+        try {
+          await this.ownedReferences(authority, event.resource, lease.scope)
+          await this.ownedReferences(authority, frame.payload, lease.scope)
+        } catch (error) {
           if (error instanceof WebIdentityError && error.status === 403) continue
           throw error
         }

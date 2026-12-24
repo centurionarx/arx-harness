@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-workspace",
   "description": "Workspace entity registry (ctx.workspaceRegistry): durable workspace records with validated session attachment over the domain data form for the arx Harness",
-  "version": "1.0.162",
+  "version": "1.0.173",
   "publishConfig": {
     "access": "public"
   },
@@ -48,7 +48,7 @@
     "@arx-ai/cordis": "workspace:^"
   },
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/arx-agent": "workspace:^",

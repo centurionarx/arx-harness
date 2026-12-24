@@ -129,16 +129,11 @@ async function questionFrame(stream: ReturnType<typeof openMux>['stream'], own: 
 describe('native supervisor cancellation by operation id', () => {
   it('never dispatches a cancelled prompt that waited for mounting beside an open stream', async () => {
     const own = await owned(0, 'A', false)
-    const receipts: { promptSeen: boolean }[] = []
+    let cancellations = 0
     const originalFetch = globalThis.fetch
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (...args) => {
-      const response = await originalFetch(...args)
-      const input = args[0]
-      if (input instanceof URL && input.pathname.endsWith('/cancel')
-        && new Headers(args[1]?.headers).get('x-arx-workspace-id') === own.workspace.workspaceId) {
-        receipts.push({ promptSeen: supervisor.seen.includes('session.prompt') })
-      }
-      return response
+    vi.spyOn(globalThis, 'fetch').mockImplementation((...args) => {
+      if (args[0] instanceof URL && args[0].pathname.endsWith('/cancel')) cancellations++
+      return originalFetch(...args)
     })
     let releaseMount!: () => void
     supervisor.holdMount(new Promise<void>((resolve) => { releaseMount = resolve }))
@@ -155,7 +150,8 @@ describe('native supervisor cancellation by operation id', () => {
       expect(supervisor.ctxOf(own.workspace.workspaceId) === undefined).toBe(true)
       caller.abort()
       expect(await promptOutcome).toBe('refused')
-      expect(receipts).toEqual([{ promptSeen: false }])
+      // The request never left control, so there is no operation to cancel at the supervisor.
+      expect(cancellations).toBe(0)
       releaseMount()
       for (const controller of controllers) controller.abort()
       await streamOutcome

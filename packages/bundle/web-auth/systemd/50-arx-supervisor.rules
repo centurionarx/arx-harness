@@ -1,0 +1,6 @@
+// The supervisor may start and stop worker instances. It cannot create units or touch any other one.
+polkit.addRule(function (action, subject) {
+  if (action.id === 'org.freedesktop.systemd1.manage-units' && subject.user === 'arx-supervisor'
+    && /^arx-worker@[0-9a-f]{30}\.(socket|service)$/.test(action.lookup('unit'))
+    && ['start', 'stop'].indexOf(action.lookup('verb')) !== -1) return polkit.Result.YES
+})
