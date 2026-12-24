@@ -1,11 +1,14 @@
 /**
  * Worker-thread code runtime: a fresh worker runs each host-type-stripped TypeScript program
- * and bridges bindings over its message port. This is containment, not a security boundary:
+ * and bridges bindings over its message port. The thread is containment, not a security boundary:
  * model code has bash-equivalent trust despite an empty environment, a heap cap, measured
  * event-loop busy-time and wall-time budgets, and termination that also stops synchronous loops.
+ * When the session's file policy is confined, the worker therefore runs in a child process under
+ * `ctx.sandbox`, as a shell command does, and the run fails when that confinement is unavailable.
  * @module @arx-ai/arx-code-runtime-worker-thread
  */
 
+import { constants } from 'node:buffer'
 import { Worker } from 'node:worker_threads'
 import { stripTypeScriptTypes } from 'node:module'
 import type { Readable } from 'node:stream'
@@ -15,6 +18,9 @@ import z from '@arx-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
 import { CodeRuntime, DUNDER_MEMBER, PORTABLE_RESERVED_WORDS, RESERVED_BINDING_GLOBALS, RESERVED_ERROR_MEMBERS } from '@arx-ai/arx-code-runtime'
 import type { CodeBindingNamespace, CodeJsonValue, CodeRunFailure, CodeRunRequest, CodeRunResult } from '@arx-ai/arx-code-runtime'
+import { ConfinedWorker, SandboxUnavailableError } from '@arx-ai/arx-sandbox'
+import type {} from '@arx-ai/arx-sandbox-policy'
+import type {} from '@arx-ai/arx-subprocess'
 import { snapshotJsonValue } from '@arx-ai/arx-session'
 import type { ReplyMessage, WorkerBootData, WorkerToHost } from './protocol.ts'
 import { jsonStringBytesUpTo, jsonValueBytesUpTo, truncateJsonStringBytes } from './output-json.ts'
@@ -48,6 +54,14 @@ export interface Config {
   maxOutputBytes?: number
   /** The worker's max old-generation heap in MiB (`resourceLimits`); overflow kills the worker, surfacing as kind `'worker-exit'`. */
   maxOldGenerationSizeMb?: number
+  /**
+   * Longest message accepted from a confined worker, in bytes (default 16 MiB); a longer one fails
+   * the run. It bounds one binding argument, log entry, or completion value in its wire form, also
+   * when `maxOutputBytes` is larger. Parsing a message blocks the event loop of this process.
+   */
+  maxMessageBytes?: number
+  /** Time between the polite and the forced termination of a confined worker's process tree, in milliseconds (default 3000). */
+  graceMs?: number
 }
 
 /** {@link Config} after schemastery fills the defaults (every field present). */
@@ -61,6 +75,18 @@ type ResolvedConfig = Required<Config>
  * without burning host CPU.
  */
 const ELU_POLL_INTERVAL_MS = 25
+
+/**
+ * Most memory, in bytes, that unanswered binding calls may hold when another one arrives. It protects
+ * the harness from a program that starts calls in a loop without waiting for them.
+ */
+const MAX_PENDING_CALL_BYTES = 256 * 1024 * 1024
+
+/** Approximate memory of one unanswered call besides its arguments, so that many small calls count too. */
+const PENDING_CALL_BYTES = 4096
+
+/** Approximate memory of one array or object in a call's arguments, in its wire and decoded forms together. */
+const PENDING_CONTAINER_BYTES = 512
 
 /** Smallest cap that can represent the counted payloads: an empty logs array plus an empty JSON failure message. */
 const MIN_OUTPUT_BYTES = 4
@@ -85,7 +111,6 @@ const STRIP_WRAP = { prefix: 'async function __arx_program__() {\n', suffix: '\n
 
 /** One in-flight run's host-side state, tracked for disposal. */
 interface LiveRun {
-  worker: Worker
   settle(failure: CodeRunFailure): void
   finished: Promise<void>
 }
@@ -104,6 +129,20 @@ interface LiveRun {
  */
 /* v8 ignore next -- the './worker.cjs' arm is the built-lib world, unreachable unbuilt by construction; the built-lib e2e pins it. */
 const WORKER_PATH = fileURLToPath(new URL(new URL(import.meta.url).pathname.endsWith('.ts') ? './worker.ts' : './worker.cjs', import.meta.url))
+
+/** Approximate memory of one call's arguments. */
+function argumentBytes(wire: WorkerJsonWire): number {
+  let bytes = 0
+  for (const token of wire) {
+    if (typeof token !== 'object' || token === null) {
+      bytes += 32 + (typeof token === 'string' ? token.length : 0)
+      continue
+    }
+    bytes += PENDING_CONTAINER_BYTES
+    if (token.kind === 'object') for (const key of token.keys) bytes += key.length
+  }
+  return bytes
+}
 
 /** Render an unknown thrown value as a message, `Error` or not. */
 function messageOf(error: unknown): string {
@@ -241,6 +280,8 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
     maxWallMs: z.number().default(600_000),
     maxOutputBytes: z.number().default(67_108_864),
     maxOldGenerationSizeMb: z.number().default(512),
+    maxMessageBytes: z.natural().min(1).max(constants.MAX_STRING_LENGTH).default(16 * 1024 * 1024),
+    graceMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(3000),
   })
 
   readonly language = 'typescript'
@@ -360,7 +401,47 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
     return bindings
   }
 
-  /** Spawn the worker for one validated, type-stripped run and drive it to settlement. */
+  /**
+   * Start the worker of one run. The session's file policy decides where: a thread of this process
+   * has this process's file access, so a confined policy requires a confined child process. A
+   * composition without `ctx.sandboxPolicy` declares no file policy and uses a thread.
+   */
+  private startWorker(request: CodeRunRequest, workerData: WorkerBootData): Worker | ConfinedWorker {
+    const resourceLimits = { maxOldGenerationSizeMb: this.config.maxOldGenerationSizeMb }
+    const policy = this.ctx.get('sandboxPolicy')?.resolve(request.session ? { session: request.session } : {})
+    if (policy === undefined || policy.mode === 'danger-full-access') {
+      return new Worker(WORKER_PATH, {
+        workerData,
+        // Model code gets NO ambient environment — stronger than the scrubbed
+        // env the defensive-patterns rule requires for spawned commands.
+        env: {},
+        // Hermetic flags too: without this the worker inherits the host process's execArgv (a
+        // test runner's or tsx's loader hooks), which a bare isolate with an empty environment
+        // cannot satisfy.
+        execArgv: [],
+        resourceLimits,
+        // Backstop capture: the bootstrap patches JS-level writes into its own
+        // ordered buffer, so these pipes normally stay silent; anything that
+        // still arrives (native-level writes) is appended after the done logs.
+        stdout: true,
+        stderr: true,
+      })
+    }
+    return new ConfinedWorker({
+      sandbox: this.ctx.get('sandbox'),
+      subprocess: this.ctx.get('subprocess'),
+      policy: { ...policy, mode: policy.mode },
+      entry: WORKER_PATH,
+      workerData,
+      graceMs: this.config.graceMs,
+      maxMessageBytes: this.config.maxMessageBytes,
+      resourceLimits,
+      captureOutput: true,
+      busyReportMs: ELU_POLL_INTERVAL_MS,
+    })
+  }
+
+  /** Drive the worker of one validated, type-stripped run to settlement. */
   private execute(
     request: CodeRunRequest,
     code: string,
@@ -375,26 +456,18 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
       })),
       maxOutputBytes: this.config.maxOutputBytes,
     }
-    const worker = new Worker(WORKER_PATH, {
-      workerData: bootData,
-      // Model code gets NO ambient environment — stronger than the scrubbed
-      // env the defensive-patterns rule requires for spawned commands.
-      env: {},
-      // Hermetic flags too: without this the worker inherits the host process's execArgv (a
-      // test runner's or tsx's loader hooks), which a bare isolate with an empty environment
-      // cannot satisfy.
-      execArgv: [],
-      resourceLimits: { maxOldGenerationSizeMb: this.config.maxOldGenerationSizeMb },
-      // Backstop capture: the bootstrap patches JS-level writes into its own
-      // ordered buffer, so these pipes normally stay silent; anything that
-      // still arrives (native-level writes) is appended after the done logs.
-      stdout: true,
-      stderr: true,
-    })
+    let worker: Worker | ConfinedWorker
+    try {
+      worker = this.startWorker(request, bootData)
+    } catch (error: unknown) {
+      if (!(error instanceof SandboxUnavailableError)) throw error
+      return Promise.resolve(this.failureBeforeWorker({ kind: 'worker-exit', message: error.message }))
+    }
 
     return new Promise<CodeRunResult>((resolve) => {
       let settled = false
       const answered = new Set<number>()
+      let pendingCallBytes = 0
       const logs: string[] = []
       const strayLogs: string[] = []
       const output = new OutputLedger(this.config.maxOutputBytes)
@@ -486,6 +559,15 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
           reply({ type: 'reply', id: message.id, ok: false, message: 'binding arguments must be lossless JSON' })
           return
         }
+        if (pendingCallBytes > MAX_PENDING_CALL_BYTES) {
+          finish(() => output.failure([...logs, ...strayLogs], {
+            kind: 'exception',
+            message: 'too many tool calls are waiting for an answer; await earlier calls before starting more',
+          }))
+          return
+        }
+        const callBytes = PENDING_CALL_BYTES + argumentBytes(message.args)
+        pendingCallBytes += callBytes
         void (async () => {
           try {
             const resolved = await fn(args)
@@ -502,6 +584,8 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
             }
           } catch (error: unknown) {
             reply({ type: 'reply', id: message.id, ok: false, message: messageOf(error) })
+          } finally {
+            pendingCallBytes -= callBytes
           }
         })()
       }
@@ -524,8 +608,9 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
         onCall(message)
         onDone(message)
       })
-      worker.on('error', (error: Error) => {
-        finish(() => output.failure([...logs, ...strayLogs], { kind: 'worker-exit', message: `worker error: ${error.message}` }))
+      worker.on('error', (error: unknown) => {
+        const message = error instanceof SandboxUnavailableError ? error.message : `worker error: ${messageOf(error)}`
+        finish(() => output.failure([...logs, ...strayLogs], { kind: 'worker-exit', message }))
       })
       worker.on('exit', (exitCode: number) => {
         finish(() => output.failure([...logs, ...strayLogs], { kind: 'worker-exit', message: `worker exited with code ${exitCode} before completing` }))
@@ -535,8 +620,8 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
       // hot loop expires it no matter what dispatches are in flight, while a
       // program idling on a slow binding accrues nothing.
       const eluTimer = setInterval(() => {
-        const elu = worker.performance.eventLoopUtilization()
-        if (elu.active > this.config.computeMs) {
+        const busyMs = worker instanceof ConfinedWorker ? worker.busyMs : worker.performance.eventLoopUtilization().active
+        if (busyMs > this.config.computeMs) {
           finish(() => output.failure([...logs, ...strayLogs], { kind: 'timeout', message: `compute budget exhausted (${this.config.computeMs}ms busy)` }))
         }
       }, ELU_POLL_INTERVAL_MS)
@@ -549,7 +634,6 @@ export class WorkerThreadCodeRuntime extends CodeRuntime {
       request.signal?.addEventListener('abort', onAbort, { once: true })
 
       const live: LiveRun = {
-        worker,
         finished,
         settle: (failure: CodeRunFailure) => { finish(() => output.failure([...logs, ...strayLogs], failure)) },
       }

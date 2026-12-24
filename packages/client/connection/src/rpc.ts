@@ -56,6 +56,14 @@ export interface HostConnectionRpc {
 export interface HostConnectionHandle {
   /** Generic RPC channel registry. */
   readonly rpc: HostConnectionRpc
+
+  /**
+   * Read the outstanding link code of this launch's access credential, issuing
+   * one when the previous code was redeemed. Present it only to the operator:
+   * the code grants a browser access once.
+   * @returns the code, or undefined in authenticated mode, where accounts own access.
+   */
+  accessCode(): string | undefined
 }
 
 /** Client caller for logical RPC channels carried by the current transport. */

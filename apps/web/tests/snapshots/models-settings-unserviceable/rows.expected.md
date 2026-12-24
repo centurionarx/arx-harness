@@ -1,0 +1,11 @@
+- list:
+  - listitem:
+    - text: mistral
+    - button "Edit mistral": Edit
+    - button "Delete mistral": Delete
+    - paragraph: "This provider cannot be used with its stored settings. Reason: llm-pi-ai: provider \"mistral\" apiKeyEnv must be a credential reference name, not the credential itself: letters, digits, and underscores, not starting with a digit, and without the form of a credential, which a name in one letter case with underscores between words shorter than 32 characters never has"
+  - listitem:
+    - text: acme Custom
+    - button "Edit acme": Edit
+    - button "Delete acme": Delete
+    - paragraph: "This provider cannot be used with its stored settings. Reason: llm-pi-ai: provider \"acme\" has an empty baseURL"

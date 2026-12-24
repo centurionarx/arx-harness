@@ -17,11 +17,10 @@ export type RpcFetch = (input: URL, init: RequestInit) => Promise<Response>
 
 /**
  * Create the browser-backed generic RPC caller.
- * @param doFetch - transport override; defaults to the page's global fetch.
+ * @param send - transport carrying every call.
  * @returns caller that owns request correlation and response-envelope validation.
  */
-export function createWebConnectionRpc(doFetch?: RpcFetch): ClientConnectionRpc {
-  const send: RpcFetch = doFetch ?? ((input, init) => globalThis.fetch(input, init))
+export function createWebConnectionRpc(send: RpcFetch): ClientConnectionRpc {
   return {
     async call(channel, endpoint, payload, signal) {
       assertTarget(channel, endpoint)

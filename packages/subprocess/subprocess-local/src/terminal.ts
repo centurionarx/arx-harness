@@ -1,8 +1,10 @@
 /** Local node-pty terminal-process implementation for the subprocess seam. */
 
 import { Buffer } from 'node:buffer'
+import { readSync } from 'node:fs'
 import { constants } from 'node:os'
 import { PassThrough } from 'node:stream'
+import type { Readable } from 'node:stream'
 import type { IDisposable, IPty } from 'node-pty'
 import type {
   SubprocessOutcome,
@@ -22,6 +24,58 @@ function signalName(number: number | undefined): NodeJS.Signals | null {
     if (value === number) return name as NodeJS.Signals
   }
   return null
+}
+
+/** Members of node-pty's POSIX terminal that its types omit; the dependency version is exact. */
+interface PosixPty {
+  /** Terminal descriptor, open until the socket is destroyed. */
+  readonly fd: number
+  readonly _socket: Readable
+}
+
+/**
+ * Reading stops once this many bytes were read after the end was reported. A
+ * Linux terminal held at most 21 KB when measured, but a process can open the
+ * terminal again and keep writing, which must not block the event loop.
+ */
+const REMAINING_OUTPUT_LIMIT_BYTES = 64 * 1024
+
+/** Read what a terminal still holds, until the kernel reports its end or no data, or the limit is reached. */
+function* remainingOutput(fd: number): Generator<Buffer> {
+  for (let total = 0; total < REMAINING_OUTPUT_LIMIT_BYTES;) {
+    const buffer = Buffer.allocUnsafe(4_096)
+    let length = 0
+    try {
+      length = readSync(fd, buffer)
+    } catch (_terminalHasNoMoreData) {
+      // EIO is the end of a Linux terminal and EAGAIN is an empty one. Any other
+      // read failure also means that no more output can be read.
+    }
+    if (length === 0) return
+    total += length
+    yield buffer.subarray(0, length)
+  }
+}
+
+/**
+ * Make a POSIX terminal deliver the output it still holds before it ends.
+ * When the last process closes the terminal, libuv before 1.52 reports the end
+ * after any read that did not fill its buffer. A terminal read returns at most
+ * 4,095 bytes and never fills it, so that libuv drops the output the kernel
+ * still holds. This reads that output when the end arrives and pushes it
+ * through the same decoder. With later libuv versions nothing is left to read.
+ * @param terminal - POSIX terminal that has not yet returned to the event loop.
+ */
+export function deliverOutputBeforeEnd(terminal: IPty): void {
+  // TODO: Remove when every supported Node release has libuv 1.52: Node 24.16 and 26 have it, Node 22 and 25 do not.
+  const { fd, _socket: socket } = terminal as IPty & PosixPty
+  const push = socket.push.bind(socket)
+  socket.push = (chunk: unknown, encoding?: BufferEncoding) => {
+    if (chunk === null) {
+      for (const output of remainingOutput(fd)) push(output)
+    }
+    return push(chunk, encoding)
+  }
 }
 
 /**

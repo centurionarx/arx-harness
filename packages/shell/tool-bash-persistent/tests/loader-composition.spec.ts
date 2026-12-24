@@ -155,6 +155,7 @@ suite('persistent Bash through a real cordis.yml Loader composition', () => {
     const large = text(await execute('large-output', 'seq 1 12050'))
     expect(large.startsWith('1\n2\n3\n')).toBe(true)
     expect(large).toContain('<response clipped>')
+    expect(large).toMatch(/\n12049\n12050$/)
     expect(large).not.toContain('beginning of this command output was dropped')
 
     // `exec` replaces the wrapper before its end marker prints; the seam's

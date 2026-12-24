@@ -8,7 +8,7 @@
  */
 
 import type { SessionId, WorkspaceId } from '@arx-ai/arx-api-remotes/client'
-import type { ObservableSnapshot } from './store.ts'
+import type { ObservableSnapshot } from '@arx-ai/arx-client-slots/client'
 
 /** Session-list row facts sibling domains read: recency, blank-reuse eligibility, and its cwd canon. */
 export interface SessionsPortSummary {

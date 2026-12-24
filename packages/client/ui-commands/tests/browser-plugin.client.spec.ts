@@ -7,7 +7,7 @@
  * (HMR safety), and the service satisfies the frozen CommandUiContract.
  */
 import { Context } from '@arx-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createScope, scopeOf, SlotRegistry } from '@arx-ai/arx-client-runtime/client'
 import type { SessionId } from '@arx-ai/arx-client-runtime/client'
 import type { InputTriggerSource } from '@arx-ai/arx-client-ui-input-trigger/client'
@@ -78,7 +78,14 @@ describe('apply', () => {
     const scope = mint('s1')
     const entry = slots.entries('conversation.input.overlay')[0]!
     const injectEntry = entry.inject as unknown as (sessionId: SessionId) => PopupSelectInjected
-    expect(injectEntry(sid('s1')).popup).toBe(command.popupFor(scope.ctx))
+    const injected = injectEntry(sid('s1'))
+    const popup = command.popupFor(scope.ctx)
+    expect(injected.popup).toBe(popup)
+    const focus = vi.fn()
+    injected.bindComposerFocus(focus)
+    popup.open('theme', { options: () => Promise.resolve([]), onSelect: () => undefined }, {} as never, { via: 'enter', token: '/theme' })
+    popup.dismiss({ focusComposer: true })
+    expect(focus).toHaveBeenCalledTimes(1)
     expect(() => injectEntry(sid('ghost'))).toThrow(/resolved no scope/)
   })
 })

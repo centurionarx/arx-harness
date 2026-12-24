@@ -4,6 +4,7 @@
  * @module arx-isolated-project-runtime/worker-persistence
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAbsolute } from 'node:path'
 import { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import {
@@ -16,6 +17,7 @@ import type {
 } from '@arx-ai/arx-session-persistence'
 import type { SessionEvent, SessionHeader, SessionId } from '@arx-ai/arx-session'
 import type { OwnerScope } from '@arx-ai/arx-web-identity'
+import { abortableResponse } from './abortable-response.ts'
 import { WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER, workerCreationHeaderSchema, workerForkHeaderSchema } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
 
@@ -26,8 +28,12 @@ export interface WorkerPersistenceConfig {
   userId: string
   projectId: string
   workspaceId: string
-  /** Operator-assigned worker mount path, never supplied by browser RPC. */
+  /** Operator-assigned absolute worker mount path, never supplied by browser RPC. */
   volumePath: string
+  /**
+   * Permit an HTTP control origin on a loopback host. Only for a disposable test fixture, or for a worker whose
+   * private network namespace contains only its own processes.
+   */
   fixtureLoopback?: boolean
   requestTimeoutMs: number
   maxResponseBytes: number
@@ -38,9 +44,11 @@ declare module '@arx-ai/cordis' {
   interface Context { ownedWorkerHistory: OwnedWorkerPersistence }
 }
 
-// Capability that each refused broker call carried, keyed by its error. Module-private, so a capability never reaches
-// a log line or a serialized error.
-const refusedCapabilities = new WeakMap<object, string>()
+/** Control's refusal of a broker call. It never carries the capability, because an error can be logged. */
+class BrokerRefusal extends Error {
+  /** @param leaseEnded - Whether the capability of the call, and not the operation itself, was refused. */
+  constructor(readonly leaseEnded: boolean) { super('worker history operation refused') }
+}
 
 /** JSON round trips validate through coordinator before Session publication. */
 interface SnapshotReceipt { meta: SessionHeader; events: SessionEvent[]; revision: string }
@@ -65,6 +73,8 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
   protected override readonly coordinator: PersistenceCoordinator
   // Latest bound capability: backs broker calls made outside any bound request, such as at mount.
   private capability: string | undefined
+  // Bound capabilities, oldest first, whose lease control has not been seen to end.
+  private readonly live = new Set<string>()
   // Capability of the bound request whose asynchronous work is running.
   private readonly requestCapability = new AsyncLocalStorage<string>()
 
@@ -77,6 +87,7 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
       || this.origin.username !== '' || this.origin.password !== '' || this.origin.hash !== '' || this.origin.search !== '') {
       throw new Error('worker control origin must be a credential-free HTTPS origin')
     }
+    if (!isAbsolute(config.volumePath)) throw new Error('worker volume path must be absolute')
     ctx.provide('ownedWorkerHistory', this)
     this.coordinator = new PersistenceCoordinator(ctx, this, {
       preparedSessionCacheSize: DEFAULT_PREPARED_SESSION_CACHE_SIZE,
@@ -95,14 +106,23 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
       throw new Error('worker capability scope differs')
     }
     this.capability = capability
+    this.live.delete(capability)
+    this.live.add(capability)
   }
+
+  /**
+   * Forget a capability whose request was answered as quiescent, because control releases its lease with that answer.
+   * @param capability - Capability of the answered request.
+   */
+  release(capability: string): void { this.live.delete(capability) }
 
   /**
    * Bind a trusted supervisor request and run its work under that request's own capability. A broker call made by
    * `work` or by asynchronous work it starts carries this capability even after later requests bind theirs; control
    * keeps it valid while the request runs and, after a non-quiescent response, until it cancels the operation. A write
    * that `work` only awaits through a flush or loop another request started carries that request's capability, and a
-   * broker call outside any bound request carries the latest bound capability.
+   * broker call outside any bound request carries the latest bound capability. When control refuses a call because
+   * that lease has ended, the call is sent again under the most recently bound capability that is still live.
    * @param capability - Opaque control-issued lease capability of this request.
    * @param scope - Fixed assigned scope carried by trusted supervisor metadata.
    * @param work - The request's handling.
@@ -114,26 +134,31 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
   }
 
   /**
-   * Whether `error` is control's refusal of a broker call that carried a capability other than the current bound
-   * request's own, such as a write in a flush barrier that another request opened.
-   * @param error - A failure observed by the current bound request.
-   * @returns False outside a bound request and for a refusal of the request's own capability.
+   * Shared work, such as a write barrier, a resume or a turn, can outlive the request that started it while requests
+   * with their own leases still depend on it. Each refused capability leaves `live`, so the loop ends.
    */
-  refusedAnotherLease(error: unknown): boolean {
-    const own = this.requestCapability.getStore()
-    const refused = refusedCapabilities.get(Object(error) as object)
-    return own !== undefined && refused !== undefined && refused !== own
+  private async call(request: WorkerCall, signal?: AbortSignal): Promise<unknown> {
+    let capability = this.requestCapability.getStore() ?? this.capability
+    if (capability === undefined) throw new Error('worker history capability unavailable')
+    for (;;) {
+      try { return await this.send(capability, request, signal) } catch (error) {
+        if (!(error instanceof BrokerRefusal && error.leaseEnded)) throw error
+        this.live.delete(capability)
+        capability = [...this.live].at(-1)
+        // Control can have allocated a fork before the lease ended, and each allocation is another session.
+        if (capability === undefined || request.operation === 'allocate-fork') throw error
+      }
+    }
   }
 
-  private async call(request: WorkerCall, signal?: AbortSignal): Promise<unknown> {
-    const capability = this.requestCapability.getStore() ?? this.capability
-    if (capability === undefined) throw new Error('worker history capability unavailable')
-    const response = await fetch(new URL(WORKER_BROKER_PATH, this.origin), {
+  private async send(capability: string, request: WorkerCall, signal?: AbortSignal): Promise<unknown> {
+    const callSignal = AbortSignal.any([AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal])])
+    const response = abortableResponse(await fetch(new URL(WORKER_BROKER_PATH, this.origin), {
       method: 'POST', redirect: 'error',
       headers: { 'content-type': 'application/json', [WORKER_CAPABILITY_HEADER]: capability },
       body: JSON.stringify({ ...request, workerId: this.config.workerId, workspaceId: this.config.workspaceId }),
-      signal: AbortSignal.any([AbortSignal.timeout(this.config.requestTimeoutMs), ...(signal === undefined ? [] : [signal])]),
-    })
+      signal: callSignal,
+    }), callSignal)
     const reader = response.body?.getReader()
     const chunks: Uint8Array[] = []
     let length = 0
@@ -150,9 +175,7 @@ export class OwnedWorkerPersistence extends CoordinatedSessionPersistence implem
     }
     const receipt = JSON.parse(Buffer.concat(chunks, length).toString()) as BrokerResult
     if (!response.ok || receipt.error !== undefined) {
-      const refusal = new Error('worker history operation refused')
-      refusedCapabilities.set(refusal, capability)
-      throw refusal
+      throw new BrokerRefusal(response.status === 401)
     }
     return receipt.value
   }

@@ -1533,6 +1533,31 @@ describe('LocalPtySession bounds, signals, and teardown', () => {
     expect(tiny.read({ offset: 0, count: 1 }).text).toBe('')
   })
 
+  it('keeps the exact tail while output past the byte limit arrives in many chunks', async () => {
+    const terminal = new FakeTerminal()
+    const maxBytes = 4 * 1024 * 1024
+    const session = new LocalPtySession(
+      terminal,
+      config({ scrollbackLines: 10_000, scrollbackMaxBytes: maxBytes, maxReadBytes: maxBytes }),
+    )
+    // 1,027 bytes per line reaches the byte limit before the line limit. Cutting
+    // the whole retained text for each chunk takes minutes here, past the test timeout.
+    const lines = Array.from({ length: 8_000 }, (_, index) => `${String(index).padStart(6, '0')}€${'x'.repeat(1_017)}\n`)
+    for (const line of lines) terminal.emitData(line)
+
+    const all = Buffer.from(lines.join(''))
+    const page = session.read({ offset: 0, count: 10_000 })
+    expect(page.truncated).toBe(true)
+    expect(page.text === all.subarray(all.length - maxBytes).toString()).toBe(true)
+  })
+
+  it.each([[1, 'b'], [4, 'b'], [5, '😀b'], [6, '😀b'], [7, 'é😀b'], [8, 'aé😀b']])('cuts a %i-byte tail between code points', (maxReadBytes, tail) => {
+    const terminal = new FakeTerminal()
+    const session = new LocalPtySession(terminal, config({ maxReadBytes }))
+    terminal.emitData('aé😀b')
+    expect(session.read({})).toMatchObject({ text: tail, truncated: maxReadBytes < 8 })
+  })
+
   it('signals verified groups and refuses unresolved or shell-targeted hard kills', async () => {
     const terminal = new FakeTerminal()
     const inspector = new FakeInspector()

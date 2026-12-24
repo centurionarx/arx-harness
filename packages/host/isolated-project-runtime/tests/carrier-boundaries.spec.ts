@@ -73,6 +73,15 @@ describe('isolated carrier limits and private broker admission', () => {
   ])('rejects operator configuration that is not one explicit credential-free origin: $endpoint', async (runtimeConfig) => {
     await expect(storageHarness({ readyUsers: 0, runtimeConfig })).rejects.toThrow()
   })
+  it('loads only when the cancellation deadline exceeds the supervisor stop bound', async () => {
+    for (const cancellationTimeoutMs of [1999, 2000]) {
+      await expect(storageHarness({ readyUsers: 0, runtimeConfig: { cancellationTimeoutMs, supervisorStopTimeoutMs: 2000 } }))
+        .rejects.toThrow('cancellationTimeoutMs must exceed supervisorStopTimeoutMs')
+    }
+    await expect(storageHarness({ readyUsers: 0, runtimeConfig: { supervisorStopTimeoutMs: undefined } })).rejects.toThrow()
+    const h = await storageHarness({ readyUsers: 0, runtimeConfig: { cancellationTimeoutMs: 2001, supervisorStopTimeoutMs: 2000 } })
+    await h.close()
+  })
   it('rejects unsupported carrier methods, empty responses and oversized browser bodies before dispatch', async () => {
     const f = await setup({ maxRequestBytes: 200 })
     await expect(f.runtime.fetch(f.authority, new Request('http://fixture/api/host.describe'))).rejects.toMatchObject({ status: 403 })
@@ -185,7 +194,7 @@ describe('isolated carrier limits and private broker admission', () => {
     expect((await broker(WORKER_BROKER_PATH, 'GET')).status).toBe(404)
     expect((await broker('/unknown', 'POST')).status).toBe(404)
     expect((await broker(WORKER_BROKER_PATH, 'POST')).status).toBe(415)
-    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', { 'content-type': 'application/json' })).status).toBe(403)
+    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', { 'content-type': 'application/json' })).status).toBe(401)
     expect((await fetch(f.h.url! + WORKER_BROKER_PATH, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(1025) })).status).toBe(413)
     f.supervisor.hold(true)
     const accepted = f.supervisor.acceptedSignal()
@@ -201,7 +210,7 @@ describe('isolated carrier limits and private broker admission', () => {
     const exiting = once(operation.child!, 'close')
     await f.runtime.quiesce(f.authority.principal.userId); await exiting
     expect(await pending).toBe('cancelled')
-    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', headers)).status).toBe(403)
+    expect((await broker(WORKER_BROKER_PATH, 'POST', '{}', headers)).status).toBe(401)
   })
   it('preserves canonical RPC errors, rejects mismatched correlation and refuses empty/malformed peer bodies', async () => {
     const f = await setup()
@@ -218,25 +227,55 @@ describe('isolated carrier limits and private broker admission', () => {
     f.supervisor.rawReply('refused', {}, 503)
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).rejects.toMatchObject({ status: 502 })
   })
-  it('accepts only allowed neutral/owned host Remote events and bounds each SSE frame before parsing', async () => {
+  it('accepts only allowed neutral/owned host Remote events, skips the others and bounds each SSE frame before parsing', async () => {
     const f = await setup({ maxResponseBytes: 600 })
     const frame = (event: string, args: unknown[]) => ({ type: 'server-request', rpcId: randomUUID(),
       method: 'events.host', payload: { type: 'host/remote-event', event, args } })
     const values = [frame('credentials/change', []), frame('commands/change', []),
-      frame('agent-preset/selected', [f.meta.id, 'owned-preset']), frame('settings/document-updated', ['private-global'])]
+      frame('agent-preset/selected', [f.meta.id, 'owned-preset']), frame('settings/document-updated', ['private-global']),
+      frame('agent-preset/selected', ['another-session', 'foreign-preset']), frame('web/providers-updated', [])]
     f.supervisor.rawReply(values.map(value => 'data: ' + JSON.stringify(value) + '\n\n').join(''), { 'content-type': 'text/event-stream' })
     const controller = new AbortController(), seen: unknown[] = []
     const downlink = f.runtime.streamHost(f.authority, controller.signal)
     const collected = (async () => { for await (const value of downlink) seen.push(value.payload) })()
     await f.attach()
     await collected
-    expect(seen).toEqual([values[1]!.payload, values[2]!.payload])
+    expect(seen).toEqual([values[1]!.payload, values[2]!.payload, values[5]!.payload])
     f.supervisor.rawReply('', { 'content-type': 'text/event-stream' }, 204)
     const empty = f.runtime.streamHost(f.authority, controller.signal)[Symbol.asyncIterator]().next()
     await Promise.all([expect(empty).rejects.toMatchObject({ status: 502 }), f.attach()])
     f.supervisor.rawReply('data: ' + 'x'.repeat(601), { 'content-type': 'text/event-stream' })
     const bounded = f.runtime.streamMux(f.authority, controller.signal)[Symbol.asyncIterator]().next()
     await Promise.all([expect(bounded).rejects.toMatchObject({ status: 502, code: 'RUNTIME_LIMIT' }), f.attach()])
+  })
+  it('ends the stream without an error when a session is deleted while its preset event waits for the ownership check', async () => {
+    const f = await setup()
+    const frame = (event: string, args: unknown[]) => ({ type: 'server-request', rpcId: randomUUID(),
+      method: 'events.host', payload: { type: 'host/remote-event', event, args } })
+    f.supervisor.rawReply('data: ' + JSON.stringify(frame('agent-preset/selected', [f.meta.id, 'owned-preset'])) + '\n\n',
+      { 'content-type': 'text/event-stream' })
+    const reached = Promise.withResolvers<undefined>(), resumed = Promise.withResolvers<undefined>()
+    const identity = f.h.ctx.webIdentity, authorizeOwner = identity.authorizeOwner.bind(identity)
+    const refusals: unknown[] = []
+    const checks = vi.spyOn(identity, 'authorizeOwner').mockImplementation(async (...args) => {
+      if (args[1].kind !== 'session' || args[1].sessionId !== f.meta.id) return authorizeOwner(...args)
+      reached.resolve(undefined)
+      await resumed.promise
+      return authorizeOwner(...args).catch((error: unknown) => { refusals.push(error); throw error })
+    })
+    try {
+      const seen: unknown[] = []
+      const collected = (async () => {
+        for await (const value of f.runtime.streamHost(f.authority, new AbortController().signal)) seen.push(value.payload)
+      })()
+      await Promise.all([reached.promise, f.attach()])
+      checks.mockImplementation(authorizeOwner)
+      await f.h.ctx.projectStorage.deleteSession(f.authority, f.meta.id)
+      resumed.resolve(undefined)
+      await collected
+      expect(refusals).toMatchObject([{ status: 403, code: 'OWNER_FORBIDDEN' }])
+      expect(seen).toEqual([])
+    } finally { resumed.resolve(undefined); checks.mockRestore() }
   })
   it('refuses the final dispatch when another USER cancellation fails between genuine revalidation and dispatch continuation', async () => {
     const f = await setup({})

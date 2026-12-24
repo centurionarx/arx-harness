@@ -1,0 +1,15 @@
+# Live-limit overlay: allow one live continuable child per root agent. The
+# fence holds the first child until its parent's spawn turn ends, so the second
+# start always meets a full limit.
+- id: base
+  name: '@arx-ai/cordis-plugin-include'
+  config:
+    path: ./cordis.yml
+    patches:
+      - id: subagent
+        name: '@arx-ai/arx-subagent'
+        config:
+          maxLiveContinuablesPerRoot: 1
+
+- id: spawn-turn-fence
+  name: './tests/fixtures/subagent-spawn-turn-fence.ts'

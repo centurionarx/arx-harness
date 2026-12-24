@@ -6,7 +6,7 @@ POSTs go only to `https://api.resend.com/emails` with the registered recipient, 
 
 Links use canonical deployment origins and `#reset=` or `#invite=` fragments. The browser removes the fragment before rendering, and only POST consumes the token. Keys and links never enter adapter logs or admin responses. A recipient's established recovery email cannot be rewritten by MASTER.
 
-Unit fixtures replace only the external fetch boundary and send no email. Real sender/domain/key configuration and recipient delivery require distinct operational authorization under [the deployment proposal](../../../.agents/notes/proposed/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md).
+Unit fixtures replace only the external fetch boundary and send no email. Real sender/domain/key configuration and recipient delivery require distinct operational authorization under [the control-plane decision](../../../.agents/notes/implemented/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md).
 
 ## Model Experience
 

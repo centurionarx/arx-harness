@@ -13,10 +13,14 @@ import { WebSocketDownlinks } from '../src/websocket-downlink.ts'
 type MuxSource = (signal: AbortSignal) => AsyncIterable<RpcRequest<MuxFrame>>
 type HostSource = (signal: AbortSignal) => AsyncIterable<RpcRequest<HostFrame>>
 
+/** Default reporter: a test that ends no stream with an error must not report one. */
+const unexpectedFailure = vi.fn()
+
 const running: (() => Promise<void>)[] = []
 
 afterEach(async () => {
   await Promise.all(running.splice(0).map(close => close()))
+  expect(unexpectedFailure.mock.calls.splice(0)).toEqual([])
 })
 
 function untilAbort(signal: AbortSignal): Promise<void> {
@@ -99,7 +103,7 @@ describe('WebSocket downlinks', () => {
           hostAborted = true
         }
       },
-    ))
+    ), unexpectedFailure)
     const host = await serve(downlinks)
     running.push(host.close)
 
@@ -142,7 +146,7 @@ describe('WebSocket downlinks', () => {
         }
       },
       idle,
-    ))
+    ), unexpectedFailure)
     const host = await serve(downlinks)
     running.push(host.close)
     const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
@@ -155,22 +159,60 @@ describe('WebSocket downlinks', () => {
     await vi.waitFor(() => { expect(aborted).toBe(true) })
   })
 
-  it('sends stream/error before closing when a source fails', async () => {
+  it.each(['mux', 'host'] as const)('reports a failed %s source on the server and sends the browser a fixed stream/error before closing', async (kind) => {
+    const failure = new Error('source failed with a private detail')
+    const source = async function * (): AsyncGenerator<never> { throw failure }
+    const report = vi.fn()
+    const downlinks = new WebSocketDownlinks(kind === 'mux' ? api(source, idle) : api(idle, source), report)
+    const host = await serve(downlinks)
+    running.push(host.close)
+    const socket = new WebSocket(`${host.origin}${kind === 'mux' ? MUX_EVENTS_PATH : HOST_EVENTS_PATH}`)
+    const frame = read(socket)
+    const closed = once(socket, 'close')
+    expect(await frame).toEqual({
+      type: 'server-request',
+      rpcId: expect.any(String) as string,
+      method: 'stream/error',
+      payload: { type: 'stream/error', error: { code: 'internal', message: 'Event stream failed', details: {} } },
+    })
+    await closed
+    expect(report.mock.calls).toEqual([[kind, failure]])
+  })
+
+  it('does not report a frame refused by a socket that is already closing', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let finish!: () => void
+    const finished = new Promise<void>((resolve) => { finish = resolve })
+    let sourceSignal: AbortSignal | undefined
+    let abortedAtRefusal: boolean | undefined
     const downlinks = new WebSocketDownlinks(api(
-      async function * () {
-        throw new Error('mux source failed')
+      async function * (signal) {
+        sourceSignal = signal
+        try {
+          await gate
+          yield {
+            rpcId: RpcId('closing'),
+            payload: { type: 'session/subscribed', sessionId: 'session-closing' as never, lastSeq: 0 },
+          }
+        } finally {
+          abortedAtRefusal = sourceSignal.aborted
+          finish()
+        }
       },
       idle,
-    ))
+    ), unexpectedFailure)
     const host = await serve(downlinks)
     running.push(host.close)
     const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
-    const failure = read(socket)
+    await once(socket, 'open')
+    const accepted = await acceptedSocket(downlinks)
     const closed = once(socket, 'close')
-    expect((await failure).payload).toEqual({
-      type: 'stream/error',
-      error: { code: 'internal', message: 'Error: mux source failed', details: {} },
-    })
+    // The close handshake needs the network, so the frame reaches the socket before the source is aborted.
+    accepted.close()
+    release()
+    await finished
+    expect(abortedAtRefusal).toBe(false)
     await closed
   })
 
@@ -185,7 +227,7 @@ describe('WebSocket downlinks', () => {
         }
       },
       idle,
-    ))
+    ), unexpectedFailure)
     const host = await serve(downlinks)
     running.push(host.close)
     const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
@@ -217,7 +259,7 @@ describe('WebSocket downlinks', () => {
         }
       },
       idle,
-    ))
+    ), unexpectedFailure)
     const host = await serve(downlinks)
     running.push(host.close)
     const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
@@ -231,6 +273,7 @@ describe('WebSocket downlinks', () => {
   })
 
   it('contains socket send callback failures and closes the downlink', async () => {
+    const report = vi.fn()
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     const downlinks = new WebSocketDownlinks(api(
@@ -242,7 +285,7 @@ describe('WebSocket downlinks', () => {
         }
       },
       idle,
-    ))
+    ), report)
     const host = await serve(downlinks)
     running.push(host.close)
     const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
@@ -262,11 +305,12 @@ describe('WebSocket downlinks', () => {
     release()
     await closed
     expect(send).toHaveBeenCalledTimes(2)
+    expect(report.mock.calls).toEqual([['mux', new Error('socket send failed')]])
     send.mockRestore()
   })
 
   it('rejects when its acceptor has already closed', async () => {
-    const downlinks = new WebSocketDownlinks(api(idle, idle))
+    const downlinks = new WebSocketDownlinks(api(idle, idle), unexpectedFailure)
     await downlinks.close()
     await expect(downlinks.close()).rejects.toThrow('The server is not running')
   })
@@ -288,7 +332,7 @@ describe('WebSocket downlinks', () => {
         }
       },
       idle,
-    ))
+    ), unexpectedFailure)
     const host = await serve(downlinks)
     const socket = new WebSocket(`${host.origin}${MUX_EVENTS_PATH}`)
     await once(socket, 'open')

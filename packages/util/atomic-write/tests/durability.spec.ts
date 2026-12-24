@@ -73,7 +73,7 @@ vi.mock('../src/win32.ts', () => ({
 const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 const root = resolve('atomic-fixture')
 const target = join(root, 'settings.yaml')
-const { writeFileAtomic } = await import('../src/index.ts')
+const { ensurePrivateDirectory, writeFileAtomic } = await import('../src/index.ts')
 
 function platform(value: 'linux' | 'win32'): void {
   Object.defineProperty(process, 'platform', { ...originalPlatform, value })
@@ -174,6 +174,20 @@ describe('atomic replacement commit point', () => {
     expect(io.calls.find(call => call.op === 'directory.create')?.args[1]).toBe(true)
     expect(io.calls.some(call => call.op === 'rmdir')).toBe(true)
     expect(io.visible).toBe('new')
+  })
+
+  it('creates missing private directories by mode on POSIX and by protected DACL on Windows', async () => {
+    const directory = join(root, 'first', 'second')
+    await ensurePrivateDirectory(directory)
+    expect(io.calls).toEqual([{ op: 'mkdir', args: [directory, { recursive: true, mode: 0o700 }] }])
+    io.calls.length = 0
+    platform('win32')
+    await ensurePrivateDirectory(directory)
+    expect(io.calls.filter(call => call.op === 'directory.create').map(call => call.args[1])).toEqual([true, true])
+    expect(io.calls.filter(call => call.op === 'directory.publish').map(call => call.args[1])).toEqual([join(root, 'first'), directory])
+    io.calls.length = 0
+    await ensurePrivateDirectory(directory)
+    expect(io.calls).toEqual([{ op: 'stat', args: [directory] }])
   })
 
   it('publishes ordinary Windows ancestors with their inherited policy', async () => {

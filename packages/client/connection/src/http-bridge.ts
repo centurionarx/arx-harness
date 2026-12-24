@@ -23,6 +23,13 @@ export interface FetchHandler {
   acceptRequest?(request: IncomingMessage): Promise<Response | undefined>
 }
 
+/** Keeps each dispatched Request alive as long as its node:http response. Node
+ * links a Request's signal to the signal it was built from only weakly, so a
+ * garbage collection that finds no reference to the Request would leave the
+ * handler running after the client disconnects. A local variable is no such
+ * reference: compiled code drops it after its last use. */
+const dispatchedRequests = new WeakMap<ServerResponse, Request>()
+
 /**
  * Bridge one node:http request to the fetch-shaped handler (client close
  * aborts; SSE bodies stream out chunk by chunk).
@@ -83,6 +90,7 @@ export async function bridge(
     ...chunks.length > 0 ? { body: Buffer.concat(chunks) } : {},
     signal: abort.signal,
   })
+  dispatchedRequests.set(res, request)
   const response = await apiHandler.fetch(request)
   res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
   if (response.body === null) {
@@ -93,8 +101,9 @@ export async function bridge(
     // Backpressure: a false return means the socket buffer is full — wait for drain
     // instead of buffering unboundedly (slow/suspended SSE consumers). 'close' also
     // resolves so a mid-wait disconnect can't park this loop forever; the close
-    // handler above aborts the handler stream, which then ends the iteration.
-    if (!res.write(chunk)) {
+    // handler above aborts the handler stream, which then ends the iteration. A response
+    // that is already destroyed emits neither event again, so its rest is read and dropped.
+    if (!res.destroyed && !res.write(chunk)) {
       await new Promise<void>((resolve) => {
         const done = (): void => {
           res.off('drain', done)

@@ -47,4 +47,4 @@ What the retired tooling recorded, for anyone who revives a sync:
 
 Reviving a sync is warranted only when an owner names a specific original-project change to take, or a recurring review cadence with someone who runs it. Absence of the tooling is checked by `git grep` for its command and file names returning nothing, and by `verify-vendor-name` passing with no path exemption.
 
-What this gives up: upstream fixes reach this tree only when someone notices them, and nothing records which original-project decision was taken, dropped, or never read. The [first-sync section of the release proposal](../../proposed/process/2026-09-05-ship-sync-integrate-then-translate.md#phase-2--the-upstream-sync-policy) is abandoned with the tooling.
+What this gives up: upstream fixes reach this tree only when someone notices them, and nothing records which original-project decision was taken, dropped, or never read. The [first-sync section of the release proposal](../../rejected/process/2026-09-05-ship-sync-integrate-then-translate.md#phase-2--the-upstream-sync-policy) is abandoned with the tooling.

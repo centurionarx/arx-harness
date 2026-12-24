@@ -255,6 +255,22 @@ function installUser(ctx: Context, publicFace: () => PublicInjected, projectRunt
         await auth.userRequest('DELETE', '/user/workspaces/' + encodeURIComponent(workspaceId) + '/grouping')
         if (same(epoch)) await refreshProject(epoch)
       }) },
+      deleteWorkspace: (workspaceId) => { void perform(async (epoch) => {
+        let unconfirmed = false
+        try { await auth.userRequest('DELETE', '/user/workspaces/' + encodeURIComponent(workspaceId)) }
+        catch (cause) {
+          // The server deletes before it waits for running work, so the listing must refresh here as well.
+          if (authErrorCode(cause) !== 'AUTH_QUIESCENCE_FAILED') throw cause
+          unconfirmed = true
+        }
+        if (!same(epoch)) return
+        actions.closeHistory()
+        const refreshed = refreshProject(epoch)
+        if (!unconfirmed) { await refreshed; return }
+        // A failed refresh must not hide that the workspace is already deleted.
+        await Promise.allSettled([refreshed])
+        throw new AuthHttpError(503, 'WORKSPACE_STOP_UNCONFIRMED')
+      }) },
     }
   }
   if (!projectRuntimeAvailable) {

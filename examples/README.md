@@ -25,3 +25,7 @@ An opt-in Web overlay for durable, Session-local reminders. It supports positive
 ## acp-agent
 
 An Agent Client Protocol automation server for programmatic clients, with session, permission, and cancellation support. See the [ACP example reference](acp-agent/README.md).
+
+## web-auth-supervisor
+
+The authenticated Web deployment with real control services, the supervisor and one worker process per workspace, against a scripted model server. See the [web-auth supervisor example reference](web-auth-supervisor/README.md).

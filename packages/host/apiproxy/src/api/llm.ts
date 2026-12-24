@@ -29,6 +29,14 @@ export interface ConfigurableProviderView {
    * surface must treat absence as "unknown", not as "shipped".
    */
   declared?: boolean
+  /**
+   * Why the stored configuration of this route cannot be served, as its
+   * adapter states it. Never quotes a field meant to hold a credential or a
+   * credential reference; other fields may be quoted as typed. Present only
+   * while that configuration fails; `active` then tells whether the route
+   * still serves an earlier configuration.
+   */
+  unserviceableReason?: string
 }
 
 /** Llm-domain unary methods (the map keys llm.* of RpcMethodMap). */

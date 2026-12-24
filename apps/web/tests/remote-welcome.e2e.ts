@@ -8,6 +8,7 @@ import {
   WELCOME_NOTICE_COPY,
   type WebScaffold,
 } from './scaffold.ts'
+import { newAuthorizedPage } from './support.ts'
 
 const MODE = webSnapshotMode()
 
@@ -25,7 +26,7 @@ describe.skipIf(MODE === 'record')('web e2e: remote welcome notice', () => {
     browser = await chromium.launch()
     // Narrower than the lane baseline {@link newEnglishPage} fixes: this
     // scenario pins the notice's remote-authority layout.
-    page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'en-US' })
+    page = await newAuthorizedPage(browser, { viewport: { width: 1440, height: 960 }, locale: 'en-US' })
     tripwire = watchConsole(page)
     await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
     await page.waitForSelector('#root', { timeout: 30_000 })

@@ -19,7 +19,7 @@ import {
   acknowledgeReloadConnectionLoss, assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, newAuthorizedPage } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/settings-chrome', import.meta.url))
 const DIALOG_EXPECTED = join(SNAPSHOT_DIR, 'dialog.expected.md')
@@ -191,6 +191,11 @@ describe('web e2e: settings modal and General preferences', () => {
     await page.keyboard.press('Escape')
 
     // Hold real plugin bundles so the shell-owned loading page remains observable.
+    // The route stays registered and passes requests through once released.
+    // Playwright intercepts every request of a page that has a route, and
+    // removing the last route during the load can leave requests unanswered in
+    // Chromium 149, so the page never finishes loading. `unrouteAll` with
+    // `behavior: 'wait'` waits only for this handler, not for other requests.
     const pluginPattern = /\/plugins\/@arx-ai\/arx-client-ui-theme\/client\.js(?:\?.*)?$/
     let releaseBundles = (): void => {}
     const bundlesReleased = new Promise<void>((resolve) => { releaseBundles = resolve })
@@ -222,7 +227,6 @@ describe('web e2e: settings modal and General preferences', () => {
     } finally {
       releaseBundles()
       await reload
-      await page.unroute(pluginPattern)
     }
 
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
@@ -474,7 +478,7 @@ describe('web e2e: settings modal and General preferences', () => {
     // are indistinguishable here; what this pins is that a browser naming a
     // shipped language resolves it and stores nothing.
     const fresh = await launchWebScaffold({})
-    const enPage = await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: 'en-US' })
+    const enPage = await newAuthorizedPage(browser, { viewport: { width: 1680, height: 1000 }, locale: 'en-US' })
     const enTripwire = watchConsole(enPage)
     onTestFailed(() => saveFailureShot(enPage, 'web-e2e-settings-browser-language'))
     try {
@@ -500,7 +504,7 @@ describe('web e2e: settings modal and General preferences', () => {
     // language this deployment does not ship, so resolution falls through the
     // registry miss to FALLBACK_LOCALE.
     const fresh = await launchWebScaffold({})
-    const frPage = await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: 'fr-FR' })
+    const frPage = await newAuthorizedPage(browser, { viewport: { width: 1680, height: 1000 }, locale: 'fr-FR' })
     const frTripwire = watchConsole(frPage)
     onTestFailed(() => saveFailureShot(frPage, 'web-e2e-settings-unshipped-language'))
     try {

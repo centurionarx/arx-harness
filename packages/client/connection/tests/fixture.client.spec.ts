@@ -341,7 +341,7 @@ describe('createFixtureApi', () => {
     expect(idleCancel.result).toMatchObject({ ok: true })
   })
 
-  it('a goal pause mid-replay interrupts the running turn like the host does', async () => {
+  it.each(['pause', 'clear'] as const)('a goal %s mid-replay interrupts the running turn like the host does', async (verb) => {
     const api = createFixtureApi()
     const created = await api.sessions.create(req({}))
     if (!created.result.ok) throw new Error('create failed')
@@ -355,19 +355,41 @@ describe('createFixtureApi', () => {
     await api.sessions.prompt(req({ sessionId: id, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'render markdown' }] }))
     await new Promise(resolve => setTimeout(resolve, 120)) // a couple of typewriter ticks
 
-    const paused = await api.goals.pause(req({ sessionId: id, ref: goal.result.value.ref }))
-    expect(paused.result.ok).toBe(true)
+    const accepted = await api.goals[verb](req({ sessionId: id, ref: goal.result.value.ref }))
+    expect(accepted.result.ok).toBe(true)
 
     const frames = await framesPromise
     const events = frames.filter((f): f is Extract<MuxFrame, { type: 'session/event' }> => f.type === 'session/event')
     expect(events.at(-1)?.event.type).toBe('turn/end')
     const finalize = events.find(f => f.event.type === 'assistant/message')
     expect(JSON.stringify(finalize?.event.data)).toContain(' (interrupted)')
-    // A rejected pause leaves a later replay running.
+    // A rejected mutation leaves a later replay running.
     await api.sessions.prompt(req({ sessionId: id, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'render markdown' }] }))
-    const stale = await api.goals.pause(req({ sessionId: id, ref: goal.result.value.ref }))
+    const stale = await api.goals[verb](req({ sessionId: id, ref: goal.result.value.ref }))
     expect(stale.result.ok).toBe(false)
     await api.sessions.cancel(req({ sessionId: id }))
+  })
+
+  it('clearing a paused goal mid-replay leaves the running turn alone', async () => {
+    const api = createFixtureApi()
+    const created = await api.sessions.create(req({}))
+    if (!created.result.ok) throw new Error('create failed')
+    const id = created.result.value.sessionId
+    const goal = await api.goals.create(req({ sessionId: id, objective: 'ship it' }))
+    if (!goal.result.ok) throw new Error('goal create failed')
+    const paused = await api.goals.pause(req({ sessionId: id, ref: goal.result.value.ref }))
+    if (!paused.result.ok) throw new Error('goal pause failed')
+    const abort = new AbortController()
+    const framesPromise = collect<MuxFrame>(api.events.mux(req({}), abort.signal), abort,
+      frames => frames.some(f => f.type === 'session/event' && f.event.type === 'turn/end'))
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await api.sessions.prompt(req({ sessionId: id, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'short' }] }))
+
+    const cleared = await api.goals.clear(req({ sessionId: id, ref: paused.result.value.ref }))
+    expect(cleared.result.ok).toBe(true)
+
+    const frames = await framesPromise
+    expect(JSON.stringify(frames)).not.toContain('(interrupted)')
   })
 
   it('steer during a replay lands a user/message inside the current turn and the replay continues', async () => {

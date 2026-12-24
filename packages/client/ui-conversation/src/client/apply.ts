@@ -17,13 +17,14 @@ import type {
   ComposerChainProps, ConversationInjected, ConversationSessionHeaderInjected, ConversationSessionInjected,
   DetailsInjected,
 } from './contract/slots.ts'
-import type { InputNotice } from './input/contract.ts'
+import type { InputNotice, SubmitAttempt } from './input/contract.ts'
 import { createChatStore } from './stores.ts'
 import { ConversationController, UnsupportedImageMediaTypeError } from './service.ts'
 import type { IConversation } from './service.ts'
 import { ComposerBlockRegistry } from './input/blocks.ts'
 import type { ComposerBlock } from './input/blocks.ts'
 import { InputHub } from './input/hub.ts'
+import { projectClipboard } from './input/machine.ts'
 import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { InputBar } from './skeleton/InputBar.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
@@ -192,6 +193,12 @@ export function apply(ctx: Context): void {
     },
   }), 'ui-conversation: input standard-kit provider')
 
+  // The send that last refused a Workspace switch: a second pick during the same
+  // send goes through, so a send that never settles cannot hold the user.
+  let refusedSwitchAttempt: SubmitAttempt | undefined
+  // Connections can complete out of order; only the latest pick may act.
+  let latestPick = 0
+
   // Resident current-session-optional shell. It owns the stable Hero/composer
   // frame while strict session slots fill only their session-bound regions.
   slots.register({
@@ -215,13 +222,25 @@ export function apply(ctx: Context): void {
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       hooks: { composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId) },
       selectWorkspace: async (workspaceId) => {
+        const pick = ++latestPick
         const nextId = await workspaces.connectWorkspace(workspaceId)
+        if (pick !== latestPick) return
         if (sessionId !== undefined && nextId !== sessionId) {
+          // Read after the connection: Enter can start a send while it is pending.
           const from = inputHub.shell(sessionId)
-          const draft = from.snapshot.draft
-          const imageIds = from.snapshot.imageIds
+          const { attempt, snapshot } = from
+          if (attempt !== undefined && attempt !== refusedSwitchAttempt) {
+            refusedSwitchAttempt = attempt
+            from.notifyDuringAttempt(t('workspace.sendInFlight'))
+            throw new Error('ui-conversation: workspace not switched, a send is in flight')
+          }
+          // References travel as their stored text, which still sends as a reference; the visible label alone would not.
+          const draft = projectClipboard(snapshot), { imageIds } = snapshot
           const next = inputHub.shell(nextId)
-          if (imageIds.length === 0 || next.addImages(imageIds)) {
+          // The composer reads its stored draft only when its view mounts, so check the store too.
+          const free = next.snapshot.draft === '' && next.snapshot.imageIds.length === 0
+            && chatStore.create(nextId).store.getSnapshot().draft === ''
+          if (attempt === undefined && free && (imageIds.length === 0 || next.addImages(imageIds))) {
             if (draft !== '') {
               next.setDraft(draft)
               from.setDraft('')
@@ -265,7 +284,7 @@ export function apply(ctx: Context): void {
         cancelRevealTurn: () => { revealGeneration += 1 },
         views,
         releaseSessionImages: (id) => { conversation.releaseSessionImages(id) },
-        bindDraftMirror: write => inputHub.shell(sessionId).bindMirror(write),
+        bindDraftMirror: (write) => { inputHub.shell(sessionId).bindMirror(write) },
       }
     },
   }, ConversationSession)
@@ -342,8 +361,9 @@ export function apply(ctx: Context): void {
           }
         },
         removeImage: (id) => {
-          conversation.releaseDraftImage(id)
           shell.removeImage(id)
+          // The shell refuses removal during a send, which may still fail and need the file for a retry.
+          if (!shell.snapshot.imageIds.includes(id)) conversation.releaseDraftImage(id)
         },
         draftImages: ids => conversation.draftImages(ids),
         resolveSubmitMode: (running, gesture, steeringAvailable) =>

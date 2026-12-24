@@ -136,6 +136,66 @@ describe('web-app runtime glue', () => {
     await ctx.fiber.dispose()
   })
 
+  it('hands the access link only to the terminal and the browser, never to the model or the shell', async () => {
+    stageDist()
+    const ctx = new Context()
+    ctx.provide('webServer', fakeHttpServer().server)
+    let code = 'code-one'
+    ctx.provide('connection', { accessCode: () => code } as never)
+    let resolveShell: (() => Record<string, string>) | undefined
+    ctx.provide('shellEnv', {
+      register: (contribution: BashContribution) => {
+        resolveShell = contribution.resolve
+        return () => {}
+      },
+    } as never)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const openBrowser = vi.fn(async () => {})
+    internals.openBrowser = openBrowser
+    apply(ctx, new Config({ openBrowser: true, printUrl: true, surfaceContext: true, trustedHosts: [] }))
+    await ctx.plugin(SystemPrompt, { persona: '' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(openBrowser).toHaveBeenCalledWith('http://127.0.0.1:4567/#access=code-one')
+    expect(log.mock.calls.map(([line]) => String(line))).toMatchInlineSnapshot(`
+      [
+        "arx web: http://127.0.0.1:4567/#access=code-one",
+        "arx web: opening the default browser; pass --no-open to disable",
+      ]
+    `)
+
+    // The code changes after each grant; a later request shows the current one.
+    log.mockClear()
+    code = 'code-two'
+    ctx.emit('connection/access', 'granted')
+    ctx.emit('connection/access', 'link-requested')
+    expect(log.mock.calls.map(([line]) => String(line))).toMatchInlineSnapshot(`
+      [
+        "arx web: a browser received access; if you did not open it, restart arx to end all access",
+        "arx web: a browser without access asked for the link; open it only in a browser you trust",
+        "arx web: http://127.0.0.1:4567/#access=code-two",
+      ]
+    `)
+
+    const assembly = await ctx.systemPrompt.assemble()
+    expect(JSON.stringify([assembly.sections, resolveShell?.()])).not.toMatch(/code-one|code-two|#access/)
+    await ctx.fiber.dispose()
+  })
+
+  it('prints a requested link even when activation printing is off', async () => {
+    stageDist()
+    const ctx = new Context()
+    ctx.provide('webServer', fakeHttpServer().server)
+    ctx.provide('connection', { accessCode: () => 'code' } as never)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    apply(ctx, new Config({ openBrowser: false, printUrl: false, surfaceContext: false, trustedHosts: [] }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    ctx.emit('connection/access', 'granted')
+    expect(log).not.toHaveBeenCalled()
+    ctx.emit('connection/access', 'link-requested')
+    expect(log).toHaveBeenCalledTimes(2)
+    await ctx.fiber.dispose()
+  })
+
   it('publishes no readiness side effect when printing and browser opening are disabled', async () => {
     stageDist()
     const ctx = new Context()

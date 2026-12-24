@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-acp",
   "description": "Automation-only Agent Client Protocol server for driving arx Harness agents over JSON-RPC stdio",
-  "version": "1.0.147",
+  "version": "1.0.167",
   "publishConfig": {
     "access": "public"
   },
@@ -42,7 +42,8 @@
     "@arx-ai/arx-llm": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-user-approval": "workspace:^",
-    "@arx-ai/cordis": "workspace:^"
+    "@arx-ai/cordis": "workspace:^",
+    "@arx-ai/cordis-plugin-loader": "workspace:^"
   },
   "devDependencies": {
     "@arx-ai/arx-attachment": "workspace:^",
@@ -54,6 +55,7 @@
     "@arx-ai/arx-session": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
     "@arx-ai/arx-user-approval": "workspace:^",
-    "@arx-ai/cordis": "workspace:^"
+    "@arx-ai/cordis": "workspace:^",
+    "@arx-ai/cordis-plugin-loader": "workspace:^"
   }
 }

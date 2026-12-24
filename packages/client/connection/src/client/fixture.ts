@@ -1973,6 +1973,8 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       appendGoalChange(id, {
         kind: 'goal/change', version: 1, operation: 'clear', cleared: tombstone, clearedAt: Date.now(),
       })
+      // Host parity: clearing an active goal cancels the session's running turn.
+      if (current.goal.phase === 'active') cancelRunningTurn(id)
       return { ok: true, value: tombstone }
     },
   }

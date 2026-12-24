@@ -285,6 +285,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['if `agent` is not the exact live registry entry for its id, or its creation announcement already began (including a reentrant call from a creation listener).'],
       },
       {
+        signature: 'pendingCreation(agent: Agent): Promise<void> | undefined',
+        description: 'Read the unsettled asynchronous work that `agent/created` listeners returned for one live agent. A driver waits for it before its first prompt assembly, so tools and prompt sections installed by an asynchronous listener reach the first model request. Listener rejections are already reported and never reject this promise.',
+        parameters: [{ name: 'agent', description: 'the live agent whose creation notification to inspect.' }],
+        returns: 'a promise that resolves once every returned promise settles, or undefined when no listener returned one, all of them settled, or `agent` is not the exact live registry entry for its id.',
+      },
+      {
         signature: 'get(id: SessionId): Agent | undefined',
         description: 'Look up a live agent.',
         parameters: [{ name: 'id', description: 'the shared agent/session id to look up.' }],
@@ -912,7 +918,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'clear\') clear(agent: Agent, ref: GoalRef): GoalRef',
-        description: 'Clear the current goal while retaining a durable tombstone and history.',
+        description: 'Clear the current goal while retaining a durable tombstone and history. Clearing an active goal also cancels the running turn of a runtime-root agent under the terms of pause: the clear commits first, a rejected ref cancels nothing, the cancellation records the `user` cause, pending inbox input stays queued, and a live child agent keeps its turn. Clearing a paused, blocked, or complete goal leaves the running turn untouched.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the tombstone ref whose revision is one past the cleared snapshot.',
       },
@@ -1246,16 +1252,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'capability', description: 'Opaque control-issued lease capability.' }, { name: 'scope', description: 'Fixed assigned scope carried by trusted supervisor metadata.' }],
       },
       {
-        signature: 'runBound<T>(capability: string, scope: OwnerScope, work: () => Promise<T>): Promise<T>',
-        description: 'Bind a trusted supervisor request and run its work under that request\'s own capability. A broker call made by `work` or by asynchronous work it starts carries this capability even after later requests bind theirs; control keeps it valid while the request runs and, after a non-quiescent response, until it cancels the operation. A write that `work` only awaits through a flush or loop another request started carries that request\'s capability, and a broker call outside any bound request carries the latest bound capability.',
-        parameters: [{ name: 'capability', description: 'Opaque control-issued lease capability of this request.' }, { name: 'scope', description: 'Fixed assigned scope carried by trusted supervisor metadata.' }, { name: 'work', description: 'The request\'s handling.' }],
-        returns: 'The result of `work`.',
+        signature: 'release(capability: string): void',
+        description: 'Forget a capability whose request was answered as quiescent, because control releases its lease with that answer.',
+        parameters: [{ name: 'capability', description: 'Capability of the answered request.' }],
       },
       {
-        signature: 'refusedAnotherLease(error: unknown): boolean',
-        description: 'Whether `error` is control\'s refusal of a broker call that carried a capability other than the current bound request\'s own, such as a write in a flush barrier that another request opened.',
-        parameters: [{ name: 'error', description: 'A failure observed by the current bound request.' }],
-        returns: 'False outside a bound request and for a refusal of the request\'s own capability.',
+        signature: 'runBound<T>(capability: string, scope: OwnerScope, work: () => Promise<T>): Promise<T>',
+        description: 'Bind a trusted supervisor request and run its work under that request\'s own capability. A broker call made by `work` or by asynchronous work it starts carries this capability even after later requests bind theirs; control keeps it valid while the request runs and, after a non-quiescent response, until it cancels the operation. A write that `work` only awaits through a flush or loop another request started carries that request\'s capability, and a broker call outside any bound request carries the latest bound capability. When control refuses a call because that lease has ended, the call is sent again under the most recently bound capability that is still live.',
+        parameters: [{ name: 'capability', description: 'Opaque control-issued lease capability of this request.' }, { name: 'scope', description: 'Fixed assigned scope carried by trusted supervisor metadata.' }, { name: 'work', description: 'The request\'s handling.' }],
+        returns: 'The result of `work`.',
       },
       {
         signature: 'override async readRawPage(id: SessionId, request: SessionRawArtifactPageRequest, signal?: AbortSignal): Promise<SessionRawArtifactPage>',
@@ -1547,14 +1552,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async createWorkspace(authority: RequestAuthority, projectId: ProjectId, name: string): Promise<UserWorkspaceSummary>',
-        description: 'Create an owned workspace volume with an opaque server id.',
+        description: 'Create an owned workspace volume with an opaque server id. Creations of one user apply one at a time, so concurrent requests cannot exceed `maxWorkspacesPerUser`; workspaces removed from grouping still count.',
         parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'projectId', description: 'Owned project.' }, { name: 'name', description: 'Display name, never a host path.' }],
         returns: 'User-safe workspace metadata.',
+        throws: ['WebIdentityError `WORKSPACE_LIMIT` (409) when the user already owns the configured maximum.'],
       },
       {
         signature: 'async workspaces(authority: RequestAuthority, projectId: ProjectId, cursor?: string): Promise<WorkspacesPage>',
-        description: 'List grouping metadata without inspecting any user directory.',
-        parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'projectId', description: 'Owned project.' }, { name: 'cursor', description: 'Last returned workspace id.' }],
+        description: 'List workspace metadata without inspecting any user directory. Workspaces removed from grouping are included with `grouped: false`, because they still count toward `maxWorkspacesPerUser`; a page can hold fewer entries than `pageSize` when the index still has a row whose workspace was deleted.',
+        parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'projectId', description: 'Owned project.' }, { name: 'cursor', description: 'Last scanned workspace id.' }],
         returns: 'Owner-authorized workspace metadata page.',
       },
       {
@@ -1573,6 +1579,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async removeGrouping(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>',
         description: 'Remove a grouping registration while preserving every identity, history artifact and workspace file.',
         parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'workspaceId', description: 'Owned workspace.' }],
+      },
+      {
+        signature: 'async deleteWorkspace(authority: RequestAuthority, workspaceId: WorkspaceId): Promise<void>',
+        description: 'Delete a workspace and release its place in `maxWorkspacesPerUser`. The identity tombstone commits first and denies the workspace and its sessions; the call then waits until every running operation of the user has stopped. The volume directory and the session logs stay on disk for the operator.',
+        parameters: [{ name: 'authority', description: 'Issued USER authority.' }, { name: 'workspaceId', description: 'Owned workspace, grouped or not.' }],
+        throws: ['WebIdentityError `AUTH_QUIESCENCE_FAILED` (503) when the workspace is deleted but a stop is unconfirmed.'],
       },
       {
         signature: 'async rename(authority: RequestAuthority, id: SessionId, title: string): Promise<StoredSessionSummary>',
@@ -1975,7 +1987,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async readTitleSnapshots( sessionIds: readonly SessionId[], signal?: AbortSignal, ): Promise<SessionTitleObservationResult[]>',
-        description: 'Fold titles for unique sessions from one cancellable corpus observation.\n\nResults preserve first-occurrence input order. Operational failures stay isolated per session, while cancellation rejects the complete operation.',
+        description: 'Fold titles for unique sessions from one cancellable corpus observation.\n\nResults preserve first-occurrence input order. Operational failures stay isolated per session, while cancellation rejects the complete operation. A persisted log is read once per revision; a repeated call lists revisions and reads only the logs that changed or were not read before.',
         parameters: [{ name: 'sessionIds', description: 'live or persisted session ids to observe.' }, { name: 'signal', description: 'optional cancellation shared by all source reads.' }],
         returns: 'one fulfilled or rejected result per unique requested id.',
       },
@@ -3199,6 +3211,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'workerAssignment',
+    summary: 'Values that `worker.patch.yml` reads from `ctx.workerAssignment`.',
+    description: 'Values that `worker.patch.yml` reads from `ctx.workerAssignment`.',
+    methods: [
+      {
+        signature: 'providers: Record<string, Record<string, unknown>>',
+        description: 'Profiles whose endpoint is the relay and whose credential is the relay token.',
+        parameters: [],
+      },
+    ],
+  },
+  {
     key: 'workflowEngine',
     summary: 'Workflow Service Definition contract.',
     description: 'Workflow Service Definition contract. Invalid requests throw before publication; a live run is holder-owned, its result never rejects, cancellation and disposal are bounded, and disposal waits for child cleanup within that bound. Lifecycle listener failures are contained, and `workflow/end` fires exactly once as the result settles.',
@@ -3283,9 +3307,9 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/created',
     mode: 'emit',
-    signature: '\'agent/created\'(this: Scoped<Agent>, payload: { agent: Agent }): void',
+    signature: '\'agent/created\'(this: Scoped<Agent>, payload: { agent: Agent }): Promise<void> | void',
     summary: 'A fully configured agent and live session were published.',
-    description: 'A fully configured agent and live session were published. Setup is composition-only; `agent/session-start` is the first startup-driving extension point. Synchronous listener failure vetoes publication, while returned-promise rejection is reported. Detach requested during dispatch waits until every creation listener has observed the stable entry.',
+    description: 'A fully configured agent and live session were published. Setup is composition-only; `agent/session-start` is the first startup-driving extension point. Synchronous listener failure vetoes publication, while returned-promise rejection is reported. Publication does not wait for returned promises; the agent\'s first prompt assembly does, so a listener must return the promise of asynchronous tool or prompt installation and must not await this agent\'s own turns in it. Detach requested during dispatch waits until every creation listener has observed the stable entry.',
     parameters: [{ name: 'payload', description: '.agent - the newly registered agent with its live session and completed setup. Scope-filtered dispatch (`@arx-ai/arx-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
@@ -4058,7 +4082,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CodeRunRequest',
-    declaration: 'export interface CodeRunRequest {\n    program: string;\n    bindings: CodeBindingNamespace[];\n    signal?: AbortSignal;\n}',
+    declaration: 'export interface CodeRunRequest {\n    program: string;\n    bindings: CodeBindingNamespace[];\n    signal?: AbortSignal;\n    session?: Session;\n}',
   },
   {
     name: 'CodeRunResult',
@@ -5930,7 +5954,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntimeConfig',
-    declaration: 'export interface SubagentRuntimeConfig {\n    releaseFlushTimeoutMs: number;\n}',
+    declaration: 'export interface SubagentRuntimeConfig {\n    releaseFlushTimeoutMs: number;\n    maxLiveContinuablesPerRoot: number;\n}',
   },
   {
     name: 'SubagentStartRequest',

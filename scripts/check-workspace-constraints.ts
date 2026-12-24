@@ -160,10 +160,14 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // sandbox-local resolves it through the package's ./runner export. tsdown
   // also shares its generated FFI code through a hashed runtime chunk.
   '@arx-ai/arx-sandbox-windows-acl': ['lib/runner.js', 'lib/types-*.js'],
+  // ConfinedWorker starts this program as the main script of a child process.
+  '@arx-ai/arx-sandbox': ['lib/confined-worker-relay.js'],
   // SQLite loads every statement from immutable package resources at runtime.
   '@arx-ai/arx-session-persistence-sqlite': ['resources/sql/**/*.sql'],
   '@arx-ai/arx-skill-badge': ['assets'],
   '@arx-ai/arx-subprocess-local': ['scripts/ensure-spawn-helper.mjs'],
+  // Service manager units and the authorization rule of the web-auth supervisor and its workers.
+  '@arx-ai/arx-web-auth': ['systemd'],
 }
 
 function sameStringList(actual: readonly string[] | undefined, expected: readonly string[]): boolean {

@@ -539,7 +539,9 @@ describe('SSE stream path', () => {
       }
       // The three corrupt frames are reported and skipped; the good one still arrives.
       expect(seen).toEqual([{ type: 'session/subscribed', sessionId: 's1', lastSeq: 1 }])
-      expect(errorSpy.mock.calls.length).toBe(3)
+      // Each report names only the error class: parse errors can quote the frame, which carries session content.
+      expect(errorSpy.mock.calls).toEqual(['SyntaxError', 'ZodError', 'ZodError']
+        .map(name => [`[apiproxy] dropping malformed SSE frame on /api/events.mux: ${name}`]))
     } finally {
       errorSpy.mockRestore()
     }

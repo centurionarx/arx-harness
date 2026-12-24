@@ -89,7 +89,16 @@ export class AuthenticatedGateway {
       const downlinks = new WebSocketDownlinks({ events: {
         mux: (_request, signal) => runtime.streamMux(authority, signal),
         host: (_request, signal) => runtime.streamHost(authority, signal),
-      } })
+      } }, (failed, error) => {
+        // The error class and, for a WebIdentityError, its fixed code. Never the message, cause or stack:
+        // they can carry the supervisor credential or bytes of a worker frame.
+        const cause = String((Object(error) as { name?: unknown }).name)
+        // Control cancels a stream's lease on purpose, for instance at logout, expiry or revocation. A frame that waits for
+        // its ownership check at that moment ends the stream with the identity provider's refusal of the ended login instead.
+        if (cause === 'AbortError' || (error instanceof WebIdentityError && error.code === 'AUTH_INVALID')) return
+        this.ctx.logger.error('authenticated events.%s downlink failed (cause: %s)', failed,
+          error instanceof WebIdentityError ? `${cause}, code: ${error.code}` : cause)
+      })
       this.downlinks.add(downlinks)
       socket.once('close', () => {
         void this.closeDownlink(downlinks).finally(() => { this.downlinks.delete(downlinks) }).catch(() => { this.disposalFailed = true })

@@ -30,6 +30,8 @@ const windowsUnsupportedPackages = process.platform === 'win32'
       'packages/shell/bash-sandbox',
       'packages/shell/tool-bash',
       'packages/hooks/*',
+      // The isolated worker is Linux-only: it serves a Unix socket and the bash tool.
+      'packages/bundle/web-auth',
       'packages/terminal/terminal-bash',
       'packages/sandbox/sandbox-local',
     ]
@@ -197,7 +199,10 @@ export default defineConfig({
       exclude: [
         'packages/*/*/src/types.ts',
         'packages/*/*/src/bin.ts',
+        'packages/bundle/web-auth/src/supervisor-bin.ts',
         'packages/*/*/src/worker.ts',
+        // The program a confined worker's child process runs; confined-worker.spec.ts starts it for real.
+        'packages/sandbox/sandbox/src/confined-worker-relay.ts',
         // Dynamic Host/Client composition is covered by its focused lifecycle
         // tests and assembled application checks rather than per-file coverage.
         'packages/self-modification/*/src/**/*.{ts,tsx}',
