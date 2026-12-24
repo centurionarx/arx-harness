@@ -29,7 +29,11 @@ export function processHost(root: string, volumeRoot: string) {
   const stderr: string[] = []
   const signal = (child: ChildProcess, name: NodeJS.Signals): void => {
     try { process.kill(-(child.pid as number), name) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error } // The group has already ended.
+    catch (error) {
+      // ESRCH: the group has ended. EPERM: so has the group, but macOS answers this until its last zombie is reaped. No
+      // other cause is possible, because every process of the group belongs to this user.
+      if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    }
   }
   const host: WorkerHost = {
     async start(volume) {
