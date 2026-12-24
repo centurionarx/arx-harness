@@ -5,12 +5,34 @@
  * @module
  */
 
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createLaunchEnvironmentSnapshot } from '@arx-ai/arx-launch-environment'
 import type { Context } from '@arx-ai/cordis'
 import { runProfile } from '../src/profile-boot.ts'
 
 /** The process events `runProfile` adds listeners to. */
 const PROFILE_PROCESS_EVENTS = ['SIGTERM', 'SIGINT', 'unhandledRejection'] as const
+
+/**
+ * Write a `--patch` overlay that removes the `web` profile rows with effects outside this process: a
+ * bound port and the rows that wait for it. The browse directory picker replaces the chooser that
+ * resolves its interaction from the running host.
+ * @param directory - where to write the file.
+ * @returns the overlay path.
+ */
+export async function writeNoHostOverlay(directory: string): Promise<string> {
+  const path = join(directory, 'no-host.patch.yml')
+  const disabled = ['webserver', 'web-runtime', 'modules', 'connection', 'client-hmr', 'open-in-app', 'directory-picker']
+  await writeFile(path, [
+    ...disabled.flatMap(id => [`- id: ${id}`, '  disabled: true']),
+    '- insert:',
+    '    - id: directory-picker-browse',
+    "      name: '@arx-ai/arx-host-directory-picker-browse'",
+    '',
+  ].join('\n'))
+  return path
+}
 
 /**
  * Boot `profile` from the current `$ARX_HOME` and return a disposer that

@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-sandbox",
   "description": "Abstract process-sandbox seam (ctx.sandbox) for the arx Harness: same-world confinement vocabulary and the SandboxProvider contract",
-  "version": "1.0.150",
+  "version": "1.0.164",
   "publishConfig": {
     "access": "public"
   },
@@ -22,12 +22,17 @@
       "types": "./lib/types/invariant.d.ts",
       "default": "./lib/invariant.js"
     },
+    "./confined-worker-relay": {
+      "types": "./lib/types/confined-worker-relay.d.ts",
+      "default": "./lib/confined-worker-relay.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/index.js",
     "lib/invariant.js",
+    "lib/confined-worker-relay.js",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",
@@ -35,12 +40,15 @@
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/arx-llm": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
+    "@arx-ai/arx-subprocess": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   },
   "devDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/arx-llm": "workspace:^",
     "@arx-ai/arx-session": "workspace:^",
+    "@arx-ai/arx-subprocess": "workspace:^",
+    "@arx-ai/arx-subprocess-local": "workspace:^",
     "@arx-ai/cordis": "workspace:^"
   }
 }

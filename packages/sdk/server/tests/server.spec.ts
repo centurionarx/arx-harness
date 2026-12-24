@@ -298,16 +298,20 @@ describe('HarnessSdkJsonRpcServer', () => {
         meta: { cwd: storageDir },
       })
       ctx.sessions.create(SessionId('child-session'), {
+        meta: { cwd: storageDir, parentSession: SessionId('main'), origin: 'subagent' },
+      })
+      // An ordinary fork shares the lineage field without being a subagent.
+      ctx.sessions.create(SessionId('fork-session'), {
         meta: { cwd: storageDir, parentSession: SessionId('main') },
       })
 
-      expect(transport.notifications).toContainEqual({
+      expect(transport.notifications.filter(({ method }) => method === 'subagent.started')).toEqual([{
         method: 'subagent.started',
         params: {
           parentSessionId: 'main',
           childSessionId: 'child-session',
         },
-      })
+      }])
 
       await server.shutdown()
     } finally {

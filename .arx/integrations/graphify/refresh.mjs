@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +59,56 @@ export function bound(milliseconds, scale) {
   return Math.round(milliseconds * scale);
 }
 
+/** Require the local installs a refresh uses, naming the command that creates a missing one.
+ * @param {string} root Repository root.
+ * @param {string} python Interpreter of the Graphify environment.
+ * @returns {void} Throws when the workspace dependencies or the interpreter is missing.
+ */
+function requireInstalls(root, python) {
+  try { createRequire(resolve(root, 'packages/mcp/mcp-client/package.json')).resolve('@modelcontextprotocol/sdk/client/index.js'); }
+  catch (error) { throw new Error('Missing workspace dependencies; run: pnpm install', { cause: error }); }
+  assert(existsSync(python), 'Missing Graphify Python: ' + python + '; create it with section 2 of docs/cookbook/project-analysis-integrations.md');
+}
+
+/** List the manifest files whose current content the graph may not hold: those modified at or after an extraction started.
+ * Graphify reads each file early in the extraction but records its hash at the end, so a file edited in between is
+ * recorded as current while the graph holds its previous content, and no later incremental extraction reads it again.
+ * Files created after Graphify listed the sources are missing here; the next extraction finds them because the manifest
+ * has no entry for them.
+ * @param {string} root Repository root that the manifest paths are relative to.
+ * @param {string} manifestPath Graphify's manifest.
+ * @param {number} startedAt Extraction start in epoch milliseconds.
+ * @returns {string[]} Manifest paths modified since the start; a deleted file is not listed.
+ */
+export function changedSince(root, manifestPath, startedAt) {
+  return Object.keys(JSON.parse(readFileSync(manifestPath, 'utf8')))
+    .filter(file => (statSync(resolve(root, file), { throwIfNoEntry: false })?.mtimeMs ?? -1) >= startedAt);
+}
+
+/** Record that an extraction starts now, and make it read every file that the previous one may have recorded wrongly.
+ * The previous start is the modification time of `extraction-started`, so it comes from the same clock as the source
+ * files' times. Without that record every existing file is read again. The entries leave the manifest before the
+ * extraction runs, so a failed extraction does not lose them; a deleted file keeps its entry, which is how Graphify
+ * finds the deletion. Graphify's per-file extraction cache is removed because it has the same gap: it stores a result
+ * under the hash that the file has after the result was computed.
+ * @param {string} root Repository root.
+ * @param {string} out Graphify output directory.
+ * @returns {number} The recorded start in epoch milliseconds.
+ */
+export function beginExtraction(root, out) {
+  const manifestPath = resolve(out, 'manifest.json');
+  const record = resolve(out, 'extraction-started');
+  if (existsSync(manifestPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    for (const file of changedSince(root, manifestPath, statSync(record, { throwIfNoEntry: false })?.mtimeMs ?? 0)) delete manifest[file];
+    writeFileSync(manifestPath + '.next', JSON.stringify(manifest, null, 2));
+    renameSync(manifestPath + '.next', manifestPath);
+  }
+  rmSync(resolve(out, 'cache/ast'), { recursive: true, force: true });
+  writeFileSync(record, '');
+  return statSync(record).mtimeMs;
+}
+
 /** Refresh all artifacts from cwd; publish success only after live counts and required outputs pass.
  * @returns {void} Throws on missing prerequisites, lock contention, or any failed subprocess/output.
  */
@@ -85,8 +135,7 @@ export function refresh() {
     for (const path of ['AGENTS.md', 'packages/mcp/mcp-client/package.json', '.arx/integrations/graphify/check.mjs', '.arx/integrations/graphify/render-preview.mjs']) {
       assert(statSync(resolve(root, path)).isFile(), 'Missing prerequisite: ' + path);
     }
-    assert(statSync(python).isFile(), 'Missing Graphify Python: ' + python);
-    createRequire(resolve(root, 'packages/mcp/mcp-client/package.json')).resolve('@modelcontextprotocol/sdk/client/index.js');
+    requireInstalls(root, python);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD/i.test(key)));
     Object.assign(env, { GRAPHIFY_OUT: out, GRAPHIFY_QUERY_LOG_DISABLE: '1', PYTHONDONTWRITEBYTECODE: '1' });
     const run = (command, args, timeout) => {
@@ -102,8 +151,15 @@ export function refresh() {
     }
     const regenerated = file => assert.notEqual(statSync(resolve(out, file), { bigint: true }).mtimeNs, previous.get(file), 'Graphify did not regenerate ' + file);
     for (const file of ['verification.json', 'catalog-integration.txt', 'mcp-integration.txt', 'skill-integration.txt']) remove(file);
+    const startedAt = beginExtraction(root, out);
+    const requireSettledFiles = () => {
+      const changed = changedSince(root, resolve(out, 'manifest.json'), startedAt);
+      assert(changed.length === 0, 'Files changed during the refresh, so the graph may not hold them; run it again after the edits: ' +
+        changed.slice(0, 10).join(', ') + (changed.length > 10 ? ' and ' + (changed.length - 10) + ' more' : ''));
+    };
     run(python, ['-m', 'graphify', 'extract', '.', '--code-only', '--max-workers', '2', '--timing'], bound(600_000, scale));
     regenerated('graph.json');
+    requireSettledFiles();
     run(python, ['-m', 'graphify', 'cluster-only', '.', '--no-label'], bound(600_000, scale));
     regenerated('GRAPH_REPORT.md');
     regenerated('graph.html');
@@ -128,6 +184,7 @@ export function refresh() {
     assert.equal(evidence.status, 'passed', 'Live smoke failed');
     assert.equal(Number(evidence.graphStats.text.match(/^Nodes: (\d+)/m)?.[1]), graph.nodes.length, 'Live node count differs');
     assert.equal(Number(evidence.graphStats.text.match(/^Edges: (\d+)/m)?.[1]), graph.links.length, 'Live edge count differs');
+    requireSettledFiles();
     writeFileSync(resolve(out, 'last-refresh.json'), JSON.stringify({ status: 'passed', refreshedAt: new Date().toISOString(), nodes: graph.nodes.length, edges: graph.links.length, artifacts }, null, 2) + '\n');
   } finally {
     try { closeSync(fd); } finally { unlinkSync(lock); }

@@ -37,6 +37,12 @@ export interface ResponsesFixture {
   readonly baseUrl: string
   readonly requests: RecordedResponsesRequest[]
   readonly requestStarted: Promise<void>
+  /**
+   * Stop the server.
+   * @throws Error naming each request received after the script ended, so a
+   * test whose product retried or asked again fails even when the product
+   * swallowed the fixture's HTTP 500.
+   */
   close(): Promise<void>
 }
 
@@ -240,7 +246,8 @@ function advertisedFunctionNames(body: Record<string, unknown>): Set<string> {
 
 /**
  * Start a loopback-only Responses SSE fixture.
- * @param script - one behavior per expected Responses request.
+ * @param script - one behavior per expected Responses request; a request past
+ *   the end is answered with HTTP 500 and fails {@link ResponsesFixture.close}.
  * @returns the running fixture and its observed requests.
  */
 export async function startResponsesFixture(
@@ -248,6 +255,7 @@ export async function startResponsesFixture(
 ): Promise<ResponsesFixture> {
   const behaviors = [...script]
   const requests: RecordedResponsesRequest[] = []
+  const unscripted: string[] = []
   const started = Promise.withResolvers<undefined>()
   const openResponses = new Set<ServerResponse>()
   const server = createServer((request, response) => {
@@ -264,6 +272,7 @@ export async function startResponsesFixture(
       started.resolve(undefined)
       const behavior = behaviors.shift()
       if (behavior === undefined) {
+        unscripted.push(`${String(request.method)} ${String(request.url)}`)
         response.writeHead(500, { 'content-type': 'application/json' })
         response.end(JSON.stringify({ error: { message: 'fixture script exhausted' } }))
         return
@@ -323,6 +332,9 @@ export async function startResponsesFixture(
     async close(): Promise<void> {
       for (const response of openResponses) response.destroy()
       await closeServer(server)
+      if (unscripted.length > 0) {
+        throw new Error(`responses fixture received ${String(unscripted.length)} request(s) after its ${String(script.length)} scripted behavior(s): ${unscripted.join(', ')}`)
+      }
     },
   }
 }

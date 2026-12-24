@@ -20,6 +20,7 @@ import Loader from '@arx-ai/cordis-plugin-loader'
 import Include from '@arx-ai/cordis-plugin-include'
 import HttpServer from '@arx-ai/arx-host-webserver'
 import * as Connection from '@arx-ai/arx-client-connection'
+import { launchAccessOf } from '@arx-ai/arx-client-connection/src/launch-access.ts'
 import {
   ARX_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot, type LaunchEnvironmentLayerInput,
 } from '@arx-ai/arx-launch-environment'
@@ -115,6 +116,7 @@ interface Exchange {
 async function call(
   base: string, endpoint: string, payload: unknown, headers: Record<string, string> = {},
 ): Promise<Exchange> {
+  const access = launchAccessOf(context!)
   // node:http rather than fetch: the Fetch standard forbids setting Host,
   // and the fence under test reads exactly that header.
   const url = new URL(`${base}/open-in-app/${endpoint}`)
@@ -122,7 +124,13 @@ async function call(
   const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
     const req = request(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', host: url.host, ...headers },
+      headers: {
+        'content-type': 'application/json',
+        host: url.host,
+        cookie: access.setCookie({ host: url.host }).split(';')[0]!,
+        'x-arx-access': access.key,
+        ...headers,
+      },
     }, (res) => {
       const chunks: Buffer[] = []
       res.on('data', (chunk: Buffer) => { chunks.push(chunk) })

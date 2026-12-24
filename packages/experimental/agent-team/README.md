@@ -49,7 +49,7 @@ Dependencies must name current non-deleted tasks and form a complete DAG with no
 
 The separate `./invariant` companion replays each candidate Team event against its committed Session prefix. Replay validates every current-version Team payload before it enters folded state, then rejects invalid member transitions, reused names, out-of-range numeric task ids, discontinuous task revisions, invalid task dependencies, duplicate queue/ack records, and acknowledgements with the wrong target before append. Session event `seq` and `time` own ordering and timing instead of duplicated snapshot timestamps.
 
-When `@arx-ai/arx-session-projection` is composed, the Team service registers an optional `agentTeam` wire projection with the lead id, durable roster, and non-deleted task DAG. The private [`arx-experimental-client-ui-agent-team`](../client-ui-agent-team/README.md) overlay consumes it for read-only roster, dependency, and Session navigation. The Team backend remains fully usable when either optional package is absent.
+When `@arx-ai/arx-session-projection` is composed, the Team service registers an optional `agentTeam` wire projection with the lead id, durable roster, and non-deleted task DAG. A subagent's projection takes its parent as the lead; any other Session, an ordinary fork included, leads its own Team. The private [`arx-experimental-client-ui-agent-team`](../client-ui-agent-team/README.md) overlay consumes it for read-only roster, dependency, and Session navigation. The Team backend remains fully usable when either optional package is absent.
 
 ## Model Experience
 
@@ -72,5 +72,6 @@ Peer messages append after the target's reusable history prefix. Cold resume reu
 - **One process and one shared checkout** — members share cwd and observe edits immediately; this package provides no worktree, remote member, merge, or filesystem lock.
 - **Advisory write scopes** — Bash, formatters, code generators, and direct external writers can bypass filesystem version checks; Leads must coordinate ownership and review the final diff.
 - **Flat immutable roster** — only the Lead creates direct teammates; there is no nested Team, rename, deletion, or name reuse.
+- **Members share the root's live-child limit** — members are continuable children, so [`maxLiveContinuablesPerRoot`](../../subagent/subagent/README.md#live-child-limit) counts them with the Lead's other children. A member created at that limit is recorded as failed and keeps its name and roster place. A waking message refused at that limit stays queued until the recipient or the Lead next starts, because a freed place triggers no delivery. Raise the limit above `maxMembers` plus every other continuable child below the Lead, including children that members start.
 - **No automatic ownership release** — idle, interruption, process exit, and failed work do not release a task owner.
 - **Mailbox is not cross-process exactly-once** — concurrent harness processes over one Team are unsupported.

@@ -134,6 +134,21 @@ jobs:
           # the very platform that exists to prove it) is a failure, not a pass.
           echo "$out" | grep -qE 'Test Files[[:space:]]+2 passed \(2\)'
 
+      # The workflow engine and Code Mode run model-written code through the same
+      # runners. Their real-barrier cases skip where no backend is usable, so a
+      # skip here is a failure.
+      - name: Confinement of model-written code (workflow scripts and run_code)
+        env:
+          NO_COLOR: 1
+        run: |
+          set -u +e -o pipefail
+          out=$(pnpm exec vitest run \
+            packages/workflow/workflow-worker-thread/tests/confinement.spec.ts \
+            packages/code-runtime/code-runtime-worker-thread/tests/confinement.spec.ts 2>&1); status=$?
+          echo "$out"
+          [ "$status" -eq 0 ]
+          echo "$out" | grep -qE 'Tests[[:space:]]+[0-9]+ passed \([0-9]+\)'
+
       # Publish-path rehearsal, Landlock legs only. Build the launcher on its
       # native architecture, then install the local native and harness tarballs
       # together so registry state cannot mask source/package drift.

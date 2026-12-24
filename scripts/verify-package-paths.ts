@@ -21,10 +21,10 @@ const PATTERNS = [
   'README.md',
   '.agents/notes/**/*.md',
   'docs/**/*.md',
+  'packages/*.md',
   'packages/*/*.md',
   'packages/*/*/*.md',
   'AGENTS.md',
-  'packages/AGENTS.md',
   'packages/**/*.ts',
   'examples/**/*.ts',
 ]

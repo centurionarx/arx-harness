@@ -232,7 +232,7 @@ describe('web e2e: seeded history renders through cold resume', () => {
     // real HTTP wire against the booted real host.
     const response = await fetch(`${scaffold.baseUrl}/api/session.history`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...scaffold.accessHeaders },
       body: JSON.stringify({
         type: 'client-request', rpcId: 'seeded-projections', method: 'session.history',
         payload: { sessionId: SEED_ID },
