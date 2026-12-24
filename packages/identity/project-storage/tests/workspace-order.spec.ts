@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cp, mkdtemp, rm, realpath } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { WebIdentityError } from '@arx-ai/arx-web-identity'
+import { workspaceVolumeName } from '../src/index.ts'
 import { storageHarness } from './harness.ts'
 import { HARNESS_SETUP_TIMEOUT_MS } from '../../../../examples/web-identity/tests/setup-budget.ts'
 
@@ -38,8 +39,8 @@ async function seededHarness(options: Omit<Parameters<typeof storageHarness>[0] 
       async close() { await harness.close(false); await remove() } }
   } catch (error) { await harness.close(false); await remove(); throw error }
 }
-async function fixture() {
-  const h = await seededHarness(); fixtures.push(h)
+async function fixture(maxWorkspacesPerUser = 100) {
+  const h = await seededHarness({ storageConfig: { maxWorkspacesPerUser } }); fixtures.push(h)
   const authority = h.users[0]!.authority
   const project = await h.ctx.projectStorage.createProject(authority, 'Ordered')
   const ids = []
@@ -122,5 +123,82 @@ describe('workspace display order in the control index', () => {
       await expect(f.storage.workspaceOrder(f.authority)).rejects.toThrow('corrupt project storage workspace order')
       await expect(f.storage.moveWorkspace(f.authority, f.second, f.first)).rejects.toThrow('corrupt project storage workspace order')
     }
+  })
+})
+
+describe('workspace limit per user', () => {
+  const refused = { code: 'WORKSPACE_LIMIT', status: 409 }
+
+  it('admits exactly the configured number across projects and concurrent requests', async () => {
+    const f = await fixture(5)
+    const second = await f.storage.createProject(f.authority, 'Second')
+    const results = await Promise.allSettled([f.project, second, f.project, second].map(({ projectId }, index) =>
+      f.storage.createWorkspace(f.authority, projectId, `Concurrent ${String(index)}`)))
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled', 'rejected', 'rejected'])
+    expect((results[2] as PromiseRejectedResult).reason).toMatchObject(refused)
+    expect(await f.storage.workspaceOrder(f.authority)).toHaveLength(5)
+    const other = f.h.users[1]!.authority
+    await f.storage.createWorkspace(other, (await f.storage.createProject(other, 'Other')).projectId, 'Not limited by the first user')
+  })
+
+  it('counts a workspace removed from grouping, whose worker and files remain', async () => {
+    const f = await fixture(3)
+    await f.storage.removeGrouping(f.authority, f.second)
+    await expect(f.storage.createWorkspace(f.authority, f.project.projectId, 'Fourth')).rejects.toMatchObject(refused)
+  })
+
+  it('releases the place of a deleted workspace, grouped or not, and keeps its files', async () => {
+    const f = await fixture(3)
+    const listed = async () => (await f.storage.workspaces(f.authority, f.project.projectId)).workspaces
+    const { volumePath } = await f.storage.provision(f.authority, f.second)
+    await writeFile(join(volumePath, 'keep.txt'), 'owned')
+    await f.storage.removeGrouping(f.authority, f.second)
+    expect((await listed()).find(workspace => workspace.workspaceId === f.second)).toMatchObject({ grouped: false })
+    await f.storage.deleteWorkspace(f.authority, f.second)
+    expect((await listed()).map(workspace => workspace.workspaceId).sort()).toEqual([f.first, f.third].sort())
+    const fourth = await f.storage.createWorkspace(f.authority, f.project.projectId, 'Fourth')
+    expect(await f.storage.workspaceOrder(f.authority)).toEqual([f.first, f.third, fourth.workspaceId])
+    await expect(f.storage.createWorkspace(f.authority, f.project.projectId, 'Fifth')).rejects.toMatchObject(refused)
+    await expect(f.storage.deleteWorkspace(f.authority, f.second)).rejects.toMatchObject({ status: 403 })
+    expect(await readFile(join(volumePath, 'keep.txt'), 'utf8')).toBe('owned')
+  })
+
+  it('refuses to delete the workspace of another user', async () => {
+    const f = await fixture(3)
+    await expect(f.storage.deleteWorkspace(f.h.users[1]!.authority, f.second)).rejects.toMatchObject({ status: 403 })
+    expect(await f.storage.workspaceOrder(f.authority)).toEqual([f.first, f.second, f.third])
+  })
+
+  it('keeps the project listing and the released place after a deletion whose stop was not confirmed', async () => {
+    const f = await fixture(3)
+    const stop = f.h.ctx.on('web-identity/ownership-deleted', () => { throw new Error('fixture stop unconfirmed') })
+    await expect(f.storage.deleteWorkspace(f.authority, f.second)).rejects.toMatchObject({ code: 'AUTH_QUIESCENCE_FAILED', status: 503 })
+    stop()
+    const { workspaces } = await f.storage.workspaces(f.authority, f.project.projectId)
+    expect(workspaces.map(workspace => workspace.workspaceId).sort()).toEqual([f.first, f.third].sort())
+    await f.storage.createWorkspace(f.authority, f.project.projectId, 'Fourth')
+  })
+
+  it('keeps every existing workspace usable when the limit is lowered below their number', async () => {
+    const f = await fixture()
+    await f.h.ctx.fiber.dispose()
+    const lowered = await storageHarness({ root: f.h.paths.root, storageConfig: { maxWorkspacesPerUser: 1 } })
+    try {
+      const authority = await lowered.ctx.webIdentity.authenticate(seed.users[0]!.token, 'user'), storage = lowered.ctx.projectStorage
+      expect(await storage.workspaceOrder(authority)).toEqual([f.first, f.second, f.third])
+      await storage.provision(authority, f.third)
+      await expect(storage.createWorkspace(authority, f.project.projectId, 'Fourth')).rejects.toMatchObject(refused)
+    } finally { await lowered.close(false) }
+  })
+})
+
+describe('workspace volume name', () => {
+  it('is stable, distinct per scope field and short enough for a Linux user name', () => {
+    const scope = { userId: 'u', projectId: 'p', workspaceId: 'w' } as Parameters<typeof workspaceVolumeName>[0]
+    expect(workspaceVolumeName(scope)).toBe('af43e2ed7e40e0eea934c47b0d4bd9')
+    const names = [scope, { ...scope, userId: 'x' }, { ...scope, projectId: 'x' }, { ...scope, workspaceId: 'x' }]
+      .map(value => workspaceVolumeName(value as typeof scope))
+    expect(new Set(names).size).toBe(4)
+    for (const name of names) expect(name).toMatch(/^[0-9a-f]{30}$/)
   })
 })

@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-web-frontend",
   "description": "Web application entry: vite build over the @arx-ai/arx-client-web shell library; dist/ served by apps/cli's arx web",
-  "version": "1.0.160",
+  "version": "1.0.172",
   "publishConfig": {
     "access": "public"
   },
@@ -41,8 +41,8 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "typescript": "^6.0.3",
-    "vite": "^6.0.0",
-    "vitest": "^4.1.8",
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12",
     "fflate": "^0.8.2"
   }
 }

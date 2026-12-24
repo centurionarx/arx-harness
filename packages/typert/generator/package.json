@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-typert-generator",
   "description": "TypeScript project analyzer and model-driven Typert artifact generator",
-  "version": "1.0.160",
+  "version": "1.0.172",
   "publishConfig": {
     "access": "public"
   },
@@ -49,6 +49,6 @@
     "@arx-ai/arx-tool-cordis": "workspace:^",
     "@arx-ai/arx-typert-registry": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

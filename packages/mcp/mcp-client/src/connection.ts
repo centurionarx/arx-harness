@@ -19,7 +19,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { Context } from '@arx-ai/cordis'
 import { MAX_TIMER_DELAY_MS } from '@arx-ai/arx-timeout'
-import { createTransport } from './transport.ts'
+import { createTransport, MESSAGE_LIMIT_ERROR } from './transport.ts'
 import { syncTools } from './tools.ts'
 import type { ToolBridgeOptions, ToolDisposers } from './tools.ts'
 import type { Config } from './index.ts'
@@ -251,6 +251,15 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       // A failed connect owns its close barrier in the catch path below. An
       // established generation can transition down directly from this signal.
       if (attemptSettled) generationDown(generation)
+    }
+    // The SDK reports an exceeded `maxMessageBytes` only here, once per chunk
+    // until the transport closes. Its other errors can quote tool output, so
+    // they stay out of the log.
+    let limitReported = false
+    generation.onerror = (error) => {
+      if (limitReported || !isCurrent(generation) || !error.message.startsWith(MESSAGE_LIMIT_ERROR)) return
+      limitReported = true
+      ctx.logger.warn(`${label}: the server sent more than maxMessageBytes at once; closing the connection`)
     }
     // Registered before connect so a list change during the initial sync is
     // queued behind it rather than dropped.

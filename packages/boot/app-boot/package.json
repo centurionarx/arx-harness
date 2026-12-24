@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-app-boot",
   "description": "Shared boot glue for the app bins: .env loading, fail-loud Loader guards, snapshot-aware config resolution, and the Loader boot sequence",
-  "version": "1.0.160",
+  "version": "1.0.172",
   "publishConfig": {
     "access": "public"
   },
@@ -32,7 +32,7 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "js-yaml": "^4.2.0"
+    "js-yaml": "^4.3.2"
   },
   "peerDependencies": {
     "@arx-ai/cordis-plugin-group": "workspace:^",

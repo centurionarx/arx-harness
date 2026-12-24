@@ -1,0 +1,10 @@
+[Unit]
+Description=arx web-auth relay of worker %i
+BindsTo=arx-worker@%i.service
+
+[Socket]
+ListenStream=/run/arx-relay/%i.sock
+# The worker is the only process that sees this path: every other service account is kept out by the mount of the unit.
+SocketMode=0666
+DirectoryMode=0755
+RemoveOnStop=yes

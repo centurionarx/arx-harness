@@ -38,6 +38,7 @@ interface StdioConfig {
   args?: string[]
   env?: Record<string, string>
   cwd?: string
+  maxMessageBytes?: number    // default 64 MiB
   toolCallTimeoutMs?: number  // default 60_000
 }
 

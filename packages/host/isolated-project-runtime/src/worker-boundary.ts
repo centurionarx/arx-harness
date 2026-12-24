@@ -33,30 +33,18 @@ export function toOwnedWorkerFetch(ctx: Context, defaults: ApiProxyDefaults,
     resolveSessionCreationHeader: sessionId => history.readCreationHeader(sessionId),
     allocateForkSessionHeader: (sourceId, seedLength, agentPreset) => history.allocateForkSessionHeader(sourceId, seedLength, agentPreset),
   })
-  // A flush joins the session's open write barrier, whose writes carry the capability of the request that opened it.
-  // When control refuses a write that carried another request's capability, for instance after it cancelled the
-  // opener's lease, the events stay queued, and a request whose own operation is still live flushes once more, opening
-  // a barrier under its own capability. A refusal of the request's own capability, such as a failed durable append
-  // under it, and any failure of a cancelled operation propagate; the opener therefore never retries under its lease.
-  const flush = async (signal: AbortSignal) => {
-    for (const session of ctx.sessions.list()) {
-      try { await ctx.sessions.flush(session) } catch (error) {
-        if (signal.aborted || !history.refusedAnotherLease(error)) throw error
-        await ctx.sessions.flush(session)
-      }
-    }
-  }
+  const flush = async () => { for (const session of ctx.sessions.list()) await ctx.sessions.flush(session) }
   const events = async function* <Frame extends MuxFrame | HostFrame>(
-    source: AsyncIterable<RpcRequest<Frame>>, signal: AbortSignal,
+    source: AsyncIterable<RpcRequest<Frame>>,
   ): AsyncIterable<RpcRequest<Frame>> {
     for await (const frame of source) {
-      await flush(signal)
+      await flush()
       yield rewrite(frame) as RpcRequest<Frame>
     }
   }
   const durable: ApiProxy = { ...api, events: {
-    mux: (request, signal) => events(api.events.mux(request, signal), signal),
-    host: (request, signal) => events(api.events.host(request, signal), signal),
+    mux: (request, signal) => events(api.events.mux(request, signal)),
+    host: (request, signal) => events(api.events.host(request, signal)),
   } }
   const carrier = toFetchHandler(durable)
   let localWorkspaceId: ReturnType<typeof WorkspaceId> | undefined
@@ -83,7 +71,7 @@ export function toOwnedWorkerFetch(ctx: Context, defaults: ApiProxyDefaults,
       if (remote !== undefined) {
         if (dispatchRemote === undefined) return new Response('Worker Remote unavailable', { status: 503 })
         const result = await dispatchRemote(envelope.method, envelope.payload, request.signal)
-        await flush(request.signal)
+        await flush()
         const busy = ctx.agents.list().some(agent => agent.status !== 'idle')
         return Response.json(rewrite({ type: 'server-response', rpcId: envelope.rpcId, result }),
           { headers: { 'cache-control': 'no-store', 'x-arx-quiescent': busy ? 'false' : 'true' } })
@@ -99,7 +87,7 @@ export function toOwnedWorkerFetch(ctx: Context, defaults: ApiProxyDefaults,
     const result = await carrier.fetch(input)
     if (result.headers.get('content-type')?.startsWith('text/event-stream') === true) return result
     if (path === '/api/session.export') {
-      await flush(request.signal)
+      await flush()
       const url = new URL(request.url)
       const requested = url.searchParams.get('sessionId')
       const ids = new Set<SessionId>(requested === null ? [] : [requested as SessionId])
@@ -122,7 +110,7 @@ export function toOwnedWorkerFetch(ctx: Context, defaults: ApiProxyDefaults,
       return new Response(result.body, { status: result.status, headers })
     }
     const raw = await result.text()
-    await flush(request.signal)
+    await flush()
     let body = raw
     if (result.headers.get('content-type')?.startsWith('application/json') === true) {
       const parsed: unknown = JSON.parse(raw)
@@ -146,7 +134,10 @@ export function toOwnedWorkerFetch(ctx: Context, defaults: ApiProxyDefaults,
       // Only a workspace-scoped lease may back worker history, and its history calls carry that lease's capability;
       // an unscoped request keeps the latest bound capability.
       if (workspaceId === null) return handle(request)
-      return history.runBound(request.headers.get(WORKER_CAPABILITY_HEADER) ?? '', scope, () => handle(request))
+      const capability = request.headers.get(WORKER_CAPABILITY_HEADER) ?? ''
+      const response = await history.runBound(capability, scope, () => handle(request))
+      if (response.headers.get('x-arx-quiescent') === 'true') history.release(capability)
+      return response
     },
   }
 }
