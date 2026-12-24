@@ -1553,8 +1553,10 @@ export class SubagentContinuationManager {
       // about to dispose — once per tree layer, since each layer's own notice
       // then wakes the layer above it. Injecting delivers to a parent still
       // reading its inbox and records the account in the log either way; it
-      // does NOT survive that parent's own disposal, whose `keepInbox: false`
-      // cancel durably clears whatever it never claimed.
+      // does NOT survive that parent's own disposal, which durably clears
+      // whatever it never claimed. A stop of the whole program keeps the inbox
+      // of a parent that is not itself a subagent, but it can close that
+      // parent before this notice is sent.
       if (this.closingTeardownFor(parent) !== undefined) {
         parent.inject(message)
         return

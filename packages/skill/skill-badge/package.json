@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-skill-badge",
   "description": "Bundled arx badge skill provider for arx Harness",
-  "version": "1.0.161",
+  "version": "1.0.162",
   "publishConfig": {
     "access": "public"
   },

@@ -160,11 +160,12 @@ export class ReactLoopAgent implements Agent {
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
-    if (!options.keepInbox) {
-      this.inbox.clear()
-      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
-    }
-    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    if (!options.keepInbox) this.inbox.clear()
+    if (this.phase.kind === 'idle') return
+    // Teardown waits on no replacement turn, so it drops a latched wake even
+    // when the input behind that wake is preserved.
+    if (!options.keepInbox || cause.kind === 'disposed') this.phase.wakeRequested = false
+    this.phase.abort.abort(cause)
   }
 
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -183,7 +184,7 @@ export class ReactLoopAgent implements Agent {
         return await job(maintenance.abort.signal)
       } finally {
         this.setPhase({ kind: 'idle', lastTurn: maintenance.lastTurn })
-        if (maintenance.wakeRequested && this.inbox.hasPending) this.wakeDriver()
+        if (maintenance.wakeRequested) this.replayWake()
         done.resolve()
       }
     })()
@@ -196,6 +197,7 @@ export class ReactLoopAgent implements Agent {
    * the queue no longer holds the wake.
    * @param wakeAfterAbort - the {@link send} classification, captured before
    *   the inbox insertion so a reentrant cancel cannot reclassify it.
+   * @throws when the agent is idle and the program or the agent registry unloads; the agent stays idle.
    */
   private wakeDriver(wakeAfterAbort = false): void {
     if (this.phase.kind !== 'idle') {
@@ -208,16 +210,27 @@ export class ReactLoopAgent implements Agent {
       }
       return
     }
+    const { lastTurn } = this.phase
     const driver = Promise.withResolvers<void>()
-    this.activityDone = driver.promise
-    this.setPhase({
-      kind: 'running',
-      abort: new AbortController(),
-      turn: this.phase.lastTurn,
-      step: 0,
-      wakeRequested: false,
-    })
-    this.loopCtx.agents.withInitiator(this, () => this.kick()).then(driver.resolve, driver.reject)
+    // A stopping program refuses this boundary. Enter it before publishing
+    // `running`: disposal waits for an activity that only the driver can end.
+    this.loopCtx.agents.withInitiator(this, () => {
+      this.activityDone = driver.promise
+      this.setPhase({ kind: 'running', abort: new AbortController(), turn: lastTurn, step: 0, wakeRequested: false })
+      return this.kick()
+    }).then(driver.resolve, driver.reject)
+  }
+
+  /** Replay a latched wake when an activity converges with input still pending. */
+  private replayWake(): void {
+    if (!this.inbox.hasPending) return
+    try {
+      this.wakeDriver()
+    } catch (_refused) {
+      // From an idle phase only the initiator boundary throws, and only once
+      // the program or the agent registry unloads. The input stays pending in
+      // the session log.
+    }
   }
 
   async whenIdle(): Promise<void> {
@@ -245,7 +258,7 @@ export class ReactLoopAgent implements Agent {
       if (this.phase.kind === 'running') {
         const { turn, wakeRequested } = this.phase
         this.setPhase({ kind: 'idle', lastTurn: turn })
-        if (wakeRequested && this.inbox.hasPending) this.wakeDriver()
+        if (wakeRequested) this.replayWake()
       }
     }
   }

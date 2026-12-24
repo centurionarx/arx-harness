@@ -352,6 +352,9 @@ importers:
       '@arx-ai/arx-subagent':
         specifier: workspace:^
         version: link:../../packages/subagent/subagent
+      '@arx-ai/arx-subprocess-local':
+        specifier: workspace:^
+        version: link:../../packages/subprocess/subprocess-local
       '@arx-ai/arx-system-prompt':
         specifier: workspace:^
         version: link:../../packages/core/system-prompt
