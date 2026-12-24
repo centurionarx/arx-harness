@@ -30,8 +30,8 @@ export function processHost(root: string, volumeRoot: string) {
   const signal = (child: ChildProcess, name: NodeJS.Signals): void => {
     try { process.kill(-(child.pid as number), name) }
     catch (error) {
-      // ESRCH: the group has ended. EPERM: so has the group, but macOS answers this until its last zombie is reaped. No
-      // other cause is possible, because every process of the group belongs to this user.
+      // ESRCH: the group has ended. EPERM: so has the group, but macOS answers this until its last zombie is reaped. The
+      // commands of this example do not change their user, so EPERM does not mean a process of another user here.
       if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
     }
   }
