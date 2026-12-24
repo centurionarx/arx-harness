@@ -386,7 +386,13 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
         const settled = operation.passive && await affirms(worker, WORKER_SETTLED_PATH + id)
         const others = [...operations.values()].filter(other => other !== operation && other.scoped && other.worker === worker)
         if (settled && others.length > 0) operations.delete(id)
-        else await stop(worker)
+        else {
+          await stop(worker).catch((error: unknown) => {
+            // The end of this supervisor can also end the command that stops the worker. The next supervisor confirms.
+            if (closing) outgoing.setHeader(NOT_STARTED_HEADER, 'true')
+            throw error
+          })
+        }
       }
     }
     outgoing.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ operationId: id, quiescent: true }))

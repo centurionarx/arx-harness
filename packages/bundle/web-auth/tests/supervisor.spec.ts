@@ -550,6 +550,21 @@ describe('worker life', () => {
     } finally { now.mockRestore() }
   })
 
+  it('lets control repeat a cancellation whose worker stop fails because the supervisor closes', async () => {
+    const f = await setup(), gate = Promise.withResolvers<undefined>()
+    const prompt = f.send('/api/session.prompt', { workspace: 'a' })
+    await (await prompt.response).text()
+    f.script.stop = gate.promise
+    f.script.failStops = 1
+    const cancelled = f.send(`/_arx/operations/${prompt.id}/cancel`)
+    await vi.waitFor(() => { expect(f.log.at(-1)).toBe('stop ' + f.volume('a')) })
+    const closed = f.supervisor.close()
+    gate.resolve(undefined)
+    const answer = await cancelled.response
+    expect([answer.status, answer.headers.get('x-arx-not-started')]).toEqual([503, 'true'])
+    await closed
+  })
+
   it('stops every worker on close and refuses later requests', async () => {
     const f = await setup()
     const held = f.send('/api/hold', { workspace: 'a' })
