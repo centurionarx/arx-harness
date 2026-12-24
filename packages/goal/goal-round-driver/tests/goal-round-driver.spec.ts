@@ -1133,6 +1133,7 @@ describe('same-session goal driving', () => {
       await waitForRequests(test.adapter, 1)
       test.agent.cancel({ kind: 'user' }, { keepInbox: true })
       await released
+      expect(test.agent.inbox.nextTurn).toEqual([])
       test.agent.followup(userText('waiting message'))
 
       await waitForRequests(test.adapter, 2)

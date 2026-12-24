@@ -156,11 +156,11 @@ export function apply(ctx: Context): void {
   }
 
   /**
-   * Remove pending rounds that no reservation owns, such as one restored after
-   * a restart. Step entry rejects such a round, and that rejection ends the
-   * turn that the next user message started.
+   * Remove pending rounds that nothing will start, such as one restored after a
+   * restart or one behind a stopped turn. Step entry rejects such a round, and
+   * that rejection ends the turn that the next user message started.
    */
-  function discardUnownedRounds(agent: Agent): void {
+  function discardPendingRounds(agent: Agent): void {
     for (const message of agent.inbox.nextTurn.filter(candidate => isGoalRoundSource(candidate.source))) {
       agent.inbox.remove(message.id)
     }
@@ -347,7 +347,7 @@ export function apply(ctx: Context): void {
       state.woken = undefined
       state.needsCheckpoint = false
       state.goalCancelledActivity = false
-      discardUnownedRounds(agent)
+      discardPendingRounds(agent)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -356,9 +356,9 @@ export function apply(ctx: Context): void {
         const goal = currentGoal(state)
         state.goalCancelledActivity = false
         restoreRejectedInput(state)
-        if (attempt === undefined) discardUnownedRounds(agent)
-        else if (!goalCancelledActivity
-          && (attempt.phase === 'queued' || attempt.phase === 'claimed' || attempt.cancelled)
+        discardPendingRounds(agent)
+        if (!goalCancelledActivity
+          && (attempt?.phase === 'queued' || attempt?.phase === 'claimed' || attempt?.cancelled)
           && goal?.phase === 'active' && goal.activation === 'armed') {
           state.attempt = undefined
           try {
@@ -527,7 +527,7 @@ export function apply(ctx: Context): void {
     for (const agent of ctx.agents.list()) {
       const state = stateFor(agent)
       disarm(state)
-      discardUnownedRounds(agent)
+      discardPendingRounds(agent)
     }
 
     // Yielded after listener registration, so this close runs first and the
