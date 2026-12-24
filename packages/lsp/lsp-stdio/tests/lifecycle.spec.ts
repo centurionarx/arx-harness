@@ -204,15 +204,18 @@ describe('lsp-stdio end to end over a fake server', () => {
 
   it('reads a queued query source only when its lifecycle starts', async () => {
     const marker = join(root, 'opened.jsonl')
+    const gate = join(root, 'reply-gate')
     const ctx = await mount({
       LSP_FAKE_DEF: 'null',
-      LSP_FAKE_REPLY_DELAY_MS: '300',
+      LSP_FAKE_REPLY_GATE: gate,
       LSP_FAKE_OPEN_MARKER: marker,
     })
     const first = ctx.lsp.query(query('goToDefinition'))
     await waitFor(async () => (await markerLines(marker)).length === 1)
     const second = ctx.lsp.query(query('goToDefinition'))
     await writeFile(join(ws, 'a.ts'), 'const changed = 2\n')
+    // The first query stays active until the source has changed.
+    await writeFile(gate, '')
     await Promise.all([first, second])
     expect(await markerLines(marker)).toEqual([
       'const x = 1\nconst y = x\n',
