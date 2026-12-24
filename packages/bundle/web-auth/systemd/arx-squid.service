@@ -1,0 +1,28 @@
+# The site list of the isolated workers. Without this proxy the workers have no internet access at all.
+[Unit]
+Description=arx web-auth internet proxy of the isolated workers
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+User=proxy
+Group=proxy
+RuntimeDirectory=squid
+ExecStart=/usr/sbin/squid -N -d 1 -f /etc/arx-egress/squid.conf
+Restart=on-failure
+LimitNOFILE=32768
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Second barrier behind the internal acl of squid.conf. It filters both directions, so loopback must stay open for the
+# per-worker forwarders and for the local resolver; only squid.conf keeps Squid away from other loopback services.
+IPAddressAllow=localhost
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3
+IPAddressDeny=168.63.129.16/32 64:ff9b::/96 100::/64 2002::/16 fc00::/7 fe80::/10 ff00::/8
+
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,8 @@ export const supervisorConfigSchema = z.object({
   controlOrigin: z.url({ protocol: /^https?$/ }),
   /** Path of the relay's Unix socket as a worker sees it. */
   relaySocket: z.string().min(1),
+  /** Path, as a worker sees it, of the Unix socket of an HTTPS proxy with a site list. Without it, commands get no proxy variables. */
+  egressSocket: z.string().min(1).optional(),
   /**
    * Worker processes that may exist at the same time on this machine. An open page keeps one worker per workspace that
    * it uses, so this must cover the users expected at one time multiplied by control's `maxWorkspacesPerUser`.
@@ -196,6 +198,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
     if (worker.retired) throw new Error('stopped while it started')
     const assignment: WorkerAssignment = { workerId: randomUUID(), ...scope, capability,
       relaySocket: config.relaySocket, relayToken: worker.relayToken,
+      ...(config.egressSocket === undefined ? {} : { egressSocket: config.egressSocket }),
       providers: Object.fromEntries(Object.entries(config.models.providers).map(([route, { profile }]) => [route, profile])),
       defaultModel: config.defaultModel, history: config.history }
     const request = httpRequest({ socketPath, path: WORKER_ASSIGNMENT_PATH, method: 'POST', agent: false })

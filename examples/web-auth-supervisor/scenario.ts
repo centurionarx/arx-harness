@@ -5,7 +5,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import type { RequestListener, Server } from 'node:http'
+import type { IncomingMessage, RequestListener, Server } from 'node:http'
 import { access, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -94,10 +94,10 @@ export async function supervisorScenario(): Promise<string> {
     const credential = randomBytes(32).toString('base64url'), key = 'Bearer ' + randomBytes(16).toString('hex')
     await control.ctx.credentials.set(credentialRef(FIXTURE_CREDENTIAL), credential)
     const { host, live, stderr } = processHost(root, control.volumeRoot)
-    const relaySocket = join(root, 'relay')
+    const relaySocket = join(root, 'relay'), egressSocket = join(root, 'egress')
     const lines: string[] = []
     const supervisor = await createSupervisor(supervisorConfigSchema.parse({ credential, controlOrigin: control.url, relaySocket,
-      maxWorkers: 2, startTimeoutMs: 50_000, probeTimeoutMs: 10_000, idleWorkerMs: 600_000,
+      egressSocket, maxWorkers: 2, startTimeoutMs: 50_000, probeTimeoutMs: 10_000, idleWorkerMs: 600_000,
       models: { providers: { 'company/model': { baseURL: provider, headers: { authorization: key },
         profile: { api: 'openai-completions', models: [{ id: 'small', contextWindow: 65536, maxTokens: 1024 }] } } },
       requestsPerHour: 100, concurrentRequests: 4, maxRequestBytes: 4 * 1024 * 1024 },
@@ -107,6 +107,11 @@ export async function supervisorScenario(): Promise<string> {
     started.resolve(supervisor)
     closers.push(() => supervisor.close())
     await serve(supervisor.relay, relaySocket)
+    const egress = createServer().on('connect', ({ url }: IncomingMessage, client) => {
+      client.end(`HTTP/1.1 ${url === 'listed.invalid:443' ? '200 OK' : '403 Forbidden'}\r\n\r\n`)
+    })
+    servers.push(egress)
+    await listen(egress, egressSocket)
 
     const runtime = control.ctx.isolatedProjectRuntime
     const call = async (authority: RequestAuthority, method: string, payload: object, signal?: AbortSignal): Promise<unknown> => {
@@ -190,6 +195,11 @@ export async function supervisorScenario(): Promise<string> {
         .then(() => 'answered', (error: unknown) => 'refused with ' + String((error as { status?: number }).status))}.`,
       `- The model server saw only the configured credential: ${String(credentials.size === 1 && credentials.has(key))}.`,
     ]
+
+    const ask = (site: string): string =>
+      `exec 3<>/dev/tcp/127.0.0.1/\${HTTPS_PROXY##*:}; printf 'CONNECT ${site}:443 HTTP/1.1\\r\\n\\r\\n' >&3; head -n 1 <&3 | tr -d '\\r'`
+    receipt.push(`- A command of B asks the internet proxy for a listed site: ${await b.turn(ask('listed.invalid'))}, `
+      + `for another one: ${await b.turn(ask('other.invalid'))}.`)
 
     // The request after the tool call holds everything that the model saw in the first turn of A.
     const seen = requests.find(({ messages }) => messages.at(-1)?.role === 'tool') as ModelRequest
