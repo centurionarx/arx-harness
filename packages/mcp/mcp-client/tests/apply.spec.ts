@@ -52,6 +52,7 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
   StreamableHTTPClientTransport: vi.fn(),
 }))
 
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 // vi.mock is hoisted above static imports, so the module under test sees the
 // mocked SDK even through a static import.
 import { apply, name, inject, Config as ConfigSchema } from '@arx-ai/arx-mcp-client/src/index.ts'
@@ -383,6 +384,12 @@ describe('apply (plugin lifecycle)', () => {
     await sleep(50)
 
     expect(mockClose).toHaveBeenCalled()
+  })
+
+  it('replaces the SDK message limit with maxMessageBytes or its default', async () => {
+    await apply(ctx, stdioConfig)
+    await apply(ctx, { ...stdioConfig, serverName: 'limited', maxMessageBytes: 1000 })
+    expect(vi.mocked(StdioClientTransport).mock.calls.map(([options]) => options.maxBufferSize)).toEqual([64 * 1024 * 1024, 1000])
   })
 
   it('uses streamable-http config path', async () => {

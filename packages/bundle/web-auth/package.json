@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-web-auth",
   "description": "The arx web-auth bundle: the isolated project worker that the web-auth supervisor assigns to one workspace",
-  "version": "1.0.168",
+  "version": "1.0.169",
   "publishConfig": {
     "access": "public"
   },
@@ -73,7 +73,7 @@
     "@arx-ai/arx-storage-json": "workspace:^",
     "@arx-ai/arx-web-identity": "workspace:^",
     "@arx-ai/arx-workspace": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",

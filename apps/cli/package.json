@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx",
   "description": "arx CLI: profile boot, plugin management, and the browser UI alias",
-  "version": "1.0.168",
+  "version": "1.0.169",
   "publishConfig": {
     "access": "public"
   },
@@ -82,7 +82,7 @@
     "@arx-ai/arx-agent-instructions": "workspace:^",
     "commander": "^15.0.0",
     "@arx-ai/cordis": "workspace:^",
-    "js-yaml": "^4.2.0",
+    "js-yaml": "^4.3.2",
     "node-addon-require-builtin": "^0.1.6"
   },
   "devDependencies": {

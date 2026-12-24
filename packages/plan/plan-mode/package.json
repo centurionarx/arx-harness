@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-plan-mode",
   "description": "Logged per-agent plan mode with deployment guidance, a direct slash command, and a user-reviewed exit",
-  "version": "1.0.168",
+  "version": "1.0.169",
   "publishConfig": {
     "access": "public"
   },
@@ -58,7 +58,7 @@
     }
   },
   "dependencies": {
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@arx-ai/arx-agent": "workspace:^",

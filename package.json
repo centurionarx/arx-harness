@@ -1,6 +1,6 @@
 {
   "name": "@arx-ai/arx-root",
-  "version": "1.0.168",
+  "version": "1.0.169",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -178,7 +178,7 @@
     "execa": "^10.0.0",
     "fast-check": "^4.8.0",
     "istanbul-lib-report": "^3.0.1",
-    "js-yaml": "^4.2.0",
+    "js-yaml": "^4.3.2",
     "jscpd": "^5.0.12",
     "jsdom": "29.1.1",
     "knip": "^6.16.1",
