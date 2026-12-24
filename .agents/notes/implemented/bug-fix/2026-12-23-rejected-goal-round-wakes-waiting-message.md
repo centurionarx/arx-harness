@@ -17,7 +17,7 @@ Three neighboring defects were in the same code. Editing a queued message while 
 ## Decision
 
 - The driver records the round it rejected, including a round that a downstream listener rejected. When the agent is idle it starts the turn of what waits. For a queued message it queues the rejected round again and removes it at once: `followup` claims the head of the queue before it returns, so the message is claimed and the round only supplies the wake. A step claims all steered input together with the round, so the driver sends the last steered message again instead, which keeps the order.
-- When another listener rejects the turn that the driver started for a waiting message, the driver puts the claimed input back in its original inbox positions and disarms the goal. The message stays visible in the queue, as it did before this change, and starts with the next message. An armed goal would queue a round whose wake claims the message again, and a second rejection would discard it.
+- When another listener rejects the turn that the driver started for a waiting message, the driver puts the claimed input back in its original inbox positions if the goal is no longer armed. The message stays visible in the queue, as it did before this change, and starts with the next message. While the goal is armed, the next round's wake would claim the message again and a second rejection would discard it, so the driver leaves the first rejection in effect and the goal continues.
 - A `turn/end` with any reason other than `blocked` clears the record. A user stop that overtakes the rejection leaves the inbox waiting, as every user stop does.
 - An idle transition with a recorded rejection drops the current reservation without pausing the goal, because no one canceled that reservation.
 - `competingQueued` is removed. It kept a round from being queued behind a message sent during maintenance. Such a round is now queued, and its rejection wakes what waits.
@@ -27,6 +27,8 @@ Three neighboring defects were in the same code. Editing a queued message while 
 ## Alternatives considered
 
 **Wake the inbox after every `blocked` turn in the agent loop.** A listener that rejects a step for its own reason, such as an approval gate, relies on the pending input staying where it is. A goal round that such a listener rejects does wake the waiting message, because the round's goal is blocked at that point and starts no other turn; when the listener rejects that message too, the message returns to the queue.
+
+**Disarm an armed goal and keep the rejected message.** One message that a prompt hook refuses would stop an unattended goal, and the next message would wait behind the refused one.
 
 **Remove an invalid round as soon as its goal changes.** During step admission the round is already claimed, so there is nothing to remove. During maintenance the round can carry the only wake.
 

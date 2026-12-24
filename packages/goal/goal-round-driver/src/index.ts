@@ -190,18 +190,18 @@ export function apply(ctx: Context): void {
   }
 
   /**
-   * Put back the input of a woken turn that another listener rejected. The user
-   * did not send that input to this turn, so it stays visible in the inbox. The
-   * goal stops, because its next round would claim the same input again.
+   * Put back the input of a woken turn that another listener rejected, so that
+   * it stays visible in the inbox. An armed goal is the exception: its next
+   * round would claim the same input again, so the rejection discards the input
+   * like that of any other turn and the goal continues.
    */
   function restoreRejectedInput(state: DriverState): void {
     const { agent, woken } = state
     state.woken = undefined
-    if (woken === undefined) return
+    if (woken === undefined || currentGoal(state)?.activation === 'armed') return
     for (const message of woken.claimed.toReversed()) {
       agent.inbox.prepend(message.id === woken.queued ? 'next-turn' : 'next-step', message)
     }
-    disarm(state)
   }
 
   /** Process admitted work at quiescence, then reserve at most one next round. */

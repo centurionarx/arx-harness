@@ -975,44 +975,64 @@ describe('same-session goal driving', () => {
       expect(test.agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(2)
     })
 
-    it.each([
-      ['followup', 'pause'], ['followup', 'edit'], ['steer', 'pause'],
-    ] as const)('stays in the inbox when a listener rejects the turn started for it (%s, %s)', async (delivery, action) => {
-      const test = await harness([textResponse('answered'), textResponse('answered next')])
-      let refuse = true
-      // Registered ahead of the driver, so the driver sees only the ended turn.
-      test.ctx.on('agent/pre-step', ({ messages }, next) =>
-        refuse && messages.some(message => message.source.kind === 'user')
-          && messages.every(message => message.source.kind !== 'goal')
+    /** Reject turns that carry a user message; registered ahead of the driver, which then sees only the ended turn. */
+    function refuseUserMessages(test: Harness): () => void {
+      return test.ctx.on('agent/pre-step', ({ messages }, next) =>
+        messages.some(message => message.source.kind === 'user') && messages.every(message => message.source.kind !== 'goal')
           ? Promise.resolve({ kind: 'reject' as const })
           : next(), { prepend: true })
+    }
+    const turnEnds = (test: Harness) => test.agent.session.events.filter(event => event.type === 'turn/end')
+
+    it.each(['followup', 'steer'] as const)('returns to the inbox once when a listener rejects the turn started for its %s', async (delivery) => {
+      const test = await harness([textResponse('answered'), textResponse('answered')])
+      const accept = refuseUserMessages(test)
       const release = hold(test.agent)
       test.ctx.goals.create(test.agent, { objective: 'end during maintenance' })
       await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
       const waiting = userText('waiting message')
       test.agent.inject(createUserMessage({ content: [{ type: 'text', text: 'injected' }], source: { kind: 'plugin', plugin: 'context' } }))
       test.agent[delivery](waiting)
-      if (action === 'edit') test.ctx.goals.edit(test.agent, refOf(test), { objective: 'after' })
-      else test.ctx.goals.pause(test.agent, refOf(test))
+      test.ctx.goals.pause(test.agent, refOf(test))
       await release()
-      await vi.waitFor(() => {
-        expect(test.agent.session.events.filter(event => event.type === 'turn/end')).toHaveLength(2)
-      })
-      await new Promise((resolve) => { setTimeout(resolve, 20) })
+      await vi.waitFor(() => { expect(turnEnds(test)).toHaveLength(2) })
+      await test.agent.whenIdle()
 
-      expect(test.agent.status).toBe('idle')
-      expect(test.adapter.requests).toHaveLength(0)
       expect(test.agent.inbox.nextStep.map(message => message.source.kind))
         .toEqual(delivery === 'steer' ? ['plugin', 'user'] : ['plugin'])
       expect(test.agent.inbox.nextTurn.map(message => message.id)).toEqual(delivery === 'steer' ? [] : [waiting.id])
-      expect(test.ctx.goals.get(test.agent)?.activation).not.toBe('armed')
 
-      refuse = false
-      test.agent.followup(userText('next message'))
+      // The next message starts an ordinary turn, whose rejection discards what it claimed.
+      const next = userText('next message')
+      test.agent.followup(next)
+      await vi.waitFor(() => { expect(turnEnds(test)).toHaveLength(3) })
       await test.agent.whenIdle()
-      expect(requestText(test.adapter.requests[0]!)).toContain('waiting message')
-      expect(requestText(test.adapter.requests.at(-1)!)).toContain('next message')
+      expect(test.adapter.requests).toHaveLength(0)
+      expect(test.agent.inbox.nextStep).toEqual([])
+      expect(test.agent.inbox.nextTurn.map(message => message.id)).toEqual(delivery === 'steer' ? [] : [next.id])
+
+      accept()
+      test.agent.followup(userText('accepted message'))
+      await test.agent.whenIdle()
+      expect(requestText(test.adapter.requests.at(-1)!)).toContain('accepted message')
       expect(test.agent.inbox.hasPending).toBe(false)
+    })
+
+    it('is discarded when a listener rejects it and the goal continues', async () => {
+      const test = await harness([textResponse('round one')])
+      refuseUserMessages(test)
+      const release = hold(test.agent)
+      test.ctx.goals.create(test.agent, { objective: 'before', maxGoalRounds: 1 })
+      await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+      test.agent.followup(userText('waiting message'))
+      test.ctx.goals.edit(test.agent, refOf(test), { objective: 'after' })
+      await release()
+
+      await waitForRequests(test.adapter, 1)
+      expect(requestText(test.adapter.requests[0]!)).toContain('after')
+      expect(requestText(test.adapter.requests[0]!)).not.toContain('waiting message')
+      // The rejected round, the refused message, and the round that follows.
+      await vi.waitFor(() => { expect(turnEnds(test)).toHaveLength(3) })
     })
 
     it.each(['a later step is rejected', 'the user stops the turn'] as const)('does not return to the inbox when %s', async (ending) => {
