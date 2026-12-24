@@ -26,6 +26,7 @@ const EDITING_EXPECTED = join(SNAPSHOT_DIR, 'editing.expected.md')
 const LAYOUT_EXPECTED = join(SNAPSHOT_DIR, 'layout.expected.md')
 const PRESERVED_EXPECTED = join(SNAPSHOT_DIR, 'preserved.expected.md')
 const RESTORED_EXPECTED = join(SNAPSHOT_DIR, 'restored.expected.md')
+const RESTORED_GOAL_EXPECTED = join(SNAPSHOT_DIR, 'restored-goal.expected.md')
 const UI_EXPECTED = join(SNAPSHOT_DIR, 'ui.expected.md')
 const MODE = webSnapshotMode()
 
@@ -353,12 +354,52 @@ describe('web e2e: queue row actions', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
+  it.skipIf(MODE === 'record')('shows a goal round that follows a restored message as running', async () => {
+    overrideDir = await mkdtemp(join(tmpdir(), 'arx-web-restored-goal-'))
+    const readyFile = join(overrideDir, '.hang-ready')
+    const overridePath = join(overrideDir, 'replay.override.json')
+    const recorded = deriveReplayScript(parseSessionLog(await readFile(FIXTURE, 'utf8')))
+    await writeFile(overridePath, JSON.stringify([recorded[0]!, { kind: 'hang', readyFile }] satisfies ReplayEntry[]))
+    scaffold = await launchWebScaffold({ replayFixture: FIXTURE, replayOverride: overridePath })
+    const sessionId = await seedSession(
+      scaffold, logWithQueuedMessage(await readFile(FIXTURE, 'utf8')), 'queue-restored-goal-seed',
+    )
+    browser = await chromium.launch()
+    page = await newEnglishPage(browser)
+    const tripwire = watchConsole(page)
+    await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
+    await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-queue-restored-goal'))
+    const treeItems = page.locator('[role="treeitem"]')
+    await treeItems.first().click()
+    await treeItems.nth(1).click()
+    await page.locator('[data-queue-dock]').getByText(RESTORED, { exact: true }).waitFor({ timeout: 15_000 })
+
+    // The restored message takes the first turn; the goal round follows it.
+    const input = page.locator('textarea').first()
+    await input.fill('/goal Continue after the restored message')
+    await input.press('Enter')
+    await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true)
+    // The status that arrives last must be the current one.
+    await new Promise(resolve => setTimeout(resolve, 500))
+
+    const agent = scaffold.ctx.agents.get(sessionId)!
+    expect(agent.status).toBe('running')
+    const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(RESTORED_GOAL_EXPECTED, snapshot, MODE)
+
+    agent.cancel({ kind: 'user' })
+    await agent.whenIdle()
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record')('keeps its snapshot inventory closed', async () => {
     await assertFixtureInventory(
       SNAPSHOT_DIR,
       [
         'collapsed.expected.md', 'editing.expected.md', 'layout.expected.md', 'preserved.expected.md',
-        'restored.expected.md', 'ui.expected.md',
+        'restored-goal.expected.md', 'restored.expected.md', 'ui.expected.md',
       ],
     )
   })
