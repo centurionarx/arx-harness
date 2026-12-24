@@ -1,6 +1,6 @@
 {
   "name": "@arx-ai/arx-web-identity-resend",
-  "version": "1.0.175",
+  "version": "1.0.176",
   "description": "Native web identity web-identity-resend",
   "type": "module",
   "main": "lib/index.js",
