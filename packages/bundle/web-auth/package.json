@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-web-auth",
   "description": "The arx web-auth bundle: the isolated project worker that the web-auth supervisor assigns to one workspace",
-  "version": "1.0.166",
+  "version": "1.0.167",
   "publishConfig": {
     "access": "public"
   },
@@ -14,6 +14,7 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "bin": {
+    "arx-web-auth-supervisor": "lib/types/supervisor-bin.js",
     "arx-web-auth-worker": "lib/bin.js"
   },
   "exports": {
@@ -42,6 +43,7 @@
     "lib/invariant.js",
     "lib/bin.js",
     "worker.patch.yml",
+    "systemd",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],

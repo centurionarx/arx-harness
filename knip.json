@@ -7,9 +7,11 @@
     "bwrap",
     "icacls",
     "musl-gcc",
+    "openssl",
     "python3",
     "sandbox-exec",
     "tar",
+    "systemd-notify",
     "taskkill",
     "where.exe"
   ],

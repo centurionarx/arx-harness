@@ -166,6 +166,8 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@arx-ai/arx-session-persistence-sqlite': ['resources/sql/**/*.sql'],
   '@arx-ai/arx-skill-badge': ['assets'],
   '@arx-ai/arx-subprocess-local': ['scripts/ensure-spawn-helper.mjs'],
+  // Service manager units and the authorization rule of the web-auth supervisor and its workers.
+  '@arx-ai/arx-web-auth': ['systemd'],
 }
 
 function sameStringList(actual: readonly string[] | undefined, expected: readonly string[]): boolean {

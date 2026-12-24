@@ -1,0 +1,35 @@
+# The trusted supervisor. When it stops or fails, systemd stops every worker first (BindsTo in the worker units), so the
+# next supervisor starts without unknown work.
+[Unit]
+Description=arx web-auth supervisor
+Requires=arx-relay.socket
+After=arx-relay.socket network.target
+
+[Service]
+Type=notify
+NotifyAccess=all
+WatchdogSec=30
+User=arx-supervisor
+Group=arx-supervisor
+# Provider credentials, the credential of control and the TLS key: readable by root alone at rest.
+LoadCredential=supervisor.json:/etc/arx/supervisor.json
+ExecStart=/opt/arx/node/bin/node /opt/arx/current/node_modules/@arx-ai/arx-web-auth/lib/types/supervisor-bin.js ${CREDENTIALS_DIRECTORY}/supervisor.json
+Restart=on-failure
+RestartSec=1
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+# A core dump would contain the provider credentials.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
