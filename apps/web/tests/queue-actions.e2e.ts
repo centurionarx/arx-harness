@@ -14,7 +14,8 @@ import { deriveReplayScript, parseSessionLog, type ReplayEntry } from '@arx-ai/a
 import type { SessionEvent } from '@arx-ai/arx-session'
 import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
-  launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
+  launchWebScaffold, parseSeedFixture, renderSeedFixture, seedSession,
+  watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -24,6 +25,7 @@ const COLLAPSED_EXPECTED = join(SNAPSHOT_DIR, 'collapsed.expected.md')
 const EDITING_EXPECTED = join(SNAPSHOT_DIR, 'editing.expected.md')
 const LAYOUT_EXPECTED = join(SNAPSHOT_DIR, 'layout.expected.md')
 const PRESERVED_EXPECTED = join(SNAPSHOT_DIR, 'preserved.expected.md')
+const RESTORED_EXPECTED = join(SNAPSHOT_DIR, 'restored.expected.md')
 const UI_EXPECTED = join(SNAPSHOT_DIR, 'ui.expected.md')
 const MODE = webSnapshotMode()
 
@@ -33,10 +35,29 @@ const EDIT = 'Queue item to edit'
 const EDITED = 'Edited queue item'
 const TAIL = 'Queue item preserved after stop'
 const WAKE = 'Wake the preserved queue'
+const RESTORED = 'Queue item persisted before the restart'
 
 /** Durable turn-end classifications observed by the scenario. */
 function turnEndReasons(events: readonly SessionEvent[]): string[] {
   return events.flatMap(event => event.type === 'turn/end' ? [event.data.reason.kind] : [])
+}
+
+/**
+ * The recorded log with one message still queued, as a stopped Host leaves it.
+ */
+function logWithQueuedMessage(fixtureText: string): string {
+  const { headerLine, events } = parseSeedFixture(fixtureText)
+  const spliced = {
+    type: 'agent/inbox/spliced', seq: 0, time: 0,
+    data: {
+      target: 'next-turn', start: 0,
+      inserted: [{
+        id: 'restored-queue-item', role: 'user', source: { kind: 'user' },
+        content: [{ type: 'text', text: RESTORED }],
+      }],
+    },
+  }
+  return renderSeedFixture(headerLine, [...events.slice(0, -1), spliced, ...events.slice(-1)])
 }
 
 describe('web e2e: queue row actions', () => {
@@ -294,9 +315,9 @@ describe('web e2e: queue row actions', () => {
     await expect.poll(() => removeButtons.count(), { timeout: 10_000 }).toBe(1)
     await removeButtons.first().click()
     await expect.poll(() => page.locator('[data-queue-dock]').count(), { timeout: 10_000 }).toBe(0)
+    // Clearing the active goal also ends the turn the replay holds open.
     await page.getByRole('button', { name: 'Clear goal' }).click()
     await expect.poll(() => page.locator('[data-goal-bar]').count(), { timeout: 10_000 }).toBe(0)
-    await page.getByRole('button', { name: 'Stop generating' }).click()
     await settled
 
     expect(turnEndReasons(sessionEvents)).toEqual(['aborted'])
@@ -304,10 +325,41 @@ describe('web e2e: queue row actions', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
+  it.skipIf(MODE === 'record')('shows and removes a queued message persisted before the Host started', async () => {
+    scaffold = await launchWebScaffold({})
+    const sessionId = await seedSession(
+      scaffold, logWithQueuedMessage(await readFile(FIXTURE, 'utf8')), 'queue-restored-seed',
+    )
+    browser = await chromium.launch()
+    page = await newEnglishPage(browser)
+    const tripwire = watchConsole(page)
+    await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
+    await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-queue-restored'))
+
+    // Opening the session resumes its agent; no message is sent.
+    const treeItems = page.locator('[role="treeitem"]')
+    await treeItems.first().click()
+    await treeItems.nth(1).click()
+    const row = page.locator('[data-queue-dock]').getByText(RESTORED, { exact: true })
+    await row.waitFor({ timeout: 15_000 })
+    const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(RESTORED_EXPECTED, snapshot, MODE)
+
+    await page.getByRole('button', { name: 'Remove queued message' }).click()
+    await expect.poll(() => page.locator('[data-queue-dock]').count(), { timeout: 10_000 }).toBe(0)
+    expect(scaffold.ctx.agents.get(sessionId)?.inbox.hasPending).toBe(false)
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record')('keeps its snapshot inventory closed', async () => {
     await assertFixtureInventory(
       SNAPSHOT_DIR,
-      ['collapsed.expected.md', 'editing.expected.md', 'layout.expected.md', 'preserved.expected.md', 'ui.expected.md'],
+      [
+        'collapsed.expected.md', 'editing.expected.md', 'layout.expected.md', 'preserved.expected.md',
+        'restored.expected.md', 'ui.expected.md',
+      ],
     )
   })
 })

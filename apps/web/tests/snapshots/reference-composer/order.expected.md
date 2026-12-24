@@ -8,7 +8,9 @@
     - tab "Chat" [selected]
     - tab "Trajectory"
     - tab "Turn outline"
-- text: Research notes what changed? Referenced session · Research notes {{clock}}
+- text: Research notes cites
+- img
+- text: ref.txt after /compact ran Referenced session · Research notes {{clock}}
 - button "Copy":
   - img
 - button "Session recall Research notes":

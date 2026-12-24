@@ -28,7 +28,7 @@ When the bucket is full, `start()` throws before producer execution and task-id 
 
 Owner and service disposal keep their existing order: request cancellation, retain `stopping` occupancy while producers release resources, await settlement, then remove records. The admission policy therefore follows the same lifecycle fact used by reads, notices, and cleanup rather than treating a cancellation request as resource release.
 
-Continuable background subagents remain outside this budget. They own durable child sessions and live Activations rather than Task records, so limiting them requires a separate result and lifecycle contract. This decision also adds no Task snapshot, session-log, wire, persistence, process-wide CPU or memory budget, queue, priority, preemption, or automatic oldest-task termination.
+Continuable background subagents remain outside this budget. They own durable child sessions and live Activations rather than Task records, so the subagent service limits them separately ([live continuable subagent limit](../feature/2026-12-22-live-continuable-subagent-limit.md)). This decision also adds no Task snapshot, session-log, wire, persistence, process-wide CPU or memory budget, queue, priority, preemption, or automatic oldest-task termination.
 
 ## Verification
 

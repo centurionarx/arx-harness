@@ -69,20 +69,9 @@
           * Please avoid commands that may produce a very large amount of output.
           * Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.
 
-# The bare local filesystem shadows the host's sandboxed provider only for this
-# preset. The editor shares that realm and requires absolute paths.
-- id: filesystem
-  name: cordis:group
-  group: true
-  isolate:
-    fs: true
+# The editor uses the host's filesystem provider, so the session's file policy
+# applies to it as it does to the shell. It requires absolute paths.
+- id: str-replace-editor
+  name: '@arx-ai/arx-tool-str-replace-editor'
   config:
-    - id: fs-local
-      name: '@arx-ai/arx-fs-local'
-      config:
-        cwd: !!js process.env.ARX_CWD ?? process.cwd()
-
-    - id: str-replace-editor
-      name: '@arx-ai/arx-tool-str-replace-editor'
-      config:
-        maxOutputChars: 16000
+    maxOutputChars: 16000

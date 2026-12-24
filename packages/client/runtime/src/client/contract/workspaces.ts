@@ -8,7 +8,7 @@
  */
 import type { DirectoryListing, SessionId, WorkspaceId, WorkspaceView } from '@arx-ai/arx-api-remotes/client'
 import type { WorkspaceListState } from '../workspaces/service.ts'
-import type { ObservableSnapshot } from './store.ts'
+import type { ObservableSnapshot } from '@arx-ai/arx-client-slots/client'
 
 /** The workspaces-service face injected as `ctx.workspaces`. */
 export interface IWorkspaces {

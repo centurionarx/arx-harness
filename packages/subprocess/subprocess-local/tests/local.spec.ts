@@ -297,6 +297,27 @@ describe('LocalSubprocessRuntime', () => {
     expect(process.listeners('exit')).not.toContain(listener)
   })
 
+  it.skipIf(process.platform === 'win32')('delivers all terminal output written before the shell exits', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LocalSubprocessRuntime)
+    const handle = await ctx.subprocess.spawnTerminal({
+      // One terminal read returns at most 4,095 bytes, so reads also split a two-byte character.
+      argv: ['bash', '-c', "printf '\u00e9%.0s' {1..8000}; exit 4"], cwd: process.cwd(), rows: 24, cols: 80, graceMs: 1_000,
+    })
+    const chunks: Buffer[] = []
+    handle.output.on('data', (chunk: Buffer) => {
+      chunks.push(chunk)
+      // Block the event loop, so that the shell has exited when the next read runs.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    })
+    const ended = new Promise(resolve => handle.output.once('end', resolve))
+
+    expect(await handle.done).toEqual({ exitCode: 4, signal: null })
+    await ended
+    expect(Buffer.concat(chunks).toString('utf8')).toBe('\u00e9'.repeat(8_000))
+    await ctx.fiber.dispose()
+  })
+
   it('releases a terminal after top-level exit reaches quiescence', async () => {
     let exitListener: ((event: { exitCode: number; signal?: number }) => void) | undefined
     const inspector = {
@@ -309,6 +330,7 @@ describe('LocalSubprocessRuntime', () => {
       signalProcess: () => {},
     }
     const terminal = {
+      _socket: new PassThrough(),
       pid: 123,
       onData: () => ({ dispose: () => {} }),
       onExit: (listener: (event: { exitCode: number; signal?: number }) => void) => {
@@ -348,6 +370,7 @@ describe('LocalSubprocessRuntime', () => {
   it('retains a terminal whose automatic cleanup fails', async () => {
     let exitListener: ((event: { exitCode: number; signal?: number }) => void) | undefined
     const terminal = {
+      _socket: new PassThrough(),
       pid: 123,
       onData: () => ({ dispose: () => {} }),
       onExit: (listener: (event: { exitCode: number; signal?: number }) => void) => {

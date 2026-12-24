@@ -201,6 +201,8 @@ export default defineConfig({
         'packages/*/*/src/bin.ts',
         'packages/bundle/web-auth/src/supervisor-bin.ts',
         'packages/*/*/src/worker.ts',
+        // The program a confined worker's child process runs; confined-worker.spec.ts starts it for real.
+        'packages/sandbox/sandbox/src/confined-worker-relay.ts',
         // Dynamic Host/Client composition is covered by its focused lifecycle
         // tests and assembled application checks rather than per-file coverage.
         'packages/self-modification/*/src/**/*.{ts,tsx}',

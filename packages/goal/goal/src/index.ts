@@ -305,7 +305,7 @@ export class GoalService extends TypertRemoteService {
    */
   @Remote('pause')
   pause(agent: Agent, ref: GoalRef): GoalView {
-    const cancelsRunningTurn = agent.status === 'running' && this.ctx.agents.roots().includes(agent)
+    const cancelsRunningTurn = this.runsRootTurn(agent)
     const paused = this.commitPause(agent, ref, cancelsRunningTurn)
     if (cancelsRunningTurn) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return paused
@@ -391,6 +391,12 @@ export class GoalService extends TypertRemoteService {
 
   /**
    * Clear the current goal while retaining a durable tombstone and history.
+   * Clearing an active goal also cancels the running turn of a runtime-root
+   * agent under the terms of {@link pause}: the clear commits first, a
+   * rejected ref cancels nothing, the cancellation records the `user` cause,
+   * pending inbox input stays queued, and a live child agent keeps its turn.
+   * Clearing a paused, blocked, or complete goal leaves the running turn
+   * untouched.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
    * @returns the tombstone ref whose revision is one past the cleared snapshot.
@@ -407,8 +413,15 @@ export class GoalService extends TypertRemoteService {
       cleared: tombstone,
       clearedAt: this.nextMutationTime(cache),
     }
-    this.commit(agent, cache, change, 'disarmed', false)
+    const cancelsRunningTurn = current.phase === 'active' && this.runsRootTurn(agent)
+    this.commit(agent, cache, change, 'disarmed', cancelsRunningTurn)
+    if (cancelsRunningTurn) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return { ...tombstone }
+  }
+
+  /** Whether the agent is running a turn that no live parent agent owns. */
+  private runsRootTurn(agent: Agent): boolean {
+    return agent.status === 'running' && this.ctx.agents.roots().includes(agent)
   }
 
   /** Resolve and validate the cache used by a mutation. */

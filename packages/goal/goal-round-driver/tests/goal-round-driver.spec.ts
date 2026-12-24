@@ -5,14 +5,14 @@ import { agentEvents } from '@arx-ai/arx-agent'
 import AgentLoop from '@arx-ai/arx-agent-loop'
 import { mountAgentLoopTestDependencies } from '@arx-ai/arx-agent-loop-testkit'
 import GoalService, { GoalId } from '@arx-ai/arx-goal'
-import type { GoalView } from '@arx-ai/arx-goal'
+import type { GoalRef, GoalView } from '@arx-ai/arx-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@arx-ai/arx-llm'
 import type { GenerateOptions, StreamChunk } from '@arx-ai/arx-llm'
 import { SessionId } from '@arx-ai/arx-session'
-import type { UserMessage } from '@arx-ai/arx-session'
+import type { SessionEvent, UserMessage } from '@arx-ai/arx-session'
 import * as goalSession from '../src/index.ts'
 
-type ScriptEntry = StreamChunk[] | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
+type ScriptEntry = StreamChunk[] | Promise<StreamChunk[]> | Error | 'hang' | ((options: GenerateOptions) => StreamChunk[])
 
 /** Small request-recording adapter with controllable failure and cancellation. */
 class ScriptedAdapter extends LlmAdapter {
@@ -39,7 +39,7 @@ class ScriptedAdapter extends LlmAdapter {
       })
       return
     }
-    const chunks = typeof entry === 'function' ? entry(options) : entry
+    const chunks = typeof entry === 'function' ? entry(options) : await entry
     for (const chunk of chunks) yield chunk
   }
 }
@@ -84,8 +84,8 @@ afterEach(async () => {
   await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
 })
 
-/** Mount a real loop with only its model scripted. */
-async function harness(script: ScriptEntry[]): Promise<Harness> {
+/** Mount a real loop with only its model scripted, optionally over an earlier session's events. */
+async function harness(script: ScriptEntry[], seed?: SessionEvent[]): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -94,9 +94,10 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = ctx.agentLoop.create(SessionId(`goal-session-${Math.random()}`), {
-    provider: 'mock',
-    model: 'mock',
+  const { agent } = await ctx.agents.create({
+    sessionId: SessionId(`goal-session-${Math.random()}`),
+    agentOptions: { provider: 'mock', model: 'mock' },
+    ...seed === undefined ? {} : { seed },
   })
   return { ctx, adapter, agent, driver }
 }
@@ -121,6 +122,11 @@ function onClaimedMessage(
   return ctx.on('agent/inbox/claimed', ({ agent: subject, message }) => {
     if (subject === agent) listener(message)
   })
+}
+
+/** One plain user message. */
+function userText(text: string): UserMessage {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 }
 
 /** Await a stable goal projection selected by the caller. */
@@ -826,6 +832,119 @@ describe('same-session goal driving', () => {
     expect(goal?.roundsStarted).toBe(0)
     expect(test.adapter.requests).toHaveLength(0)
   })
+
+  it.each([
+    { name: 'keeps a message queued behind its round when the whole program stops', stops: 'program', kept: ['queued by the user'] },
+    { name: 'clears a message queued behind its round when the plugin alone unloads', stops: 'plugin', kept: [] },
+  ])('$name', async ({ stops, kept }) => {
+    const test = await harness(['hang'])
+    test.ctx.goals.create(test.agent, { objective: 'stop during a round' })
+    await vi.waitFor(() => { expect(test.adapter.requests).toHaveLength(1) })
+    test.agent.followup(userText('queued by the user'))
+
+    await (stops === 'program' ? test.ctx.fiber : test.driver).dispose()
+
+    expect(test.agent.inbox.nextTurn.flatMap(message => message.content.map(block => block.type === 'text' && block.text)))
+      .toEqual(kept)
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it.each([
+    { name: 'a program stop', stops: true },
+    { name: 'a crash', stops: false },
+  ])('discards a round left in the inbox by $name, so the next message is answered', async ({ stops }) => {
+    const first = await harness([])
+    const maintenance = first.agent.runMaintenance(signal => new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => { resolve() }, { once: true })
+    }))
+    first.ctx.goals.create(first.agent, { objective: 'queue a round behind maintenance' })
+    await vi.waitFor(() => { expect(first.agent.inbox.nextTurn).toHaveLength(1) })
+    if (stops) await Promise.all([first.ctx.fiber.dispose(), maintenance])
+    const log = structuredClone([...first.agent.session.events])
+
+    const second = await harness([textResponse('answered')], log)
+    expect(second.agent.inbox.hasPending).toBe(false)
+    second.agent.followup(userText('hello after the restart'))
+    await second.agent.whenIdle()
+
+    expect(second.adapter.requests.map(requestText)).toEqual([expect.stringContaining('hello after the restart')])
+  })
+
+  it('answers a message sent behind a round that an earlier instance of the plugin left', async () => {
+    const test = await harness([textResponse('answered')])
+    let release!: () => void
+    const maintenance = test.agent.runMaintenance(() => new Promise<void>((resolve) => { release = resolve }))
+    test.ctx.goals.create(test.agent, { objective: 'reload behind maintenance' })
+    await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+    await test.driver.dispose()
+    await test.ctx.plugin(goalSession)
+
+    test.agent.followup(userText('hello after the reload'))
+    release()
+    await maintenance
+    await test.agent.whenIdle()
+
+    expect(test.adapter.requests.map(requestText)).toEqual([expect.stringContaining('hello after the reload')])
+  })
+
+  it('still drives an armed goal after a message queued behind its round is removed', async () => {
+    const test = await harness([textResponse('round one')])
+    let release!: () => void
+    const maintenance = test.agent.runMaintenance(() => new Promise<void>((resolve) => { release = resolve }))
+    test.ctx.goals.create(test.agent, { objective: 'outlast a removed message', maxGoalRounds: 1 })
+    await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+    const removed = userText('removed before it runs')
+    test.agent.followup(removed)
+    test.agent.inbox.remove(removed.id)
+    release()
+    await maintenance
+
+    await waitForGoal(test.ctx, test.agent, goal => goal?.roundsStarted === 1)
+    await waitForRequests(test.adapter, 1)
+  })
+
+  it.each(['stop', 'pause', 'clear', 'complete', 'pause and resume'] as const)(
+    'queues no round behind a restored message, so %s during its turn strands nothing',
+    async (action) => {
+      const first = await harness(['hang'])
+      first.agent.followup(userText('running'))
+      await waitForRequests(first.adapter, 1)
+      first.agent.followup(userText('restored'))
+      await first.ctx.fiber.dispose()
+
+      const gate = Promise.withResolvers<StreamChunk[]>()
+      const second = await harness(
+        [action === 'complete' ? gate.promise : 'hang', textResponse('next')],
+        structuredClone([...first.agent.session.events]),
+      )
+      second.ctx.goals.create(second.agent, { objective: 'finish the release', maxGoalRounds: 1 })
+      await waitForRequests(second.adapter, 1)
+      expect(requestText(second.adapter.requests[0]!)).toContain('restored')
+      expect(second.agent.inbox.hasPending).toBe(false)
+
+      const ref = (): GoalRef => {
+        const { id, revision } = second.ctx.goals.get(second.agent)!
+        return { id, revision }
+      }
+      if (action === 'complete') {
+        second.agent.followup(userText('next message'))
+        second.ctx.goals.complete(second.agent, ref())
+        gate.resolve(textResponse('restored answer'))
+      } else {
+        if (action === 'stop') second.agent.cancel({ kind: 'user' }, { keepInbox: true })
+        else if (action === 'clear') second.ctx.goals.clear(second.agent, ref())
+        else second.ctx.goals.pause(second.agent, ref())
+        if (action === 'pause and resume') second.ctx.goals.resume(second.agent, ref())
+        await second.agent.whenIdle()
+        if (action !== 'pause and resume') second.agent.followup(userText('next message'))
+      }
+
+      await waitForRequests(second.adapter, 2)
+      expect(requestText(second.adapter.requests[1]!)).toContain(
+        action === 'pause and resume' ? 'finish the release' : 'next message',
+      )
+    },
+  )
 
   it('disarms and cancels an admitted round before driver teardown completes', async () => {
     const test = await harness(['hang'])

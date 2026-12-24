@@ -31,6 +31,7 @@ const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/reference-composer', imp
 const MENU_EXPECTED = join(SNAPSHOT_DIR, 'menu.expected.md')
 const ORDER_EXPECTED = join(SNAPSHOT_DIR, 'order.expected.md')
 const CARET_EXPECTED = join(SNAPSHOT_DIR, 'caret-edits.expected.md')
+const LINES_EXPECTED = join(SNAPSHOT_DIR, 'message-lines.expected.md')
 const MODE = webSnapshotMode()
 const SOURCE_SESSION_ID = 'reference-source-session'
 const TARGET_SESSION_ID = 'reference-order-target-session'
@@ -69,7 +70,7 @@ function targetSessionFixture(): string {
   const session = Session.create(SessionId(TARGET_SESSION_ID))
   session.append('turn/start', { turn: 1 })
   const user = session.append('user/message', createUserMessage({
-    content: [{ type: 'text', text: '@Research notes what changed?' }],
+    content: [{ type: 'text', text: '@Research notes cites @docs/ref.txt after /compact ran' }],
     source: { kind: 'user' },
   }), { surfaceOp: 'append' })
   session.append('user/message', createUserMessage({
@@ -131,6 +132,36 @@ async function composerSegments(page: Page): Promise<string> {
         + `${appearance === undefined ? '' : ` appearance=${appearance}`} icons=${icons}`
     })
     return [`draft ${JSON.stringify(textarea.value)}`, ...rows].join('\n')
+  })
+}
+
+/**
+ * Project the first user bubble that holds a reference into its painted lines.
+ * The accessibility tree joins text across line breaks, so only the painted
+ * position of each word shows whether a sentence stays on one line.
+ * @param page - the assembled app page.
+ * @returns one golden row per painted line, with that line's words in reading order.
+ */
+async function messageLines(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const bubble = document.querySelector('[data-ref-chip]')?.closest('[class*="bubble"]')
+    if (bubble === null || bubble === undefined) return 'message absent'
+    const lines: { middle: number; words: string[] }[] = []
+    const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      for (const match of (node.textContent ?? '').matchAll(/\S+/gu)) {
+        const range = document.createRange()
+        range.setStart(node, match.index)
+        range.setEnd(node, match.index + match[0].length)
+        const rect = range.getBoundingClientRect()
+        const middle = rect.top + rect.height / 2
+        const last = lines.at(-1)
+        // Lines are 24px apart; words of one line share their middle within a few pixels.
+        if (last !== undefined && Math.abs(last.middle - middle) < 12) last.words.push(match[0])
+        else lines.push({ middle, words: [match[0]] })
+      }
+    }
+    return lines.map((line, index) => `line ${String(index + 1)} ${JSON.stringify(line.words.join(' '))}`).join('\n')
   })
 }
 
@@ -241,9 +272,10 @@ describe.skipIf(MODE === 'record')('web e2e: file and session references through
     const snapshot = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(TARGET_SESSION_ID).join('{{targetId}}')
     await compareOrRefreshGolden(ORDER_EXPECTED, snapshot, MODE)
-    expect(snapshot.indexOf('Research notes what changed?')).toBeLessThan(snapshot.indexOf('Session recall Research notes'))
+    await compareOrRefreshGolden(LINES_EXPECTED, await messageLines(page), MODE)
+    expect(snapshot.indexOf('Research notes cites')).toBeLessThan(snapshot.indexOf('Session recall Research notes'))
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
-    await assertFixtureInventory(SNAPSHOT_DIR, ['caret-edits.expected.md', 'menu.expected.md', 'order.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['caret-edits.expected.md', 'menu.expected.md', 'message-lines.expected.md', 'order.expected.md'])
   })
 })
