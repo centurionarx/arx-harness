@@ -978,6 +978,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'One trusted supervisor serves owner-assigned workers, never the shared host.',
     methods: [
       {
+        signature: 'readonly closed: Promise<void> = this.closure.promise',
+        description: 'Resolves when a cancellation without a receipt closes the adapter for the rest of the process. The host then replaces the process, after every worker has stopped.',
+        parameters: [],
+      },
+      {
         signature: 'quiesce(userId?: WebUserId): Promise<void>',
         description: 'Close the affected downlinks, abort all affected transports, cancel every supervisor lease, and await process-tree receipts. Concurrent requests share the barrier, and new owner execution refuses until it settles. A missing receipt permanently closes this adapter and logs one error with the operation id, the trigger, the error class and, for a WebIdentityError, its code; never its message.',
         parameters: [{ name: 'userId', description: 'Affected account, or all accounts during disposal.' }],

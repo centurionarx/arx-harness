@@ -1,0 +1,25 @@
+# Creates the accounts journal, the database and the administrator of a new deployment. Run it once, before the first
+# start of control. It refuses to run while control does. A second run leaves existing data unchanged.
+[Unit]
+Description=arx web-auth control, first start
+
+[Service]
+Type=oneshot
+User=arx-control
+Group=arx-control
+LoadCredential=control.json:/etc/arx/control.json
+LoadCredential=first-password:/etc/arx/first-password
+StateDirectory=arx-control arx-authority arx/volumes
+StateDirectoryMode=0700
+RuntimeDirectory=arx-control-initialize
+RuntimeDirectoryMode=0700
+ExecStartPre=/bin/sh -c 'case "$(systemctl show -p ActiveState --value arx-control.service)" in inactive|failed) ;; *) echo "arx-control.service is running" >&2; exit 1;; esac'
+ExecStartPre=/bin/rm -f /var/lib/arx-authority/writer.lock
+ExecStart=/opt/arx/node/bin/node /opt/arx/current/node_modules/@arx-ai/arx-web-auth/lib/types/control-bin.js ${CREDENTIALS_DIRECTORY}/control.json ${CREDENTIALS_DIRECTORY}/first-password
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0

@@ -140,6 +140,12 @@ export async function supervisorFixture() {
       cancellationBarrier = barrier
       cancellationHeadersFirst = headersFirst
     },
+    /** Refuse connections, as while the supervisor restarts, until the returned function listens on the same port again. */
+    async refuseConnections() {
+      server.closeAllConnections()
+      server.close(); await once(server, 'close')
+      return async () => { server.listen(address.port, '127.0.0.1'); await once(server, 'listening') }
+    },
     async close() {
       for (const operation of operations.values()) {
         if (operation.child !== undefined

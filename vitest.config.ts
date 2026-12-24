@@ -199,6 +199,7 @@ export default defineConfig({
       exclude: [
         'packages/*/*/src/types.ts',
         'packages/*/*/src/bin.ts',
+        'packages/bundle/web-auth/src/control-bin.ts',
         'packages/bundle/web-auth/src/supervisor-bin.ts',
         'packages/*/*/src/worker.ts',
         // The program a confined worker's child process runs; confined-worker.spec.ts starts it for real.

@@ -220,6 +220,14 @@ export class IsolatedProjectRuntime extends Service {
     lease: Lease }>()
   private closing = false
   private unsafe = false
+  /** Whether the last request found no supervisor; the log names this once until a request gets through. */
+  private unreachable = false
+  private readonly closure = Promise.withResolvers<void>()
+  /**
+   * Resolves when a cancellation without a receipt closes the adapter for the rest of the process. The host then
+   * replaces the process, after every worker has stopped.
+   */
+  readonly closed: Promise<void> = this.closure.promise
 
   constructor(ctx: Context, readonly config: Config) {
     super(ctx, 'isolatedProjectRuntime')
@@ -287,7 +295,10 @@ export class IsolatedProjectRuntime extends Service {
 
   private async headers(lease: Lease): Promise<Headers> {
     const credential = await this.ctx.credentials.resolve(credentialRef((this.config.credentialRef as string)))
-    if (credential === undefined) failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+    if (credential === undefined) {
+      this.ctx.logger.error('isolated runtime: the supervisor credential did not resolve')
+      failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+    }
     const headers = new Headers({
       authorization: `Bearer ${credential.value}`,
       'x-arx-operation-id': lease.operationId,
@@ -338,6 +349,7 @@ export class IsolatedProjectRuntime extends Service {
       } catch (error) {
         const closes = !this.unsafe
         this.unsafe = true
+        this.closure.resolve()
         // The adapter stays closed until the process restarts; this line is the only record of what closed it.
         // It names the error class and, for a WebIdentityError, its code, a fixed string of this package.
         // Never the message, cause or stack: they can carry the supervisor credential or response bytes.
@@ -587,6 +599,7 @@ export class IsolatedProjectRuntime extends Service {
     if (linkedLease !== undefined) await this.revalidateReplyLease(linkedLease)
     signal?.throwIfAborted()
     const lease = this.lease(authority, scope)
+    let sent = false
     try {
       // The lease exists before the attach, so a downlink opening concurrently finds this workspace.
       const unaryDeadline = phase === 'unary' ? AbortSignal.timeout(this.config.requestTimeoutMs) : undefined
@@ -612,9 +625,11 @@ export class IsolatedProjectRuntime extends Service {
       const requestSignal = AbortSignal.any([lease.controller.signal, unaryDeadline ?? headerDeadline.signal,
         ...(signal === undefined ? [] : [signal])])
       let response: Response
+      sent = true
       try {
         response = abortableResponse(await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
           signal: requestSignal }), requestSignal)
+        this.unreachable = false
       } finally { clearTimeout(timer) }
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
@@ -622,6 +637,18 @@ export class IsolatedProjectRuntime extends Service {
       return { response, lease }
     } catch (error) {
       lease.settle()
+      // The supervisor has no operation to confirm when the request never left or its connection was refused. A
+      // cancellation that is already running still needs its receipt.
+      const refused = object(object(error)?.cause)?.code === 'ECONNREFUSED'
+      if (lease.cancelling === undefined && (!sent || refused)) {
+        this.leases.delete(lease.operationId)
+        if (refused) {
+          if (!this.unreachable) this.ctx.logger.error('isolated runtime: the supervisor refused the connection')
+          this.unreachable = true
+          failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+        }
+        throw error
+      }
       await this.cancel(lease, 'request-failed')
       throw error
     }

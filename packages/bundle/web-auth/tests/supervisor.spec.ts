@@ -156,6 +156,7 @@ describe('supervisor configuration', () => {
       expect(supervisorConfigSchema.safeParse(value).success).toBe(false)
     }
     expect(supervisorConfigSchema.safeParse(withProvider({ baseURL: 'http://127.0.0.1:8000/v1' })).success).toBe(true)
+    expect(() => supervisorConfigSchema.parse(withProvider({ baseURL: 'model.invalid/v1' }))).toThrow(/"baseURL"/)
   })
 })
 
