@@ -17,6 +17,7 @@ Three neighboring defects were in the same code. Editing a queued message while 
 ## Decision
 
 - The driver records the round it rejected, including a round that a downstream listener rejected. When the agent is idle it starts the turn of what waits. For a queued message it queues the rejected round again and removes it at once: `followup` claims the head of the queue before it returns, so the message is claimed and the round only supplies the wake. A step claims all steered input together with the round, so the driver sends the last steered message again instead, which keeps the order.
+- When another listener rejects the turn that the driver started for a waiting message, the driver puts the claimed input back in its original inbox positions and disarms the goal. The message stays visible in the queue, as it did before this change, and starts with the next message. An armed goal would queue a round whose wake claims the message again, and a second rejection would discard it.
 - A `turn/end` with any reason other than `blocked` clears the record. A user stop that overtakes the rejection leaves the inbox waiting, as every user stop does.
 - An idle transition with a recorded rejection drops the current reservation without pausing the goal, because no one canceled that reservation.
 - `competingQueued` is removed. It kept a round from being queued behind a message sent during maintenance. Such a round is now queued, and its rejection wakes what waits.
@@ -25,7 +26,7 @@ Three neighboring defects were in the same code. Editing a queued message while 
 
 ## Alternatives considered
 
-**Wake the inbox after every `blocked` turn in the agent loop.** A listener that rejects a step for its own reason, such as an approval gate, relies on the pending input staying where it is. A goal round that such a listener rejects does wake the waiting message, because the round's goal is blocked at that point and starts no other turn; a listener that rejects every step then discards that message and the steered input claimed with it, which stayed queued before.
+**Wake the inbox after every `blocked` turn in the agent loop.** A listener that rejects a step for its own reason, such as an approval gate, relies on the pending input staying where it is. A goal round that such a listener rejects does wake the waiting message, because the round's goal is blocked at that point and starts no other turn; when the listener rejects that message too, the message returns to the queue.
 
 **Remove an invalid round as soon as its goal changes.** During step admission the round is already claimed, so there is nothing to remove. During maintenance the round can carry the only wake.
 
@@ -35,4 +36,5 @@ Three neighboring defects were in the same code. Editing a queued message while 
 
 - The log gains an inserted and a removed `agent/inbox/spliced` event for each such wake. A steered message is removed and inserted again under the same id.
 - A listener registered ahead of the driver that rejects a round without calling `next` hides that round from the driver, so the waiting message still waits and the goal is paused. Steered input from a source other than the user, such as a subagent report, waits as before.
-- The [goal round tests](../../../../packages/goal/goal-round-driver/tests/goal-round-driver.spec.ts) cover the five sequences, the edited queue, the order of steered input and of status events, and a user stop that overtakes a rejection. The [assembled agent test](../../../../packages/examples/agent-spine-demo/tests/agent-core.spec.ts) stops a program at each microtask around the checkpoint and expects an active goal. The [browser scenario](../../../../apps/web/tests/queue-actions.e2e.ts) creates a goal over a restored message and shows the round that follows as running.
+- A listener that rejects a message which the user sent to an idle agent still discards it. That is the behavior of every rejected step, and this change does not alter it.
+- The [goal round tests](../../../../packages/goal/goal-round-driver/tests/goal-round-driver.spec.ts) cover the five sequences, the edited queue, the order of steered input and of status events, a user stop that overtakes a rejection, and input that another listener rejects after the wake. The [assembled agent test](../../../../packages/examples/agent-spine-demo/tests/agent-core.spec.ts) stops a program at each microtask around the checkpoint and expects an active goal. The [browser scenario](../../../../apps/web/tests/queue-actions.e2e.ts) creates a goal over a restored message and shows the round that follows as running.

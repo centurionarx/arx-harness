@@ -975,6 +975,73 @@ describe('same-session goal driving', () => {
       expect(test.agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(2)
     })
 
+    it.each([
+      ['followup', 'pause'], ['followup', 'edit'], ['steer', 'pause'],
+    ] as const)('stays in the inbox when a listener rejects the turn started for it (%s, %s)', async (delivery, action) => {
+      const test = await harness([textResponse('answered'), textResponse('answered next')])
+      let refuse = true
+      // Registered ahead of the driver, so the driver sees only the ended turn.
+      test.ctx.on('agent/pre-step', ({ messages }, next) =>
+        refuse && messages.some(message => message.source.kind === 'user')
+          && messages.every(message => message.source.kind !== 'goal')
+          ? Promise.resolve({ kind: 'reject' as const })
+          : next(), { prepend: true })
+      const release = hold(test.agent)
+      test.ctx.goals.create(test.agent, { objective: 'end during maintenance' })
+      await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+      const waiting = userText('waiting message')
+      test.agent.inject(createUserMessage({ content: [{ type: 'text', text: 'injected' }], source: { kind: 'plugin', plugin: 'context' } }))
+      test.agent[delivery](waiting)
+      if (action === 'edit') test.ctx.goals.edit(test.agent, refOf(test), { objective: 'after' })
+      else test.ctx.goals.pause(test.agent, refOf(test))
+      await release()
+      await vi.waitFor(() => {
+        expect(test.agent.session.events.filter(event => event.type === 'turn/end')).toHaveLength(2)
+      })
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+
+      expect(test.agent.status).toBe('idle')
+      expect(test.adapter.requests).toHaveLength(0)
+      expect(test.agent.inbox.nextStep.map(message => message.source.kind))
+        .toEqual(delivery === 'steer' ? ['plugin', 'user'] : ['plugin'])
+      expect(test.agent.inbox.nextTurn.map(message => message.id)).toEqual(delivery === 'steer' ? [] : [waiting.id])
+      expect(test.ctx.goals.get(test.agent)?.activation).not.toBe('armed')
+
+      refuse = false
+      test.agent.followup(userText('next message'))
+      await test.agent.whenIdle()
+      expect(requestText(test.adapter.requests[0]!)).toContain('waiting message')
+      expect(requestText(test.adapter.requests.at(-1)!)).toContain('next message')
+      expect(test.agent.inbox.hasPending).toBe(false)
+    })
+
+    it.each(['a later step is rejected', 'the user stops the turn'] as const)('does not return to the inbox when %s', async (ending) => {
+      const stopped = ending === 'the user stops the turn'
+      const test: Harness = await harness([() => {
+        test.agent.steer(userText('refused step'))
+        return textResponse('answered')
+      }])
+      test.ctx.on('agent/pre-step', ({ messages }, next) => {
+        const text = JSON.stringify(messages)
+        if (stopped && text.includes('waiting message')) test.agent.cancel({ kind: 'user' })
+        return text.includes('refused step') ? Promise.resolve({ kind: 'reject' as const }) : next()
+      })
+      const release = hold(test.agent)
+      test.ctx.goals.create(test.agent, { objective: 'end during maintenance' })
+      await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(1) })
+      test.agent.followup(userText('waiting message'))
+      test.ctx.goals.pause(test.agent, refOf(test))
+      await release()
+      await vi.waitFor(() => {
+        expect(test.agent.session.events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind))
+          .toEqual(['blocked', stopped ? 'aborted' : 'blocked'])
+      })
+      await test.agent.whenIdle()
+
+      expect(test.adapter.requests).toHaveLength(stopped ? 0 : 1)
+      expect(test.agent.inbox.hasPending).toBe(false)
+    })
+
     it('leaves steered input waiting when none of it comes from the user', async () => {
       const test = await harness([])
       const release = hold(test.agent)

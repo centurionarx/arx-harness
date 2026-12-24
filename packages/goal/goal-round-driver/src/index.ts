@@ -44,6 +44,12 @@ interface DriverState {
    * wakes them when the agent is idle.
    */
   rejectedRound: UserMessage | undefined
+  /**
+   * The input claimed by the turn that this driver started for a waiting
+   * message, until that input enters a step or the turn ends without a
+   * rejection. `queued` is the claimed message that came from the queue.
+   */
+  woken: { readonly queued: MessageId | undefined; readonly claimed: UserMessage[] } | undefined
   needsCheckpoint: boolean
   /**
    * A goal pause or clear cancelled the running activity. Until the next idle
@@ -96,6 +102,7 @@ export function apply(ctx: Context): void {
       agent,
       attempt: undefined,
       rejectedRound: undefined,
+      woken: undefined,
       needsCheckpoint: false,
       goalCancelledActivity: false,
       requested: false,
@@ -166,8 +173,11 @@ export function apply(ctx: Context): void {
    * removed. A step claims all steered input together with the round, so the
    * last steered input is sent again instead.
    */
-  function wakeWaitingMessage(agent: Agent, round: UserMessage): void {
-    if (agent.inbox.nextTurn.length > 0) {
+  function wakeWaitingMessage(state: DriverState, round: UserMessage): void {
+    const { agent } = state
+    const queued = agent.inbox.nextTurn[0]
+    if (queued !== undefined) {
+      state.woken = { queued: queued.id, claimed: [] }
       agent.followup(round)
       agent.inbox.remove(round.id)
       return
@@ -175,7 +185,23 @@ export function apply(ctx: Context): void {
     const last = agent.inbox.nextStep.at(-1)
     if (last === undefined || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
     agent.inbox.remove(last.id)
+    state.woken = { queued: undefined, claimed: [] }
     agent.steer(last)
+  }
+
+  /**
+   * Put back the input of a woken turn that another listener rejected. The user
+   * did not send that input to this turn, so it stays visible in the inbox. The
+   * goal stops, because its next round would claim the same input again.
+   */
+  function restoreRejectedInput(state: DriverState): void {
+    const { agent, woken } = state
+    state.woken = undefined
+    if (woken === undefined) return
+    for (const message of woken.claimed.toReversed()) {
+      agent.inbox.prepend(message.id === woken.queued ? 'next-turn' : 'next-step', message)
+    }
+    disarm(state)
   }
 
   /** Process admitted work at quiescence, then reserve at most one next round. */
@@ -185,7 +211,7 @@ export function apply(ctx: Context): void {
 
     if (rejectedRound !== undefined) {
       state.rejectedRound = undefined
-      wakeWaitingMessage(agent, rejectedRound)
+      wakeWaitingMessage(state, rejectedRound)
       if (!readyToDrive(state)) return
     }
 
@@ -318,6 +344,7 @@ export function apply(ctx: Context): void {
       const state = stateFor(agent)
       state.attempt = undefined
       state.rejectedRound = undefined
+      state.woken = undefined
       state.needsCheckpoint = false
       state.goalCancelledActivity = false
       discardUnownedRounds(agent)
@@ -328,6 +355,7 @@ export function apply(ctx: Context): void {
         const { attempt, goalCancelledActivity } = state
         const goal = currentGoal(state)
         state.goalCancelledActivity = false
+        restoreRejectedInput(state)
         if (state.rejectedRound !== undefined) {
           // No one cancelled a newer round that waited behind the rejected one.
           state.attempt = undefined
@@ -362,6 +390,7 @@ export function apply(ctx: Context): void {
     })
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       const state = stateFor(agent)
+      state.woken?.claimed.push(message)
       const attempt = state.attempt
       if (attempt !== undefined && sameQueued(message.content, message.source, attempt)) {
         attempt.phase = 'claimed'
@@ -381,13 +410,17 @@ export function apply(ctx: Context): void {
       const state = stateFor(agent)
       switch (event.type) {
         case 'user/message':
+          state.woken = undefined
           if (state.attempt !== undefined && event.data.id === state.attempt.messageId) {
             state.attempt.phase = 'admitted'
           }
           return
         case 'turn/end':
           // A stop that overtakes the rejection leaves the inbox parked.
-          if (event.data.reason.kind !== 'blocked') state.rejectedRound = undefined
+          if (event.data.reason.kind !== 'blocked') {
+            state.rejectedRound = undefined
+            state.woken = undefined
+          }
           if (event.data.reason.kind === 'max-tokens') {
             disarm(state)
             return
