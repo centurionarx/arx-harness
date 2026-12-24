@@ -356,12 +356,9 @@ export function apply(ctx: Context): void {
         const goal = currentGoal(state)
         state.goalCancelledActivity = false
         restoreRejectedInput(state)
-        if (state.rejectedRound !== undefined) {
-          // No one cancelled a newer round that waited behind the rejected one.
-          state.attempt = undefined
-          discardUnownedRounds(agent)
-        } else if (!goalCancelledActivity
-          && (attempt?.phase === 'queued' || attempt?.phase === 'claimed' || attempt?.cancelled)
+        if (attempt === undefined) discardUnownedRounds(agent)
+        else if (!goalCancelledActivity
+          && (attempt.phase === 'queued' || attempt.phase === 'claimed' || attempt.cancelled)
           && goal?.phase === 'active' && goal.activation === 'armed') {
           state.attempt = undefined
           try {
@@ -416,8 +413,11 @@ export function apply(ctx: Context): void {
           }
           return
         case 'turn/end':
-          // A stop that overtakes the rejection leaves the inbox parked.
-          if (event.data.reason.kind !== 'blocked') {
+          if (event.data.reason.kind === 'blocked') {
+            // No one cancelled a round that waits behind the rejected input.
+            if (state.attempt?.phase === 'queued') state.attempt = undefined
+          } else {
+            // A stop that overtakes the rejection leaves the inbox parked.
             state.rejectedRound = undefined
             state.woken = undefined
           }

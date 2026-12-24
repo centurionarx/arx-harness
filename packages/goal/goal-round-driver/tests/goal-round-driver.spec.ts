@@ -1035,6 +1035,20 @@ describe('same-session goal driving', () => {
       await vi.waitFor(() => { expect(turnEnds(test)).toHaveLength(3) })
     })
 
+    it('does not pause the goal whose round waits behind it when a listener rejects it', async () => {
+      const test = await harness([textResponse('round one'), textResponse('round two')])
+      refuseUserMessages(test)
+      const release = hold(test.agent)
+      test.agent.followup(userText('waiting message'))
+      test.ctx.goals.create(test.agent, { objective: 'continue after the refusal', maxGoalRounds: 2 })
+      await vi.waitFor(() => { expect(test.agent.inbox.nextTurn).toHaveLength(2) })
+      await release()
+
+      await waitForRequests(test.adapter, 2)
+      await waitForGoal(test.ctx, test.agent, goal => goal?.blockedReason?.code === 'round-limit')
+      expect(test.agent.inbox.hasPending).toBe(false)
+    })
+
     it.each(['a later step is rejected', 'the user stops the turn'] as const)('does not return to the inbox when %s', async (ending) => {
       const stopped = ending === 'the user stops the turn'
       const test: Harness = await harness([() => {
