@@ -28,7 +28,7 @@ Issue policy already runs on every body edit, needs no dependency installation, 
 
 An author refreshes and updates the body after each push that changes the pull request's code. The check needs seconds and adds no job. Pull requests that were open when this rule landed need a stamp at their next event.
 
-The stamp proves that a refresh finished for the changed code. It does not prove that anyone consulted the graph, and an author can compute the hash without a refresh: the check catches omission, not deception. GitHub lists at most 3,000 changed files, so a larger pull request cannot match its stamp and must be split. JSON is not stamped, because a version bump rewrites every package manifest.
+The stamp proves that a refresh finished for the changed code. It does not prove that anyone consulted the graph, and an author can compute the hash without a refresh: the check catches omission, not deception. GitHub lists at most 3,000 changed files, so a larger pull request cannot match its stamp and must be split. `gh stack merge` lands the layers of a stack together, so an upper layer that never had `master` as its base is not checked. JSON is not stamped, because a version bump rewrites every package manifest.
 
 ## Verification
 
