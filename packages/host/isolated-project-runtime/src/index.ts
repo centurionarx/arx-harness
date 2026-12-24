@@ -165,7 +165,7 @@ function object(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined
 }
 
-/** Pause between two attempts to reach a supervisor that refuses connections. */
+/** Pause between two attempts to reach a supervisor that restarts. */
 const RECONNECT_MS = 100
 
 /** Whether nothing listened at the endpoint, so the request cannot have reached a supervisor. */
@@ -344,10 +344,15 @@ export class IsolatedProjectRuntime extends Service {
             response = abortableResponse(await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
               method: 'POST', headers, redirect: 'error', signal,
             }), signal)
+            // A stopping supervisor still answers, but no longer confirms.
+            if (response.headers.get(NOT_STARTED_HEADER) === 'true') {
+              response = undefined
+              failure('RUNTIME_QUIESCENCE', 503, 'Worker quiescence was not confirmed')
+            }
           } catch (error) {
             // A supervisor that restarts stops every earlier worker before it listens, and then confirms the operation.
             // A stopping control does not wait for one.
-            if (!connectionRefused(error) || this.closing) throw error
+            if (this.closing) throw error
             await delay(RECONNECT_MS)
             if (signal.aborted) throw error
           }
@@ -746,6 +751,7 @@ export class IsolatedProjectRuntime extends Service {
     }
     let allocatedSessionId: ReturnType<typeof sessionId> | undefined
     let newSessionId: ReturnType<typeof sessionId> | undefined
+    let register = (): Promise<unknown> => Promise.resolve()
     if (request.method === 'session.create') {
       const payload = request.payload as ReturnType<typeof parseApiMethodPayload<'session.create'>>
       this.available()
@@ -765,7 +771,8 @@ export class IsolatedProjectRuntime extends Service {
         const id = sessionId(randomUUID())
         allocatedSessionId = id
         newSessionId = id
-        await this.ctx.projectStorage.register(authority, resource.workspaceId, {
+        const { workspaceId } = resource
+        register = () => this.ctx.projectStorage.register(authority, workspaceId, {
           id, version: SESSION_FORMAT_VERSION, createdAt: Date.now(),
         })
         request = { ...request, payload: { ...payload, sessionId: id } }
@@ -774,13 +781,18 @@ export class IsolatedProjectRuntime extends Service {
     const delivery = { possible: false }
     let dispatched: Awaited<ReturnType<IsolatedProjectRuntime['dispatch']>>
     try {
+      await register()
       const body = JSON.stringify(request)
       if (Buffer.byteLength(body) > this.config.maxRequestBytes) failure('RUNTIME_LIMIT', 413, 'Worker request limit exceeded')
       dispatched = await this.dispatch('unary', authority, resource, request.method, `/api/${request.method}`,
         { method: 'POST', headers: { 'content-type': 'application/json' }, body }, signal, undefined, delivery)
     } catch (error) {
       // After an uncertain delivery the session can exist in a worker, so its row stays.
-      if (newSessionId !== undefined && !delivery.possible) await this.ctx.projectStorage.discard(authority, newSessionId)
+      if (newSessionId !== undefined && !delivery.possible) {
+        await this.ctx.projectStorage.discard(authority, newSessionId).catch((failed: unknown) => {
+          this.ctx.logger.error('isolated runtime: a session that never started stays listed (cause: %s)', (failed as Error).name)
+        })
+      }
       throw error
     }
     const { response, lease } = dispatched

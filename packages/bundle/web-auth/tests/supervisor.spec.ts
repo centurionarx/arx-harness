@@ -72,7 +72,7 @@ function workerHost() {
       response.writeHead(200, { 'content-type': 'text/event-stream' }).write('data: open\n\n'); return
     }
     if (path === '/api/hold' || path === '/api/session.search') return
-    response.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'worker=1',
+    response.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'worker=1', 'x-arx-not-started': 'true',
       ...(path === '/api/session.prompt' ? {} : { 'x-arx-quiescent': 'true' }) }).end(`{"echo":${JSON.stringify(body)}}`)
   }
   const kill = async (volume: string): Promise<void> => {
@@ -168,7 +168,7 @@ describe('request routing', () => {
     const second = f.send('/api/session.history', { workspace: 'a', body: 'two' })
     const answer = await first.response
     expect([answer.status, await answer.json(), answer.headers.get('x-arx-operation-id'), answer.headers.get('x-arx-quiescent'),
-      answer.headers.get('set-cookie')]).toEqual([200, { echo: 'one' }, first.id, 'true', null])
+      answer.headers.get('set-cookie'), answer.headers.get('x-arx-not-started')]).toEqual([200, { echo: 'one' }, first.id, 'true', null, null])
     expect((await second.response).status).toBe(200)
     expect(f.log).toEqual(['stop all', 'start ' + f.volume('a')])
     const { assignment, seen } = f.worker('a')!
@@ -555,10 +555,14 @@ describe('worker life', () => {
     const held = f.send('/api/hold', { workspace: 'a' })
     await vi.waitFor(() => { expect(f.worker('a')?.seen).toHaveLength(1) })
     const closed = f.supervisor.close()
-    expect((await held.response).status).toBe(503)
+    // Control can repeat a refused cancellation, but must treat the request that a worker received as uncertain.
+    const refused = [f.send('/api/x', { workspace: 'a' }), f.send(`/_arx/operations/${held.id}/cancel`)]
+    for (const [request, notStarted] of [[held, null], ...refused.map(sent => [sent, 'true'] as const)] as const) {
+      const response = await request.response
+      expect([response.status, response.headers.get('x-arx-not-started')]).toEqual([503, notStarted])
+    }
     await closed
     expect(f.live.size).toBe(0)
-    expect((await f.send('/api/x', { workspace: 'a' }).response).status).toBe(503)
   })
 })
 

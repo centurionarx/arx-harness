@@ -34,6 +34,7 @@ export async function supervisorFixture() {
     status: number
     headers: Record<string, string> } | undefined
   let cancelStatus = 200
+  let unconfirming: 'stopping' | 'broken' | undefined
   let onAccepted: (() => void) | undefined
   let onCancelled: (() => void) | undefined
   let cancellationBarrier: Promise<void> | undefined
@@ -42,6 +43,8 @@ export async function supervisorFixture() {
     const operationId = String(request.headers['x-arx-operation-id'])
     if (request.headers.authorization !== 'Bearer disposable-supervisor-fixture') { response.writeHead(401); response.end(); return }
     if (request.url === '/_arx/operations/' + operationId + '/cancel') {
+      if (unconfirming === 'broken') { request.socket.destroy(); return }
+      if (unconfirming === 'stopping') { response.writeHead(503, { 'x-arx-not-started': 'true' }).end(); return }
       const operation = operations.get(operationId)
       if (operation?.child !== undefined && operation.child.exitCode === null) {
         operation.child.kill('SIGTERM')
@@ -133,6 +136,8 @@ export async function supervisorFixture() {
     rawReply(body: string, headers: Record<string, string> = {}, status = 200) { wireReply = { body, headers, status } },
     resetReply() { wireReply = undefined },
     cancelStatus(value: number) { cancelStatus = value },
+    /** Answer cancellations as a supervisor that is stopping, or end their connections, until it is unset. */
+    unconfirming(value: typeof unconfirming) { unconfirming = value },
     acceptedSignal() { return new Promise<void>((resolve) => { onAccepted = resolve }) },
     cancelledSignal() { return new Promise<void>((resolve) => { onCancelled = resolve }) },
     /** Later cancellation receipts wait for `barrier`; with `headersFirst` only their bodies wait. */

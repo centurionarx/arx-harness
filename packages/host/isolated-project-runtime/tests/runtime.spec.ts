@@ -270,6 +270,22 @@ describe('isolated project runtime through Loader and HTTP', () => {
     f.supervisor.hold(false)
     await expect(f.runtime.invoke(f.authority, undefined, f.request('llm.providers'))).resolves.toMatchObject({ ok: true })
   })
+  it.each(['stopping', 'broken'] as const)('repeats a cancellation that a %s supervisor did not confirm', async (state) => {
+    const f = await setup()
+    f.supervisor.hold(true)
+    f.supervisor.unconfirming(state)
+    const accepted = f.supervisor.acceptedSignal(), page = new AbortController()
+    let ended = false
+    const running = f.runtime.invoke(f.authority, undefined, f.request('session.prompt', { sessionId: f.header.id, mode: 'queue', content: [] }), page.signal)
+      .catch((error: unknown) => error).finally(() => { ended = true })
+    await accepted
+    page.abort()
+    await new Promise(done => setTimeout(done, 250))
+    expect(ended).toBe(false)
+    f.supervisor.unconfirming(undefined)
+    expect(await running).toBeInstanceOf(Error)
+    expect([f.supervisor.cancelled.length, f.harness.ctx.logger.buffer.filter(message => message.type === 'error')]).toEqual([1, []])
+  })
   it('closes when the supervisor stays away for the whole cancellation deadline', async () => {
     const f = await orphaned({ cancellationTimeoutMs: 300 })
     f.page.abort()
@@ -311,6 +327,26 @@ describe('isolated project runtime through Loader and HTTP', () => {
     page.abort()
     expect(await pending).toBeInstanceOf(Error)
     expect([await listed(), f.supervisor.cancelled.length]).toEqual([3, 2])
+  })
+  it('removes the row of a registration that failed late, and reports the first error when the removal fails', async () => {
+    const f = await setup()
+    const { projectStorage, logger } = f.harness.ctx
+    const create = () => f.runtime.invoke(f.authority, undefined, f.request('session.create', { workspaceId: f.workspace.workspaceId }))
+    const listed = async () => (await projectStorage.list(f.authority,
+      { kind: 'workspace', workspaceId: f.workspace.workspaceId })).sessions.length
+    const register = projectStorage.register.bind(projectStorage)
+    vi.spyOn(projectStorage, 'register').mockImplementationOnce(async (...args) => {
+      await register(...args)
+      throw new Error('fixture revocation')
+    })
+    await expect(create()).rejects.toThrow('fixture revocation')
+    expect(await listed()).toBe(1)
+    vi.spyOn(projectStorage, 'discard').mockRejectedValueOnce(new TypeError('fixture storage'))
+    f.supervisor.rawReply('', { 'x-arx-not-started': 'true' }, 503)
+    await expect(create()).rejects.toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
+    expect(await listed()).toBe(2)
+    expect(logger.buffer.filter(message => message.type === 'error').map((message): unknown[] => message.args))
+      .toEqual([['isolated runtime: a session that never started stays listed (cause: %s)', 'TypeError']])
   })
   it('stays open without the operator credential while nothing runs, and closes when a running operation cannot be cancelled', async () => {
     const f = await setup()

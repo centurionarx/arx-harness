@@ -395,7 +395,10 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
   const control: RequestListener = (incoming, outgoing) => {
     const serve = async (): Promise<void> => {
       if (!timingSafeEqual(digest(incoming.headers.authorization ?? ''), credential)) throw new Refusal(401)
-      if (closing) throw new Refusal(503)
+      if (closing) {
+        outgoing.setHeader(NOT_STARTED_HEADER, 'true')
+        throw new Refusal(503)
+      }
       const userId = header(incoming, 'x-arx-user-id')
       if (userId === undefined) throw new Refusal(400)
       const target = incoming.method === 'POST' ? CANCEL_PATH.exec(incoming.url as string)?.[1] : undefined

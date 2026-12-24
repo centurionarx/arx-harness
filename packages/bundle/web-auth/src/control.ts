@@ -116,7 +116,7 @@ export async function assertPages(index = pagesIndex()): Promise<void> {
   try { await access(index) } catch (error) { throw new Error(`the pages are missing: ${index}`, { cause: error }) }
 }
 
-/** An object can carry a credential or a response, so a line on stderr names only its class. */
+/** An object can carry a credential or a response, so a line on stderr has only the class of an error and the type of any other object. */
 function withoutContent(value: unknown): unknown {
   return value instanceof Error ? value.name : typeof value === 'object' && value !== null ? Object.prototype.toString.call(value) : value
 }
