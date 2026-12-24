@@ -24,7 +24,7 @@ const milliseconds = z.number().int().positive()
 /** One browser-facing server. It listens on loopback without TLS, behind the HTTPS proxy of the operator. */
 const siteSchema = z.object({
   /** Public HTTPS origin, for example `https://arx.example`. */
-  origin: z.url({ protocol: /^https$/ }).refine(value => new URL(value).origin === value, 'an origin has no path and no final slash'),
+  origin: z.url({ protocol: /^https$/, abort: true }).refine(value => new URL(value).origin === value, 'an origin has no path and no final slash'),
   port,
 }).strict()
 

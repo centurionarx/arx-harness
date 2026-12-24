@@ -29,7 +29,7 @@ export const modelRelaySchema = z.object({
       headers: z.never().optional(),
     }),
     /** Real endpoint, without the protocol's own path. Plain HTTP is for a loopback model server. */
-    baseURL: z.url({ protocol: /^https?$/ }).refine((value) => {
+    baseURL: z.url({ protocol: /^https?$/, abort: true }).refine((value) => {
       const { protocol, hostname, username, password, search, hash } = new URL(value)
       return username + password + search + hash === ''
         && (protocol === 'https:' || ['127.0.0.1', '[::1]', 'localhost'].includes(hostname))

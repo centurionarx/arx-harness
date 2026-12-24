@@ -57,6 +57,7 @@ afterEach(async () => {
 describe.skipIf(process.platform === 'win32')('control', () => {
   it.each<[string, (value: ControlConfig) => unknown, RegExp]>([
     ['one host name for both sites', value => ({ ...value, admin: { ...value.admin, origin: `https://${USER}:8443` } }), /different host names/],
+    ['an origin without a scheme', value => ({ ...value, user: { ...value.user, origin: USER } }), /"origin"/],
     ['an origin with a path', value => ({ ...value, user: { ...value.user, origin: `https://${USER}/app` } }), /no path/],
     ['an identity key of another length', value => ({ ...value, identityKey: 'c2hvcnQ=' }), /32 bytes/],
     ['a supervisor without TLS', value => ({ ...value, supervisor: { ...value.supervisor, endpoint: 'http://127.0.0.1:1' } }), /endpoint/],
