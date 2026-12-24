@@ -428,6 +428,15 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace } & Part
                     : null}
                 </span>
               </div>
+              {row.entry.unserviceableReason === undefined
+                ? null
+                : (
+                  <p className={styles['error']}>
+                    {t(row.entry.active ? 'unserviceableKept' : 'unserviceable')}
+                    {' '}
+                    <span lang="en">{row.entry.unserviceableReason}</span>
+                  </p>
+                )}
               {open
                 ? renderProviderEditor({
                   target,

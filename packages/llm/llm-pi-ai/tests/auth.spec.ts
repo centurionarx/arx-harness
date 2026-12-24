@@ -92,6 +92,20 @@ describe('pi-ai credential store over harness records', () => {
       .rejects.toThrow('holds a value JSON cannot represent')
   })
 
+  it.each([
+    ['an array element', { scopes: ['read', undefined] }],
+    ['a class instance member', { account: new (class { org = undefined })() }],
+    ['a null-prototype object member', { account: Object.assign(Object.create(null) as object, { org: undefined }) }],
+  ])('refuses undefined in %s instead of dropping it', async (_where, member) => {
+    const ctx = await stored()
+    const store = credentialStoreFrom(ctx)
+
+    await expect(store.modify('github-copilot', () =>
+      Promise.resolve({ type: 'oauth', access: 'at', refresh: 'rt', expires: 42, ...member })))
+      .rejects.toThrow('holds a value JSON cannot represent')
+    await expect(ctx.credentials.readRecord(recordKeyFor('github-copilot'))).resolves.toBeUndefined()
+  })
+
   it('shows the mutation the current credential and leaves it alone when declined', async () => {
     const store = credentialStoreFrom(await stored())
     await store.modify('openai-codex', () =>

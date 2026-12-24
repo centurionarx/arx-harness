@@ -3,15 +3,24 @@
  * an escapable vm context on a fresh worker and bridges `agent()` calls to host
  * subagents. The thread prevents synchronous script work from blocking the host
  * and permits forced termination, but it is containment rather than a security boundary.
+ * When the parent session's file policy is confined, the worker therefore runs in a child process
+ * under `ctx.sandbox`, and the run is refused when that confinement is unavailable.
  * @module @arx-ai/arx-workflow-worker-thread
  */
 
+import { constants } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import * as vm from 'node:vm'
+import { Worker } from 'node:worker_threads'
 import { Service } from '@arx-ai/cordis'
 import type { Context } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
+import type { Agent } from '@arx-ai/arx-agent'
+import { ConfinedWorker } from '@arx-ai/arx-sandbox'
+import type { WorkerHandle } from '@arx-ai/arx-sandbox'
+import type {} from '@arx-ai/arx-sandbox-policy'
+import type {} from '@arx-ai/arx-subprocess'
 import WorkflowEngine, { WorkflowError, WorkflowRunId } from '@arx-ai/arx-workflow'
 import type { WorkflowRun, WorkflowRunInfo, WorkflowStartRequest } from '@arx-ai/arx-workflow'
 import { resolveWorkerEntry } from './entry.ts'
@@ -49,6 +58,8 @@ export interface Config {
    * 5000 ms); also bounds `dispose()`.
    */
   disposeGraceMs?: number
+  /** Longest message the engine accepts from a confined worker, in bytes (default 4 MiB); a longer one fails the run. */
+  maxMessageBytes?: number
 }
 
 type ResolvedConfig = Required<Config>
@@ -122,6 +133,7 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
     maxItemsPerCall: z.natural().min(1).default(4096),
     syncTimeoutMs: z.natural().min(1).default(5000),
     disposeGraceMs: z.natural().default(5000),
+    maxMessageBytes: z.natural().min(1).max(constants.MAX_STRING_LENGTH).default(4 * 1024 * 1024),
   })
 
   private readonly config: ResolvedConfig
@@ -143,7 +155,8 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
   /**
    * Validate and execute a workflow script in a fresh worker thread. Throws
    * {@link WorkflowError} synchronously (`META_INVALID` for a malformed meta
-   * block, `SCRIPT_PARSE` for a body that does not compile) for a request
+   * block, `SCRIPT_PARSE` for a body that does not compile) or
+   * `SandboxUnavailableError` (no confinement for a confined session) for a request
    * that cannot begin; once a run is returned, every failure resolves through
    * `result.stopReason` instead.
    * @param request - the script body, its meta data and `args`, the parent
@@ -185,8 +198,8 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
       id,
       meta,
       request.parent,
-      this.workerEntry,
-      init,
+      this.startWorker(request.parent, init),
+      limits,
       subagentProvider,
       this.config.disposeGraceMs,
       {
@@ -210,6 +223,36 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
     })
 
     return workerRun
+  }
+
+  /**
+   * Start the worker of one run. The parent session's file policy decides where: a thread of this
+   * process has this process's file access, so a confined policy requires a confined child process.
+   * A composition without `ctx.sandboxPolicy` declares no file policy and uses a thread.
+   */
+  private startWorker(parent: Agent, workerData: WorkerInit): WorkerHandle {
+    const policy = this.ctx.get('sandboxPolicy')?.resolve({ session: parent.session })
+    if (policy === undefined || policy.mode === 'danger-full-access') {
+      // workerData rides the structured clone: args are plain JSON by the seam contract, so the clone
+      // is total and doubles as the caller-isolation copy. The worker gets no ambient environment and
+      // none of the host's loader flags.
+      const worker = new Worker(this.workerEntry, { workerData, env: {}, execArgv: [] })
+      /* v8 ignore next -- messageerror: not constructible from the engine's own protocol (every payload is JSON data) */
+      worker.on('messageerror', (error) => { worker.emit('error', error) })
+      return worker
+    }
+    return new ConfinedWorker({
+      sandbox: this.ctx.get('sandbox'),
+      subprocess: this.ctx.get('subprocess'),
+      policy: { ...policy, mode: policy.mode },
+      entry: this.workerEntry,
+      workerData,
+      graceMs: Math.max(1, this.config.disposeGraceMs),
+      maxMessageBytes: this.config.maxMessageBytes,
+      resourceLimits: {},
+      captureOutput: false,
+      busyReportMs: undefined,
+    })
   }
 }
 

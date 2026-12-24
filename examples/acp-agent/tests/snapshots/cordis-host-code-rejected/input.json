@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "op": "initialize"
+    },
+    {
+      "op": "newSession"
+    },
+    {
+      "op": "prompt",
+      "text": "Define a Cordis plugin whose Host code is exactly: return { apply() {} }. Run it once. I will reject the approval. Then reply with exactly PLUGIN_REFUSED and stop."
+    }
+  ],
+  "permissionAnswers": [
+    {
+      "kind": "reject_once"
+    }
+  ]
+}

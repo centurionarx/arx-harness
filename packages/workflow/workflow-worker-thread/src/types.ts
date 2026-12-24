@@ -40,7 +40,7 @@ export interface WorkerInit {
 export interface ExecutionOutcome {
   /** The outcome the workflow's caller receives. */
   result: WorkflowResult
-  /** The complete stack of the thrown value, present iff `stopReason` is `error`; the host writes it to its log only. */
+  /** The complete stack of the thrown value, only with `stopReason` `error`; the host logs its first 16,384 characters. */
   diagnostic?: string
 }
 
@@ -96,7 +96,9 @@ export interface ChildPort {
    * Start one child agent on the host (the `agent()` hook's start half).
    * @param request - the prompt and validated options.
    * @returns the published child handle; rejects when synchronous start or the
-   *   provider's asynchronous start fails.
+   *   provider's asynchronous start fails. This rejection and that of the
+   *   handle's `result` are Errors whose message is the failure text the host
+   *   rendered, including the error name when there is one.
    */
   startAgent(request: ChildStartRequest): Promise<ChildHandle>
 }

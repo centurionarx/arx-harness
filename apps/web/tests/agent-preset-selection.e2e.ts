@@ -146,8 +146,8 @@ async function seedSubagent(scaffold: WebScaffold, parentId: SessionId): Promise
  * @param baseUrl - the scaffold's origin.
  * @returns the live session's preset, or undefined before it is listed.
  */
-async function livePreset(baseUrl: string): Promise<string | undefined> {
-  return (await listedSessions(baseUrl)).find(item => item.sessionId !== SEED_ID)?.agentPreset
+async function livePreset(scaffold: WebScaffold): Promise<string | undefined> {
+  return (await listedSessions(scaffold)).find(item => item.sessionId !== SEED_ID)?.agentPreset
 }
 
 /**
@@ -155,10 +155,10 @@ async function livePreset(baseUrl: string): Promise<string | undefined> {
  * @param baseUrl - the scaffold's origin.
  * @returns every listed session with the preset it runs.
  */
-async function listedSessions(baseUrl: string): Promise<{ sessionId: string; agentPreset?: string }[]> {
-  const response = await fetch(`${baseUrl}/api/session.list`, {
+async function listedSessions(scaffold: WebScaffold): Promise<{ sessionId: string; agentPreset?: string }[]> {
+  const response = await fetch(`${scaffold.baseUrl}/api/session.list`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...scaffold.accessHeaders },
     body: JSON.stringify({
       type: 'client-request', rpcId: 'agent-preset-live', method: 'session.list', payload: {},
     }),
@@ -239,7 +239,7 @@ describe('web e2e: agent-preset selection', () => {
 
     // The chip stages; the blank session the workspace connect produced is
     // what the stage lands on. The host's own answer is what comes back.
-    await expect.poll(() => livePreset(scaffold.baseUrl), { timeout: 15_000 }).toBe('minimal')
+    await expect.poll(() => livePreset(scaffold), { timeout: 15_000 }).toBe('minimal')
   })
 
   it('re-reads the slash catalog through the composition the switch installed', async () => {
@@ -269,7 +269,7 @@ describe('web e2e: agent-preset selection', () => {
     // instead of leaving the session reading the narrower composition.
     await page.getByRole('button', { name: 'Minimal mode' }).click()
     await page.getByRole('menuitem', { name: /^Standard mode/ }).first().click()
-    await expect.poll(() => livePreset(scaffold.baseUrl), { timeout: 15_000 }).toBe('standard')
+    await expect.poll(() => livePreset(scaffold), { timeout: 15_000 }).toBe('standard')
 
     await composer.fill('/')
     await expect.poll(() => menuOptions(page), { timeout: 15_000 })
@@ -321,7 +321,7 @@ describe('web e2e: agent-preset selection', () => {
 
   it('does nothing when the header pick is the preset the session runs', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-agent-preset-header-same'))
-    const compositions = async (): Promise<string[]> => (await listedSessions(scaffold.baseUrl))
+    const compositions = async (): Promise<string[]> => (await listedSessions(scaffold))
       .map(item => `${item.sessionId}:${item.agentPreset ?? ''}`).sort()
     const before = await compositions()
 
@@ -343,9 +343,9 @@ describe('web e2e: agent-preset selection', () => {
     // host composes the blank session it lands on under that preset.
     await page.locator('[class*="heroWorkspaceRow"]').getByRole('button', { name: 'PTC mode', exact: true })
       .waitFor({ timeout: 15_000 })
-    await expect.poll(() => livePreset(scaffold.baseUrl), { timeout: 15_000 }).toBe('code')
+    await expect.poll(() => livePreset(scaffold), { timeout: 15_000 }).toBe('code')
     // The started session was never asked to change.
-    const seeded = (await listedSessions(scaffold.baseUrl)).find(item => item.sessionId === SEED_ID)
+    const seeded = (await listedSessions(scaffold)).find(item => item.sessionId === SEED_ID)
     expect(seeded?.agentPreset).toBe('minimal')
   })
 

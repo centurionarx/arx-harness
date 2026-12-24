@@ -99,9 +99,9 @@ export class SessionInputShell implements SessionInput {
   private readonly core = new InputMachine({ now: () => Date.now() })
   private noticeSeq = 0
   private lastMirroredDraft = ''
+  /** The notice to withdraw when the attempt in flight ends. */
+  private attemptNotice: InputNotice | null = null
   private imageIds: readonly DraftAttachmentId[] = []
-  /** One image-only send at a time: Enter during the Host round-trip is a no-op. */
-  private imageSendInFlight = false
   private disposed = false
   /** Draft persistence mirror (chat store write; receives the clipboard projection, never display-only ranges). */
   private mirrorFn: ((text: string) => void) | undefined
@@ -157,18 +157,6 @@ export class SessionInputShell implements SessionInput {
     this.publish()
   }
 
-  /**
-   * Clear the draft as a successful-send commit: no undo unit is recorded and
-   * the undo history is cut, so Ctrl/Cmd-Z cannot resurrect sent content
-   * (the command path gets the same discipline from submit-settled success).
-   * @param imageIds - admitted image ids to remove from this draft.
-   */
-  commitSend(imageIds: readonly DraftAttachmentId[]): void {
-    const submitted = new Set(imageIds)
-    this.imageIds = this.imageIds.filter(id => !submitted.has(id))
-    this.run(this.core.dispatch({ type: 'send-committed' }))
-  }
-
   /** Undo the latest transaction (InputBar intercepts the platform chord). */
   undo(): void {
     this.run(this.core.dispatch({ type: 'undo' }))
@@ -202,27 +190,11 @@ export class SessionInputShell implements SessionInput {
 
   /**
    * Enter adjudication + submit transaction + default sink. Effects fan out
-   * from the machine; this method only feeds the event. Lock entry
-   * (adjudicating/submitting) force-closes the transient layers: the popup
-   * dismisses and the menu tracks frozen.
+   * from the machine; this method only feeds the event. The previous popup
+   * closes first, because adjudicating a bare `/model` opens a new one before
+   * the dispatch returns. Lock entry (adjudicating/submitting) freezes the menu.
    */
   submit(mode: InputSubmitMode = 'queue'): void {
-    if (this.snapshot.draft.trim() === '' && this.imageIds.length > 0) {
-      if (this.snapshot.phase === 'plain' && !this.imageSendInFlight) {
-        const imageIds = [...this.imageIds]
-        this.imageSendInFlight = true
-        void this.deps.defaultSink('', imageIds, mode, new AbortController().signal).then((outcome) => {
-          this.imageSendInFlight = false
-          if (this.disposed) return
-          if (outcome.kind === 'success') this.commitSend(imageIds)
-          else if (outcome.text !== undefined) this.notify('error', outcome.text)
-        }, (error: unknown) => {
-          this.imageSendInFlight = false
-          if (!this.disposed) this.notify('error', error instanceof Error ? error.message : String(error))
-        })
-      }
-      return
-    }
     // Claimed pre-gate: a claim that does not declare image acceptance never
     // submits while images are attached — one notice, everything retained.
     // Enter-time adjudication applies the same policy for unclaimed lines
@@ -232,10 +204,10 @@ export class SessionInputShell implements SessionInput {
       this.notify('error', this.deps.commandImages.unsupportedNotice(before.claim?.token ?? before.draft))
       return
     }
-    this.run(this.core.dispatch({ type: 'enter', mode }))
+    this.deps.popup?.()?.dismiss()
+    this.run(this.core.dispatch({ type: 'enter', mode, images: this.imageIds.length > 0 }))
     const phase = this.snapshot.phase
     if (phase === 'adjudicating' || phase === 'submitting') {
-      this.deps.popup?.()?.dismiss()
       this.deps.inputTriggers?.()?.track(this.snapshot.draft, 0, { tier: 'frozen' }, this.snapshot.draftRev)
     }
   }
@@ -389,10 +361,25 @@ export class SessionInputShell implements SessionInput {
 
   // ---- wiring-layer extras (not on the frozen SessionInput face) ----
 
+  /**
+   * Surface an error that holds only while the current attempt is in flight;
+   * it is withdrawn when the attempt ends, so a later mount cannot show it.
+   * @param text - notice body.
+   */
+  notifyDuringAttempt(text: string): void {
+    this.notify('error', text)
+    this.attemptNotice = this.notices.getSnapshot()
+  }
+
   /** Teardown: abort any in-flight attempt and stop accepting async settlements. */
   dispose(): void {
     this.disposed = true
     this.run(this.core.dispatch({ type: 'release' }))
+  }
+
+  /** The attempt in flight; its identity tells one send from the next. */
+  get attempt(): SubmitAttempt | undefined {
+    return this.core.attempt
   }
 
   /** Read the live machine state (guard derivation reads here). */
@@ -401,18 +388,16 @@ export class SessionInputShell implements SessionInput {
   }
 
   /**
-   * Bind the draft persistence mirror (chat store write). Adopt-on-bind: the
-   * store draft may hold a persisted value from a previous mount; the caller
-   * seeds it via setDraft BEFORE binding, and afterwards every machine-adopted
-   * draft mirrors out.
-   * @param write - store draft write.
-   * @returns the unbind disposer.
+   * Bind the draft persistence mirror (chat store write). The store may hold a
+   * draft from an earlier page; the caller seeds it via setDraft BEFORE
+   * binding. Binding writes the current draft, which can predate the first
+   * mount, and every later draft follows. The binding outlives the view, so a
+   * send that settles after the user leaves also clears the stored draft.
+   * @param write - store draft write; a later bind replaces it.
    */
-  bindMirror(write: (text: string) => void): () => void {
+  bindMirror(write: (text: string) => void): void {
     this.mirrorFn = write
-    return () => {
-      if (this.mirrorFn === write) this.mirrorFn = undefined
-    }
+    write(this.lastMirroredDraft)
   }
 
   // ---- effect executor ----
@@ -594,6 +579,10 @@ export class SessionInputShell implements SessionInput {
   }
 
   private publish(): void {
+    if (this.attemptNotice !== null && this.attempt === undefined) {
+      if (this.notices.getSnapshot() === this.attemptNotice) this.notices.set(null)
+      this.attemptNotice = null
+    }
     const next = this.compose()
     this.state.set(next)
     const mirroredDraft = projectClipboard(next)

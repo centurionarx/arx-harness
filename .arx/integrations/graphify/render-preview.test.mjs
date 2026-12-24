@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Script } from 'node:vm';
 import test from 'node:test';
-import { compactGraphData, withStaticPreview } from './render-preview.mjs';
+import { compactGraphData, launchChromium, withStaticPreview } from './render-preview.mjs';
 
 const fixture = '<!doctype html><html><head></head><body><div id="graph"></div><div id="sidebar"></div><script>' +
   'const container={classList:{remove(){}}};const network={once(){}};network.once(\'stabilizationIterationsDone\',()=>{});</script></body></html>';
@@ -66,4 +69,49 @@ test('compact data rejects a changed graph emitter or inconsistent rows', () => 
   assert.throws(() => compactGraphData('<html></html>'), /RAW_NODES/);
   assert.throws(() => compactGraphData('const RAW_NODES = [];\nconst RAW_EDGES = [];'), /Empty/);
   assert.throws(() => compactGraphData('const RAW_NODES = [{"id":"a"},{"id":"b","extra":1}];\nconst RAW_EDGES = [{"from":"a","to":"b"}];'), /fields/);
+});
+
+/** A Playwright launcher whose pinned revision is 1228, over a browsers directory holding the given entries. */
+function launcher(t, executables, failure) {
+  const browsers = mkdtempSync(join(tmpdir(), 'arx-graphify-browsers-'));
+  t.after(() => rmSync(browsers, { recursive: true, force: true }));
+  for (const [entry, file] of executables) {
+    mkdirSync(join(browsers, entry, 'chrome-host'), { recursive: true });
+    if (file !== undefined) writeFileSync(join(browsers, entry, 'chrome-host', file), '');
+  }
+  const launches = [];
+  return {
+    browsers, launches,
+    executablePath: () => join(browsers, 'chromium-1228', 'chrome-host', 'chrome'),
+    launch: async (options) => {
+      launches.push(options);
+      if (options.executablePath === undefined) throw new Error(failure ?? "browserType.launch: Executable doesn't exist at " + browsers);
+      return 'browser';
+    },
+  };
+}
+
+test('a host without the pinned Chromium launches the newest installed revision that has the executable', async (t) => {
+  const chromium = launcher(t, [['chromium-999', 'chrome'], ['chromium-1243', 'chrome'], ['chromium-1300', undefined], ['chromium_headless_shell-1400', 'chrome']]);
+  assert.equal(await launchChromium(chromium, { headless: true }), 'browser');
+  assert.deepEqual(chromium.launches, [{ headless: true },
+    { headless: true, executablePath: join(chromium.browsers, 'chromium-1243', 'chrome-host', 'chrome') }]);
+});
+
+test('a host without the headless shell prefers the pinned full Chromium over a newer one', async (t) => {
+  const chromium = launcher(t, [['chromium-1228', 'chrome'], ['chromium-1243', 'chrome']]);
+  await launchChromium(chromium, {});
+  assert.equal(chromium.launches.at(-1).executablePath, chromium.executablePath());
+});
+
+test('an installed Chromium that fails to start is not replaced by another revision', async (t) => {
+  const chromium = launcher(t, [['chromium-1243', 'chrome']], 'browserType.launch: Target page, context or browser has been closed');
+  await assert.rejects(launchChromium(chromium, {}), /has been closed/);
+  assert.equal(chromium.launches.length, 1);
+});
+
+test('a host without any Chromium names the directory and the install command', async (t) => {
+  const chromium = launcher(t, [['firefox-1500', 'chrome']]);
+  await assert.rejects(launchChromium(chromium, {}), error =>
+    error.message.includes(chromium.browsers) && /pnpm --filter \.\/apps\/web exec playwright install chromium/.test(error.message));
 });

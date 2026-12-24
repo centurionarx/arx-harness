@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "op": "initialize"
+    },
+    {
+      "op": "newSession"
+    },
+    {
+      "op": "prompt",
+      "text": "Start one background subagent that replies FIRST_OK. While it is live, try to start a second background subagent, observe the limit error, then reply with exactly SECOND_REFUSED and stop."
+    },
+    {
+      "op": "waitForTurnEnd",
+      "minimumTurn": 2
+    }
+  ]
+}

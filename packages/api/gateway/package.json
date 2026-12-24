@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-api-gateway",
   "description": "Typert Remote Host dispatcher and Client API endpoint",
-  "version": "1.0.150",
+  "version": "1.0.169",
   "publishConfig": {
     "access": "public"
   },
@@ -70,6 +70,6 @@
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/arx-typert-registry": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-file-preview",
   "description": "Bounded agent-filesystem document previews over authenticated Remote RPC",
-  "version": "1.0.150",
+  "version": "1.0.169",
   "publishConfig": {
     "access": "public"
   },
@@ -75,6 +75,6 @@
   },
   "dependencies": {
     "@arx-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

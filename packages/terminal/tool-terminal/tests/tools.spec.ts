@@ -492,4 +492,10 @@ describe('tool-terminal plugin shape', () => {
     expect(ToolPty.name).toBe('tool-terminal')
     expect(ToolPty.inject).toEqual(['terminals', 'tools', 'systemPrompt'])
   })
+
+  it('places its guidance before the jobs section that registered earlier', async () => {
+    const { ctx } = await setup(true)
+    const names = (await ctx.systemPrompt.assemble()).sections.map(section => section.name)
+    expect(names.filter(name => name === 'tool:pty' || name === 'tool:jobs')).toEqual(['tool:pty', 'tool:jobs'])
+  })
 })

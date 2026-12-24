@@ -1,6 +1,6 @@
 # @arx-ai/arx-e2b
 
-Shared lifecycle owner for one E2B sandbox. The filesystem and subprocess adapters inject `ctx.e2b`, await its single SDK handle, and therefore inhabit the same remote Linux working tree and process world. The package pins `e2b@2.29.1`; the [family map](../README.md) lists the opt-in composition.
+Shared lifecycle owner for one E2B sandbox. The filesystem and subprocess adapters inject `ctx.e2b`, await its single SDK handle, and therefore inhabit the same remote Linux working tree and process world. The package pins `e2b@2.51.0`; the [family map](../README.md) lists the opt-in composition.
 
 ## Configuration
 
@@ -26,7 +26,7 @@ Construction starts one sandbox creation. Before resolving `getSandbox()`, the s
 
 This service passes sandbox creation and deletion, and the adapters pass every `files.read` and `files.write` call, to `settleE2BRequest`, which rejects when the caller aborts or the SDK's request timeout elapses even if the SDK no longer observes either. A sandbox whose creation completes after that is deleted ([rationale](../../../.agents/notes/implemented/bug-fix/2026-12-22-response-bodies-hold-the-caller-signal.md)).
 
-Disposal first prevents new handle acquisition, then awaits setup and deletes the sandbox. A `SandboxNotFoundError` means expiry or another owner already deleted it and is accepted as quiescence. Initial directory setup failure makes one deletion attempt; the configured E2B timeout bounds a second failure. Provider plugins must load after this owner and dispose before it.
+Disposal first prevents new handle acquisition, then awaits setup and deletes the sandbox. A `SandboxNotFoundError` means expiry or another owner already deleted it and is accepted as quiescence. Initial directory setup failure makes one deletion attempt; the configured E2B timeout bounds a second failure. Disposal does not wait for a sandbox that arrives after the creation limit; it is deleted when it arrives. Provider plugins must load after this owner and dispose before it.
 
 ## Model Experience
 

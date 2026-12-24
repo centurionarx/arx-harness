@@ -1,0 +1,11 @@
+held child after archive: running
+later child:
+agent/inbox/spliced next-turn inserted=user
+turn/start
+agent/inbox/spliced next-turn removed=1
+turn/end {"kind":"completed"}
+fork after archive:
+agent/inbox/spliced next-turn inserted=subagent-settled
+turn/start
+agent/inbox/spliced next-turn removed=1
+turn/end {"kind":"completed"}

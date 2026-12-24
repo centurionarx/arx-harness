@@ -213,3 +213,15 @@ it('presents list/read and mutation calls and rejects blank configured tool name
 
 
 it('composes the default tool directly without Loader config coercion', async () => { const f = await fixture(true); await f.ok('list') })
+
+it('places its guidance before a section at 116 that registered earlier', async () => {
+  const ctx = new Context()
+  contexts.push(ctx)
+  ctx.provide('projects', {} as ProjectService)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(Tools)
+  ctx.systemPrompt.section({ name: 'tool:ralph', order: 116, text: 'ralph guidance' })
+  await ctx.plugin(ToolProject, {})
+  const names = (await ctx.systemPrompt.assemble()).sections.map(section => section.name)
+  expect(names.filter(name => name === 'tool:project' || name === 'tool:ralph')).toEqual(['tool:project', 'tool:ralph'])
+})

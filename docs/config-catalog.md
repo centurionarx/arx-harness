@@ -29,7 +29,7 @@ export interface AcpConfig {
 
 Depends on: `Stream` (`@agentclientprotocol/sdk`)
 
-Source: [`packages/acp/acp/src/index.ts:71`](../packages/acp/acp/src/index.ts)
+Source: [`packages/acp/acp/src/index.ts:72`](../packages/acp/acp/src/index.ts)
 
 <a id="arx-aiarx-acp-demo"></a>
 
@@ -436,7 +436,7 @@ export interface ConnectionConfig {
   trustedHosts?: string[]
   /**
    * Native auth routes never dispatch to the shared operator host. Local
-   * mode authenticates no request and therefore requires a `127.0.0.1` web
+   * mode has no accounts and no TLS and therefore requires a `127.0.0.1` web
    * server bind; the plugin load fails on any other bind.
    */
   accessMode?: 'local' | 'authenticated'
@@ -445,7 +445,7 @@ export interface ConnectionConfig {
 }
 ```
 
-Source: [`packages/client/connection/src/index.ts:57`](../packages/client/connection/src/index.ts)
+Source: [`packages/client/connection/src/index.ts:59`](../packages/client/connection/src/index.ts)
 
 <a id="arx-aiarx-client-hmr"></a>
 
@@ -495,10 +495,18 @@ export interface Config {
   maxOutputBytes?: number
   /** The worker's max old-generation heap in MiB (`resourceLimits`); overflow kills the worker, surfacing as kind `'worker-exit'`. */
   maxOldGenerationSizeMb?: number
+  /**
+   * Longest message accepted from a confined worker, in bytes (default 16 MiB); a longer one fails
+   * the run. It bounds one binding argument, log entry, or completion value in its wire form, also
+   * when `maxOutputBytes` is larger. Parsing a message blocks the event loop of this process.
+   */
+  maxMessageBytes?: number
+  /** Time between the polite and the forced termination of a confined worker's process tree, in milliseconds (default 3000). */
+  graceMs?: number
 }
 ```
 
-Source: [`packages/code-runtime/code-runtime-worker-thread/src/index.ts:25`](../packages/code-runtime/code-runtime-worker-thread/src/index.ts)
+Source: [`packages/code-runtime/code-runtime-worker-thread/src/index.ts:31`](../packages/code-runtime/code-runtime-worker-thread/src/index.ts)
 
 <a id="arx-aiarx-compaction-basic"></a>
 
@@ -1671,14 +1679,19 @@ export interface StdioConfig {
    * unique across live mcp-client instances.
    */
   serverName: string
-  /** Executable used to start the server. */
+  /** Name or path of the program or script that starts the server, without arguments. */
   command: string
-  /** Arguments passed directly, without shell interpolation. */
+  /** Arguments passed unchanged; a Windows `.cmd` or `.bat` command rejects a line break in one. */
   args: string[]
   /** Extra env vars merged on top of scrubbed ambient env. */
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
+  /**
+   * Most bytes buffered from the server at once, which bounds one protocol
+   * message; exceeding it closes the connection. Omission uses 64 MiB.
+   */
+  maxMessageBytes?: number
   /** Per-tool-call timeout in milliseconds. */
   toolCallTimeoutMs: number
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
@@ -1722,7 +1735,7 @@ export interface ReconnectConfig {
 }
 ```
 
-Source: [`packages/mcp/mcp-client/src/index.ts:98`](../packages/mcp/mcp-client/src/index.ts)
+Source: [`packages/mcp/mcp-client/src/index.ts:104`](../packages/mcp/mcp-client/src/index.ts)
 
 <a id="arx-aiarx-message-feedback"></a>
 
@@ -2653,6 +2666,13 @@ export interface SubagentRuntimeConfig {
    * greater than the largest timer delay (2147483647); 5000 when omitted.
    */
   releaseFlushTimeoutMs: number
+  /**
+   * Most continuable background children that may be live at once below one root
+   * agent, counting every nesting level. At the limit, a start or a follow-up
+   * that would cold-resume a child is rejected with `LIVE_LIMIT`; a follow-up to
+   * a live child is always admitted. A positive safe integer; 10 when omitted.
+   */
+  maxLiveContinuablesPerRoot: number
 }
 ```
 
@@ -3054,7 +3074,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-bash-persistent/src/index.ts:432`](../packages/shell/tool-bash-persistent/src/index.ts)
+Source: [`packages/shell/tool-bash-persistent/src/index.ts:438`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 <a id="arx-aiarx-tool-fs"></a>
 
@@ -3218,7 +3238,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/project/tool-project/src/index.ts:43`](../packages/project/tool-project/src/index.ts)
+Source: [`packages/project/tool-project/src/index.ts:46`](../packages/project/tool-project/src/index.ts)
 
 <a id="arx-aiarx-tool-pwsh"></a>
 
@@ -3256,7 +3276,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:472`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:493`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 <a id="arx-aiarx-tool-ralph"></a>
 
@@ -3437,7 +3457,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/terminal/tool-terminal/src/index.ts:35`](../packages/terminal/tool-terminal/src/index.ts)
+Source: [`packages/terminal/tool-terminal/src/index.ts:38`](../packages/terminal/tool-terminal/src/index.ts)
 
 <a id="arx-aiarx-tool-todo"></a>
 
@@ -3622,7 +3642,11 @@ Requires: `webServer`
 export interface Config {
   /** Permit default-browser handoff after the Loader tree settles; an SSH launch suppresses it. */
   openBrowser: boolean
-  /** Print the URL line on activation; a non-interactive layer can turn it off. */
+  /**
+   * Print the access link on activation and report each browser that receives
+   * access; a non-interactive layer can turn it off. A link requested from the
+   * access page is printed in either case.
+   */
   printUrl: boolean
   /**
    * Register the model-visible surface context (the `app:web-surface` prompt
@@ -3636,7 +3660,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:41`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:42`](../packages/bundle/web-app/src/index.ts)
 
 <a id="arx-aiarx-web-fetch-http"></a>
 
@@ -3950,10 +3974,12 @@ export interface Config {
    * 5000 ms); also bounds `dispose()`.
    */
   disposeGraceMs?: number
+  /** Longest message the engine accepts from a confined worker, in bytes (default 4 MiB); a longer one fails the run. */
+  maxMessageBytes?: number
 }
 ```
 
-Source: [`packages/workflow/workflow-worker-thread/src/index.ts:35`](../packages/workflow/workflow-worker-thread/src/index.ts)
+Source: [`packages/workflow/workflow-worker-thread/src/index.ts:44`](../packages/workflow/workflow-worker-thread/src/index.ts)
 
 ## Loadable plugins with no config
 

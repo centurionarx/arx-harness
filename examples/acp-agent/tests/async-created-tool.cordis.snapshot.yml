@@ -1,0 +1,9 @@
+# Layer the asynchronous installer over the shared keyless replay composition.
+- id: base
+  name: '@arx-ai/cordis-plugin-include'
+  config:
+    path: ../cordis.snapshot.yml
+    patches:
+      - insert:
+          - id: async-created-tool
+            name: './tests/fixtures/async-created-tool.ts'

@@ -65,6 +65,11 @@ describe('GitHub metadata', () => {
     const { controller } = setup({ account: fetch }); await controller.refresh(); await controller.refresh()
     expect(controller.getSnapshot()).toMatchObject({ phase: 'error', account: null, repositories: [], error: 'read' })
   })
+  it('has nothing stale before the first read', () => {
+    const { controller } = setup()
+    controller.invalidate()
+    expect(controller.getSnapshot()).toMatchObject({ phase: 'cold', account: null })
+  })
   it('does not publish old account replies after reconnect', async () => {
     const old = deferred<GithubAccountResult>(); const { controller } = setup({ account: () => old.promise })
     const pending = controller.refresh(); controller.invalidate(); old.resolve(account); await pending

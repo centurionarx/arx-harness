@@ -551,5 +551,5 @@ describe('merged downlink exposure, deadlines and per-user state', () => {
     expect(Date.now() - started).toBeLessThan(2000)
     controller.abort()
     await downlink.return?.().catch(() => {})
-  }, 15000)
+  })
 })
