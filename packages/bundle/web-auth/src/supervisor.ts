@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { workspaceVolumeName } from '@arx-ai/arx-project-storage'
 import type { OwnerScope } from '@arx-ai/arx-web-identity'
 import { leavesNoWork } from '@arx-ai/arx-isolated-project-runtime'
-import { WORKER_CAPABILITY_HEADER } from '@arx-ai/arx-isolated-project-runtime/broker-contract'
+import { NOT_STARTED_HEADER, WORKER_CAPABILITY_HEADER } from '@arx-ai/arx-isolated-project-runtime/broker-contract'
 import { WORKER_ASSIGNMENT_PATH, WORKER_IDLE_PATH, WORKER_SETTLED_PATH, workerAssignmentSchema } from './index.ts'
 import type { WorkerAssignment } from './index.ts'
 import { createRelay, modelRelaySchema } from './relay.ts'
@@ -354,6 +354,7 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
         }
       }
     } catch (error) {
+      if (operation.worker === undefined) outgoing.setHeader(NOT_STARTED_HEADER, 'true')
       // A cancelled or abandoned request did not fail.
       throw signal.aborted ? new Refusal(503) : error
     } finally {
@@ -385,7 +386,13 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
         const settled = operation.passive && await affirms(worker, WORKER_SETTLED_PATH + id)
         const others = [...operations.values()].filter(other => other !== operation && other.scoped && other.worker === worker)
         if (settled && others.length > 0) operations.delete(id)
-        else await stop(worker)
+        else {
+          await stop(worker).catch((error: unknown) => {
+            // The end of this supervisor can also end the command that stops the worker. The next supervisor confirms.
+            if (closing) outgoing.setHeader(NOT_STARTED_HEADER, 'true')
+            throw error
+          })
+        }
       }
     }
     outgoing.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ operationId: id, quiescent: true }))
@@ -394,7 +401,10 @@ export async function createSupervisor(config: SupervisorConfig, host: WorkerHos
   const control: RequestListener = (incoming, outgoing) => {
     const serve = async (): Promise<void> => {
       if (!timingSafeEqual(digest(incoming.headers.authorization ?? ''), credential)) throw new Refusal(401)
-      if (closing) throw new Refusal(503)
+      if (closing) {
+        outgoing.setHeader(NOT_STARTED_HEADER, 'true')
+        throw new Refusal(503)
+      }
       const userId = header(incoming, 'x-arx-user-id')
       if (userId === undefined) throw new Refusal(400)
       const target = incoming.method === 'POST' ? CANCEL_PATH.exec(incoming.url as string)?.[1] : undefined

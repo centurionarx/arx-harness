@@ -51,6 +51,19 @@ async function seeded(harness: Awaited<ReturnType<typeof seededHarness>>, user =
   return { authority, project, workspace, header, events, receipt }
 }
 describe('owned project storage through Loader', () => {
+  it('discards only an empty session of the same user', async () => {
+    const harness = await fixture(), storage = harness.ctx.projectStorage
+    const own = await seeded(harness), other = harness.users[1]!.authority
+    const empty = await storage.register(own.authority, own.workspace.workspaceId,
+      { id: SessionId(randomUUID()), version: SESSION_FORMAT_VERSION, createdAt: 2000 })
+    const listed = async () => (await storage.list(own.authority, { kind: 'project', projectId: own.project.projectId }))
+      .sessions.map(session => session.sessionId)
+    await storage.discard(other, empty.id)
+    await storage.discard(own.authority, own.header.id)
+    expect(await listed()).toEqual([own.header.id, empty.id].sort())
+    await storage.discard(own.authority, empty.id)
+    expect(await listed()).toEqual([own.header.id])
+  })
   it('keeps control artifacts outside the volume and denies USER_B and MASTER on every operation', async () => {
     const harness = await fixture()
     const own = await seeded(harness)

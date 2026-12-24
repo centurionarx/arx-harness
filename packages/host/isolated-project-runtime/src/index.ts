@@ -7,6 +7,7 @@ import { Context, Service } from '@arx-ai/cordis'
 import z from '@arx-ai/schemastery'
 import type { ZodError } from 'zod'
 import { randomUUID, randomBytes } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { credentialRef } from '@arx-ai/arx-credentials'
 import type {} from '@arx-ai/arx-credentials'
 import { UNDECLARED_APP_VERSION } from '@arx-ai/arx-host-apiproxy'
@@ -20,7 +21,7 @@ import type { OwnerResource, OwnedResource, RequestAuthority, WebUserId, WebAuth
 import type { WorkspaceId } from '@arx-ai/arx-workspace'
 import type {} from '@arx-ai/arx-project-storage'
 import { abortableResponse } from './abortable-response.ts'
-import { workerBrokerRequestSchema, WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from './broker-contract.ts'
+import { NOT_STARTED_HEADER, workerBrokerRequestSchema, WORKER_BROKER_PATH, WORKER_CAPABILITY_HEADER } from './broker-contract.ts'
 import type { WorkerBrokerRequest } from './broker-contract.ts'
 import { isReadOnlyRemote, ownerRemoteAdmission, ownerRemoteEventAdmission, isOwnerRemoteActivity } from './allowed-remotes.ts'
 
@@ -163,6 +164,12 @@ function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined
 }
+
+/** Pause between two attempts to reach a supervisor that restarts. */
+const RECONNECT_MS = 100
+
+/** Whether nothing listened at the endpoint, so the request cannot have reached a supervisor. */
+function connectionRefused(error: unknown): boolean { return object(object(error)?.cause)?.code === 'ECONNREFUSED' }
 
 /** Settle with `promise`, or reject with the reason of `signal`; the caller passes a signal that is not yet aborted. */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -331,9 +338,25 @@ export class IsolatedProjectRuntime extends Service {
       try {
         const headers = await this.headers(lease)
         const signal = AbortSignal.timeout(this.config.cancellationTimeoutMs)
-        const response = abortableResponse(await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
-          method: 'POST', headers, redirect: 'error', signal,
-        }), signal)
+        let response: Response | undefined
+        while (response === undefined) {
+          try {
+            response = abortableResponse(await fetch(new URL(`/_arx/operations/${lease.operationId}/cancel`, this.endpoint), {
+              method: 'POST', headers, redirect: 'error', signal,
+            }), signal)
+            // A stopping supervisor still answers, but no longer confirms.
+            if (response.headers.get(NOT_STARTED_HEADER) === 'true') {
+              response = undefined
+              failure('RUNTIME_QUIESCENCE', 503, 'Worker quiescence was not confirmed')
+            }
+          } catch (error) {
+            // A supervisor that restarts stops every earlier worker before it listens, and then confirms the operation.
+            // A stopping control does not wait for one.
+            if (this.closing) throw error
+            await delay(RECONNECT_MS)
+            if (signal.aborted) throw error
+          }
+        }
         if (!response.ok) failure('RUNTIME_QUIESCENCE', 503, 'Worker quiescence was not confirmed')
         const result: unknown = JSON.parse(Buffer.from(await boundedBody(response, this.config.maxResponseBytes)).toString())
         const receipt = object(result)
@@ -590,16 +613,17 @@ export class IsolatedProjectRuntime extends Service {
    * bounded only until its response headers arrive; afterwards the lease and
    * the caller signal end its body. A workspace-scoped unary exchange first
    * attaches that workspace's sub-stream to each open downlink of the user.
+   * After a rejection, `delivery.possible` tells whether a worker can have received the request.
    */
   private async dispatch(phase: 'unary' | 'stream', authority: RequestAuthority, resource: OwnerResource | undefined,
-    method: string, path: string, init: RequestInit, signal?: AbortSignal, linkedLease?: Lease): Promise<{ response: Response
+    method: string, path: string, init: RequestInit, signal?: AbortSignal, linkedLease?: Lease,
+    delivery = { possible: false }): Promise<{ response: Response
     lease: Lease }> {
     const endpoint = this.available()
     const scope = await this.authorize(authority, resource, method)
     if (linkedLease !== undefined) await this.revalidateReplyLease(linkedLease)
     signal?.throwIfAborted()
     const lease = this.lease(authority, scope)
-    let sent = false
     try {
       // The lease exists before the attach, so a downlink opening concurrently finds this workspace.
       const unaryDeadline = phase === 'unary' ? AbortSignal.timeout(this.config.requestTimeoutMs) : undefined
@@ -625,22 +649,27 @@ export class IsolatedProjectRuntime extends Service {
       const requestSignal = AbortSignal.any([lease.controller.signal, unaryDeadline ?? headerDeadline.signal,
         ...(signal === undefined ? [] : [signal])])
       let response: Response
-      sent = true
+      delivery.possible = true
       try {
         response = abortableResponse(await fetch(new URL(path, endpoint), { ...init, headers, redirect: 'error',
           signal: requestSignal }), requestSignal)
         this.unreachable = false
       } finally { clearTimeout(timer) }
+      if (response.headers.get(NOT_STARTED_HEADER) === 'true') {
+        delivery.possible = false
+        failure('RUNTIME_UNAVAILABLE', 503, 'Isolated execution is unavailable')
+      }
       if (response.headers.get('x-arx-operation-id') !== lease.operationId) failure('RUNTIME_PROTOCOL', 502,
         'Worker operation receipt is invalid')
       if (!response.ok) failure('RUNTIME_UNAVAILABLE', 502, 'Worker request failed')
       return { response, lease }
     } catch (error) {
       lease.settle()
-      // The supervisor has no operation to confirm when the request never left or its connection was refused. A
-      // cancellation that is already running still needs its receipt.
-      const refused = object(object(error)?.cause)?.code === 'ECONNREFUSED'
-      if (lease.cancelling === undefined && (!sent || refused)) {
+      // The supervisor has no operation to confirm when the request never left, its connection was refused or the
+      // supervisor answered that nothing started. A cancellation that is already running still needs its receipt.
+      const refused = connectionRefused(error)
+      if (refused) delivery.possible = false
+      if (lease.cancelling === undefined && !delivery.possible) {
         this.leases.delete(lease.operationId)
         if (refused) {
           if (!this.unreachable) this.ctx.logger.error('isolated runtime: the supervisor refused the connection')
@@ -722,6 +751,7 @@ export class IsolatedProjectRuntime extends Service {
     }
     let allocatedSessionId: ReturnType<typeof sessionId> | undefined
     let newSessionId: ReturnType<typeof sessionId> | undefined
+    let register = (): Promise<unknown> => Promise.resolve()
     if (request.method === 'session.create') {
       const payload = request.payload as ReturnType<typeof parseApiMethodPayload<'session.create'>>
       this.available()
@@ -741,16 +771,31 @@ export class IsolatedProjectRuntime extends Service {
         const id = sessionId(randomUUID())
         allocatedSessionId = id
         newSessionId = id
-        await this.ctx.projectStorage.register(authority, resource.workspaceId, {
+        const { workspaceId } = resource
+        register = () => this.ctx.projectStorage.register(authority, workspaceId, {
           id, version: SESSION_FORMAT_VERSION, createdAt: Date.now(),
         })
         request = { ...request, payload: { ...payload, sessionId: id } }
       }
     }
-    const body = JSON.stringify(request)
-    if (Buffer.byteLength(body) > this.config.maxRequestBytes) failure('RUNTIME_LIMIT', 413, 'Worker request limit exceeded')
-    const { response, lease } = await this.dispatch('unary', authority, resource, request.method, `/api/${request.method}`,
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body }, signal)
+    const delivery = { possible: false }
+    let dispatched: Awaited<ReturnType<IsolatedProjectRuntime['dispatch']>>
+    try {
+      await register()
+      const body = JSON.stringify(request)
+      if (Buffer.byteLength(body) > this.config.maxRequestBytes) failure('RUNTIME_LIMIT', 413, 'Worker request limit exceeded')
+      dispatched = await this.dispatch('unary', authority, resource, request.method, `/api/${request.method}`,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body }, signal, undefined, delivery)
+    } catch (error) {
+      // After an uncertain delivery the session can exist in a worker, so its row stays.
+      if (newSessionId !== undefined && !delivery.possible) {
+        await this.ctx.projectStorage.discard(authority, newSessionId).catch((failed: unknown) => {
+          this.ctx.logger.error('isolated runtime: a session that never started stays listed (cause: %s)', (failed as Error).name)
+        })
+      }
+      throw error
+    }
+    const { response, lease } = dispatched
     try {
       const result = serverResponseSchema.parse(JSON.parse(Buffer.from(await boundedBody(response,
         this.config.maxResponseBytes)).toString()))

@@ -41,3 +41,9 @@ export type WorkerBrokerRequest = z.infer<typeof workerBrokerRequestSchema>
 export const WORKER_BROKER_PATH = '/_arx/worker-history'
 /** Capability remains confined to trusted supervisor/control traffic. */
 export const WORKER_CAPABILITY_HEADER = 'x-arx-worker-capability'
+/**
+ * Response header with which the supervisor states that it did not act on the request, or could not finish a
+ * cancellation because it is stopping. No worker received an API request, so its operation needs no cancellation; a
+ * cancellation is still unconfirmed and can be repeated.
+ */
+export const NOT_STARTED_HEADER = 'x-arx-not-started'

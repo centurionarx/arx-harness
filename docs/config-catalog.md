@@ -1179,7 +1179,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/host/isolated-project-runtime/src/index.ts:28`](../packages/host/isolated-project-runtime/src/index.ts)
+Source: [`packages/host/isolated-project-runtime/src/index.ts:29`](../packages/host/isolated-project-runtime/src/index.ts)
 
 <a id="arx-aiarx-jobs-local"></a>
 

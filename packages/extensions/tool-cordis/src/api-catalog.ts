@@ -1615,6 +1615,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Header committed to the index and persistence provider.',
       },
       {
+        signature: 'async discard(authority: RequestAuthority, id: SessionId): Promise<void>',
+        description: 'Remove the index row of a registered session that no worker received, so that listings do not show it. The caller must know that no worker can have created the session. The ownership record stays, because deleting it would stop every running operation of the user. This also works after the authority was revoked.',
+        parameters: [{ name: 'authority', description: 'Authority that registered the session.' }, { name: 'id', description: 'Registered session. One with events, or of another user, stays unchanged.' }],
+      },
+      {
         signature: 'async executionCreationHeader(authority: RequestAuthority, id: SessionId, signal?: AbortSignal): Promise<SessionHeader>',
         description: 'Read committed creation metadata without materializing or inspecting a log.',
         parameters: [{ name: 'authority', description: 'Current issued USER authority.' }, { name: 'id', description: 'Already registered owned session.' }, { name: 'signal', description: 'Lease cancellation checked before and after metadata access.' }],

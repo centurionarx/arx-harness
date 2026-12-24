@@ -487,6 +487,8 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
         throw error
       }
     })
+    // The cancellation is repeated for its whole deadline while the supervisor stays away.
+    const closed = h.ctx.isolatedProjectRuntime.closed
     const { reach } = scheduleQuietClock(own.authority)
     await h.ctx.webIdentity.revalidate(other.authority, { activity: true })
     await h.ctx.webIdentity.authenticate(own.account.token, 'user')
@@ -496,13 +498,14 @@ describe('idle expiry at a genuine native SDK publication boundary', () => {
     await peer.close(); supervisor = undefined
     expect(await outcome).toMatchObject({ error: { code: 'ASK_ABORTED' } })
     await failedCancellation
+    await closed
     await vi.waitFor(async () => {
       await expect(h.ctx.webIdentity.authenticate(other.account.token, 'user'))
         .rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE', status: 503 })
     })
     await expect(h.ctx.isolatedProjectRuntime.invoke(other.authority, undefined, request('host.describe')))
       .rejects.toMatchObject({ code: 'AUTHORITY_UNAVAILABLE', status: 503 })
-  })
+  }, HARNESS_SETUP_TIMEOUT_MS)
   it('rejects a retained same-owner reply after the original MUX observes a genuine question resolution', async () => {
     const { h, own, mux, outcome, send } = await pendingQuestion('resolved-retained-choice')
     const login = await h.ctx.webIdentity.login(own.account.username, own.account.password, 'user')
