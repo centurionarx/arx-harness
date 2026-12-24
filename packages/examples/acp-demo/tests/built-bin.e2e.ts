@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readdir, rm, symlink, writeFile, readFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, mkdir, readdir, rm, symlink, writeFile, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -194,6 +194,33 @@ describe.skipIf(!existsSync(acpBin))('arx-acp-demo BUILT bin (node lib/bin.js, n
     for (const line of rawOut.join('').split('\n').filter(l => l.trim().length > 0)) {
       expect(() => JSON.parse(line) as unknown).not.toThrow()
     }
+  }, 30_000)
+
+  it('exits a snapshot run whose stdin ends before the tree settles', async () => {
+    consumer = await makeConsumer()
+    // This row keeps boot pending until the ACP transport has read stdin to its end, and holds a
+    // timer that only disposal clears, so the process cannot exit without the EOF handler.
+    await writeFile(join(consumer, 'slow-row.mjs'), [
+      "export const name = 'slow-row'",
+      'export async function apply(ctx) {',
+      '  ctx.effect(() => { const timer = setInterval(() => {}, 1000); return () => clearInterval(timer) })',
+      '  while (!process.stdin.readableEnded) await new Promise(resolve => setTimeout(resolve, 10))',
+      '}',
+      '',
+    ].join('\n'))
+    await appendFile(join(consumer, 'cordis.yml'), "- id: slow-row\n  name: './slow-row.mjs'\n")
+    const { exitCode, timedOut, stderr } = await execa(process.execPath, [acpBin, '--config', './cordis.yml'], {
+      cwd: consumer,
+      env: {
+        ARX_HOME: join(consumer, '.arx'),
+        ARX_AGENTS_HOME: join(consumer, '.agents'),
+        ARX_SNAPSHOT: 'record',
+      },
+      input: '',
+      reject: false,
+      timeout: 20_000,
+    })
+    expect({ exitCode, timedOut }, stderr).toEqual({ exitCode: 0, timedOut: false })
   }, 30_000)
 
   it('fails LOUD (non-zero exit + stderr) on a config whose directory does not exist', async () => {

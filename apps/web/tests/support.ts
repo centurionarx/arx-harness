@@ -172,6 +172,22 @@ export async function connectFreshWorkspace(page: Page, root: string, name = 'wo
     .waitFor({ timeout: 15_000 })
 }
 
+/** One-pixel PNG that the Host decodes and admits. */
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+/**
+ * Paste the one-pixel image `pixel.png` into the composer through the browser's clipboard event.
+ * @param page - the page whose first textarea is the composer.
+ */
+export async function pasteImage(page: Page): Promise<void> {
+  await page.locator('textarea').first().evaluate((element, base64) => {
+    const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File([bytes], 'pixel.png', { type: 'image/png' }))
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  }, PIXEL)
+}
+
 /** A browser RPC request held before it reaches the Host; see {@link holdNextApiRequest}. */
 export interface HeldApiRequest {
   /** Resolves once the browser has sent the request and the hold intercepted it. */

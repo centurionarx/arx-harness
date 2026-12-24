@@ -28,4 +28,4 @@ Two boundaries stay deliberately out of scope: reachability is the webserver bin
 - Clients must label POST bodies `application/json` (ours always did; raw-fetch tests gained the header).
 - An unauthenticated `0.0.0.0` deployment is refused at startup ([loopback-only local access](2026-11-30-local-web-access-binds-loopback-only.md)).
 
-[Native web authority](../../proposed/architecture/2026-10-08-native-web-authority-and-owned-control-plane.md) adds account and content ownership while preserving this decision.
+[Native web authority](2026-10-08-native-web-authority-and-owned-control-plane.md) adds account and content ownership while preserving this decision.

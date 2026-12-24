@@ -53,7 +53,7 @@ async function setup(
   }
   await ctx.plugin(SubagentRuntime, options.releaseFlushTimeoutMs === undefined
     ? undefined
-    : { releaseFlushTimeoutMs: options.releaseFlushTimeoutMs })
+    : { releaseFlushTimeoutMs: options.releaseFlushTimeoutMs, maxLiveContinuablesPerRoot: 10 })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], new MockAdapter(script))

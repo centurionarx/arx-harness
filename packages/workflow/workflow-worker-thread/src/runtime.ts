@@ -87,7 +87,8 @@ export class WorkflowExecution {
     // script's own line numbers.
     try {
       this.compiled = new vm.Script(`(async () => {\n${body}\n})()`, {
-        filename: `workflow:${meta.name}`,
+        // One line, because the failure renderer recognizes script frames line by line.
+        filename: `workflow:${meta.name.replace(/\s+/g, ' ')}`,
         lineOffset: -1,
       })
     } catch (error: unknown) {
@@ -288,7 +289,7 @@ export class WorkflowExecution {
         // races our own cancel state must read as the cancellation it is,
         // not as a broken contract.
         if (this.isCancelled()) throw this.cancelledError()
-        throw new WorkflowError(`agent() could not start a child: ${renderFailure(error)}`, 'AGENT_START', { cause: error })
+        throw new WorkflowError(`agent() could not start a child: ${(error as Error).message}`, 'AGENT_START', { cause: error })
       }
       // The start round-trip yields to the event loop, so a cancel CAN land
       // between the host starting the child and this continuation running —
@@ -315,7 +316,7 @@ export class WorkflowExecution {
             throw this.cancelledError()
           }
           this.observer.agentEnd({ ...info, outcome: 'failed' })
-          throw new WorkflowError(`child agent run failed: ${renderFailure(error)}`, 'AGENT_RESULT', { cause: error })
+          throw new WorkflowError(`child agent run failed: ${(error as Error).message}`, 'AGENT_RESULT', { cause: error })
         }
         if (result.stopReason === 'completed') {
           if (opts.schema !== undefined) {

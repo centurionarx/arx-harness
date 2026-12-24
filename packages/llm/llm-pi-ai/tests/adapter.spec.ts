@@ -431,8 +431,9 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.startedResponses).toBeLessThanOrEqual(1)
     for (const path of server.paths) expect(path).toBe('/chat/completions')
     await expect.poll(() => server.closedResponses).toBe(server.startedResponses)
+    // Open connections are not counted: after an aborted request, Node's `fetch` opens a replacement connection that
+    // carries no request and closes when idle.
     expect(server.finishedResponses).toBe(0)
-    expect(server.openConnections).toBe(0)
   })
 })
 

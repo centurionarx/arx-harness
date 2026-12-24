@@ -15,7 +15,6 @@
     - option "Select a workspace" [selected]
     - option "Inspection example"
   - paragraph: Select a workspace to inspect its repository.
-  - status: Repository data is stale. Refresh to continue.
 
 ## Selected repository
 

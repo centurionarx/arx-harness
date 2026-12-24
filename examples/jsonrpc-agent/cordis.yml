@@ -23,6 +23,15 @@
         defaultContextWindow: 1000000
         defaultMaxTokens: 256000
         reasoning: high
+        models:
+          - id: deepseek-v4-pro
+            reasoningEfforts:
+              off:
+              high: high
+          - id: deepseek-v4-flash
+            reasoningEfforts:
+              off:
+              high: high
 
 # Managed child-process groups for the bash executor (spawn/kill/output plumbing).
 - id: subprocess
