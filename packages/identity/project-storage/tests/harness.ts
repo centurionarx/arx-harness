@@ -45,7 +45,7 @@ export async function storageHarness(options: { endpoint?: string
         compression: options.compression ?? 'none' } }]),
     { name: '@arx-ai/arx-project-storage', plugin: ProjectStorage, config: { indexPath: index, logRoot, volumeRoot,
       maxPageBytes: 128 * 1024, pageSize: 50, historyPageBytes: options.historyPageBytes ?? 128 * 1024,
-      appendBytes: 32 * 1024 * 1024, busyTimeoutMs: 5000, ...(options.storageConfig ?? {}) } },
+      appendBytes: 32 * 1024 * 1024, busyTimeoutMs: 5000, maxWorkspacesPerUser: 100, ...(options.storageConfig ?? {}) } },
     { name: '@arx-ai/arx-credentials-local', plugin: CredentialsLocal, config: { path: join(root, 'keys',
       'worker.yaml'), arxHome: join(root, 'keys'), watch: false } },
     { name: '@arx-ai/arx-isolated-project-runtime', plugin: IsolatedRuntime, config: {

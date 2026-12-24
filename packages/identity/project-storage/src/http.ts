@@ -186,6 +186,11 @@ export function apply(ctx: Context, config: HttpConfig): void {
           await completedActivity(authority, controller.signal, { kind: 'workspace', workspaceId })
           json(response, 200, { ungrouped: true }); return
         }
+        if (segments.length === 3 && segments[1] === 'workspaces' && method === 'DELETE') {
+          await storage.deleteWorkspace(authority, id((segments[2] as string)) as WorkspaceId)
+          await completedActivity(authority, controller.signal)
+          json(response, 200, { deleted: true }); return
+        }
         if (segments.length >= 3 && segments[1] === 'sessions') {
           const sessionId = SessionId(decodeURIComponent((segments[2] as string)))
           if (segments.length === 3) {

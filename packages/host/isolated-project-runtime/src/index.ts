@@ -670,6 +670,14 @@ export class IsolatedProjectRuntime extends Service {
     if (request.method === 'workspace.insertBefore') {
       return this.orderWorkspace(authority, request.payload as ReturnType<typeof parseApiMethodPayload<'workspace.insertBefore'>>)
     }
+    if (request.method === 'workspace.delete') {
+      // Control answers without a lease: the deletion cancels every lease of the user before it returns.
+      this.available()
+      const payload = request.payload as ReturnType<typeof parseApiMethodPayload<'workspace.delete'>>
+      await this.ctx.projectStorage.deleteWorkspace(authority, payload.workspaceId as WorkspaceId)
+      await this.ctx.webIdentity.revalidate(authority, { activity: true })
+      return { ok: true, value: { deleted: true } }
+    }
     let allocatedSessionId: ReturnType<typeof sessionId> | undefined
     let newSessionId: ReturnType<typeof sessionId> | undefined
     if (request.method === 'session.create') {

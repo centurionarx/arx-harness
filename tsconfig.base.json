@@ -42,6 +42,7 @@
       "@arx-ai/arx-project-storage/invariant": ["./packages/identity/project-storage/src/invariant.ts"],
       "@arx-ai/arx-isolated-project-runtime": ["./packages/host/isolated-project-runtime/src/index.ts"],
       "@arx-ai/arx-isolated-project-runtime/worker": ["./packages/host/isolated-project-runtime/src/worker-persistence.ts"],
+      "@arx-ai/arx-isolated-project-runtime/worker-boundary": ["./packages/host/isolated-project-runtime/src/worker-boundary.ts"],
       "@arx-ai/arx-isolated-project-runtime/invariant": ["./packages/host/isolated-project-runtime/src/invariant.ts"],
       "@arx-ai/arx-web-identity": ["./packages/identity/web-identity/src/index.ts"],
       "@arx-ai/arx-web-identity/invariant": ["./packages/identity/web-identity/src/invariant.ts"],

@@ -30,6 +30,8 @@ const windowsUnsupportedPackages = process.platform === 'win32'
       'packages/shell/bash-sandbox',
       'packages/shell/tool-bash',
       'packages/hooks/*',
+      // The isolated worker is Linux-only: it serves a Unix socket and the bash tool.
+      'packages/bundle/web-auth',
       'packages/terminal/terminal-bash',
       'packages/sandbox/sandbox-local',
     ]

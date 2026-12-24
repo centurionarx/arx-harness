@@ -215,6 +215,26 @@ describe('control aggregates user-level operations across workspace workers', ()
   })
 })
 
+describe('workspace deletion through the RPC', () => {
+  it('is answered by control, stops the running work of the user and denies the sessions of the workspace', async () => {
+    const f = await setup()
+    f.supervisor.hold(true)
+    const accepted = f.supervisor.acceptedSignal()
+    const running = f.scoped(f.second.workspaceId).then(() => 'finished', () => 'cancelled')
+    await accepted
+    const request = f.request('workspace.delete', { workspaceId: f.first.workspaceId })
+    await expect(f.runtime.invoke(f.h.users[1]!.authority, undefined, request)).rejects.toMatchObject({ status: 403 })
+    const before = f.supervisor.log.length
+    expect(await f.runtime.invoke(f.authority, undefined, request)).toEqual({ ok: true, value: { deleted: true } })
+    expect(await running).toBe('cancelled')
+    expect(f.supervisor.log).toHaveLength(before)
+    expect(f.supervisor.operations.size).toBe(0)
+    expect(await f.h.ctx.projectStorage.workspaceOrder(f.authority)).toEqual([f.second.workspaceId])
+    await expect(f.h.ctx.projectStorage.read(f.authority, f.firstSession.id)).rejects.toMatchObject({ status: 403 })
+    await expect(f.runtime.invoke(f.authority, undefined, request)).rejects.toMatchObject({ status: 403 })
+  })
+})
+
 describe('control aggregation refusals and idle downlink closure', () => {
   it('refuses a listing when a workspace answers a business error', async () => {
     const f = await setup()

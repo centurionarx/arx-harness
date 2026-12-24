@@ -802,6 +802,7 @@ function builtBinSmokeGate(needs: string[] = ['build']): Gate {
     // imports reach their lib/ entrypoints under plain Node. They skip
     // themselves on an unbuilt tree.
     'packages/workflow/workflow-worker-thread/tests/built-worker.e2e.ts',
+    'packages/bundle/web-auth/tests/built-bin.e2e.ts',
     'packages/code-runtime/code-runtime-worker-thread/tests/built-lib.e2e.ts',
     'packages/lsp/lsp-stdio/tests/built-lib.e2e.ts',
   ], {

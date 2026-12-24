@@ -118,6 +118,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   projectStorage: 'identity.md',
   isolatedProjectRuntime: 'identity.md',
   ownedWorkerHistory: 'identity.md',
+  workerAssignment: 'identity.md',
   webIdentityApi: 'identity.md',
 }
 
