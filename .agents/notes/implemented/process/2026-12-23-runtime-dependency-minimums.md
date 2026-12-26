@@ -9,8 +9,9 @@ A published `@arx-ai/*` package carries its own version ranges, not the workspac
 ## Decision
 
 - A direct runtime dependency with a security release gets that release, or a newer one, as its declared minimum. This change sets `zod` to `^4.6.6`, `js-yaml` to `^4.3.2`, and `@modelcontextprotocol/sdk` to `^1.32.2` in every first-party manifest. `vendor/include` keeps its upstream `js-yaml` range, because the [vendoring procedure](../../../../vendor/README.md) owns that manifest.
-- An indirect dependency is refreshed in the lockfile inside the range its parent already accepts, with no pnpm override. An override applies only to this workspace, so it would hide from the repository a version that npm consumers still resolve. A version younger than the Dependabot cooldown is the exception: [an override holds it](2026-12-26-overrides-hold-young-dependency-fixes.md) until it reaches that age.
+- An indirect dependency is refreshed in the lockfile inside the range its parent already accepts, with no pnpm override. An override applies only to this workspace, so it would hide from the repository a version that npm consumers still resolve.
 - Among the accepted versions, the lockfile takes the newest one that is at least 30 days old, the [Dependabot cooldown](2026-07-27-dependabot-version-updates.md), and a younger one only when no older version has every fix. `hono` 4.13.26 and `tar` 7.5.24 are the two younger versions here; `tar` 7.5.24 has every fix that its major version offers.
+- An indirect version younger than the cooldown that a Dependabot update lowers is also listed, as an exact version, in `minimumReleaseAgeExclude` of [`pnpm-workspace.yaml`](../../../../pnpm-workspace.yaml) until it is 30 days old. Dependabot passes its cooldown to pnpm as the minimum release age for the whole lockfile, so an update of an unrelated package can replace such a version with an older one that the parent accepts. Three updates lowered `hono` and [`cross-spawn` 7.1.2](../bug-fix/2026-12-23-script-launched-mcp-servers-receive-their-arguments.md) this way, and a test failed only for `cross-spawn`. The review of a dependency update therefore compares every version that changes in the lockfile.
 - `arx-mcp-client` sets its own stdio message limit, `maxMessageBytes`, with a 64 MiB default. The new MCP SDK closes a connection whose message exceeds 10 MiB, which is less than one base64-encoded image at the attachment store's 20 MiB limit.
 
 ## Alternatives considered
@@ -18,6 +19,8 @@ A published `@arx-ai/*` package carries its own version ranges, not the workspac
 **Update the lockfile only.** The workspace would be current, but the manifests would still accept the older versions.
 
 **Declare the indirect packages in our manifests.** No source file imports them, and each declaration would have to be maintained and disclosed in `THIRD_PARTY_NOTICES.md`.
+
+**Hold the younger versions with pnpm overrides.** An override also prevents the older version, but it forces its range on every consumer, replaces the peer range of `@hono/node-server` in the lockfile, and keeps acting after the version is old enough. An exact entry in `minimumReleaseAgeExclude` has no effect once the lockfile moves to another version.
 
 **Update `e2b` to 2.68.0.** It moves `tar`, `glob`, and `undici` to new major versions, which hold security releases that the `e2b` 2.51.0 ranges and its exact `undici` 8.10.2 pin exclude. The package is pinned exactly, is not part of the CLI or the Python runtime, and its end-to-end test needs an E2B key, so the update waits for a run against the real service.
 

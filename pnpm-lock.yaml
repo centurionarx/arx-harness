@@ -7,8 +7,6 @@ settings:
 overrides:
   '@arx-ai/cosmokit': link:vendor/cosmokit
   '@arx-ai/schemastery': link:vendor/schemastery
-  cross-spawn: ^7.1.2
-  hono: ^4.13.26
 
 patchedDependencies:
   node-pty@1.2.0-beta.15: 8506d8e2902cc6fbc204e97f3bd96867ac74f0e0307635ae1218b10156967da4
@@ -11991,7 +11989,7 @@ packages:
     resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
     engines: {node: '>=20'}
     peerDependencies:
-      hono: ^4.13.26
+      hono: ^4 || ^5.0.0-0
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
