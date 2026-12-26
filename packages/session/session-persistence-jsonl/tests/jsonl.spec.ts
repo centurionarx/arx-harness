@@ -1510,6 +1510,21 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await expect(ctx.sessionPersistence.list()).rejects.toThrow(/ENOTDIR/)
   })
 
+  it('stores live and new sessions once a root whose first scan failed is usable again', async () => {
+    await rm(root, { recursive: true })
+    await writeFile(root, 'not a directory')
+    const early = ctx.sessions.create(SessionId('root-outage-early'), { seed: oneTurnLog(), meta: { cwd: '/x' } })
+    await expect(ctx.sessions.flush(early)).rejects.toThrow(/ENOTDIR/)
+
+    await rm(root)
+    const late = ctx.sessions.create(SessionId('root-outage-late'), { seed: oneTurnLog(), meta: { cwd: '/x' } })
+    for (const session of [early, late]) {
+      await ctx.sessions.flush(session)
+      const stored = await ctx.sessionPersistence.readFrom(session.id, 0)
+      expect(stored.events).toEqual(session.events)
+    }
+  })
+
   it('per-id lookup surfaces non-ENOENT storage errors', async () => {
     const blocker = join(root, 'not-a-directory')
     await writeFile(blocker, 'x')

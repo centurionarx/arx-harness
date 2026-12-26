@@ -1183,9 +1183,12 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return entries.filter(entry => entry.isDirectory()).map(entry => join(project, entry.name))
   }
 
-  /** Reject a root that already belongs to the other physical encoding. */
+  /** Reject a root that already belongs to the other physical encoding; a failed check runs again at its next use. */
   private ensureRootEncoding(): Promise<void> {
-    this.rootEncodingCheck ??= this.checkRootEncoding()
+    this.rootEncodingCheck ??= this.checkRootEncoding().catch((error: unknown) => {
+      this.rootEncodingCheck = undefined
+      throw error
+    })
     return this.rootEncodingCheck
   }
 

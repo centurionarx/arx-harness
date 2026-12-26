@@ -88,6 +88,9 @@ const PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG = fileURLToPath(
 )
 const FS_DIFF_BOUND_CONFIG = fileURLToPath(new URL('./fs-diff-bound.cordis.yml', import.meta.url))
 const SLOW_PLUGIN_CONFIG = fileURLToPath(new URL('./slow-plugin.cordis.yml', import.meta.url))
+const REFUSED_SESSION_STORAGE_CONFIG = fileURLToPath(
+  new URL('./refused-session-storage.cordis.yml', import.meta.url),
+)
 const SNAPSHOTS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'snapshots')
 
 async function prepareEditingCordisSkillWorkspace(cwd: string): Promise<void> {
@@ -509,6 +512,11 @@ const SCENARIOS: Scenario[] = [
   { name: 'fs-delete-recreate', hasModelTurn: true, recorded: true },
   { name: 'multi-turn', hasModelTurn: true, recorded: true },
   { name: 'error-finish', hasModelTurn: true, recorded: false, overridden: true },
+  // Keyless, authored: session storage refuses the reads that initialize the
+  // session's persistence, so turn 1 fails before its model request. Turn 2 finds
+  // storage usable and completes in the same session, and the re-persisted log
+  // holds both turns.
+  { name: 'refused-session-storage', hasModelTurn: true, recorded: false, configPath: REFUSED_SESSION_STORAGE_CONFIG },
   // Keyless, authored (like error-finish): a live provider cannot be coaxed
   // into a degenerate empty completion, so the fixture scripts the adapters'
   // EMPTY_RESPONSE error finish in turn 1 followed by the recovered reply

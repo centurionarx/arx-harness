@@ -238,7 +238,10 @@ interface SessionState {
 
 /** One live session's initialization and bounded write-behind controller. */
 interface LiveSessionState {
-  init: Promise<void>
+  /** Pending or completed initialization; `undefined` once refused, so its next use starts it again. */
+  init: Promise<void> | undefined
+  /** Persist what the session held before its write controller; continues after a refused attempt. */
+  readonly initialize: () => Promise<void>
   writes: SessionWriteBehind
 }
 
@@ -1112,7 +1115,10 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     ctx.effect(() => async () => {
       let disposeError: unknown
       try {
-        const errors = await settledErrors([...this.live.keys()].map(session => this.flush(session)))
+        // Sessions still live claim their ids before the retried flushes of disposed ones.
+        const isLive = (session: Session): number => Number(ctx.sessions.get(session.id) === session)
+        const sessions = [...this.live.keys()].sort((a, b) => isLive(b) - isLive(a))
+        const errors = await settledErrors(sessions.map(session => this.flush(session)))
         while (this.chains.size > 0) await Promise.allSettled([...this.chains.values()])
         if (errors.length > 0) {
           throw new AggregateError(errors, `${this.backend.name} dispose failed`)
@@ -1193,13 +1199,23 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     // Session owns this stable deep-frozen snapshot; backends only serialize it.
     const seed = session.events
     const live: LiveSessionState = {
-      init: Promise.resolve(),
-      writes: this.createWriteBehind(session, () => live.init),
+      init: undefined,
+      initialize: () => this.onCreated(session, seed),
+      writes: this.createWriteBehind(session, () => this.initialized(session, live)),
     }
     this.live.set(session, live)
-    live.init = this.serialize(session.header.id, () => this.onCreated(session, seed))
-    live.init.catch(() => { /* observed by flush/dispose through the controller */ })
+    void this.initialized(session, live)
     return live
+  }
+
+  /** Join the session's initialization, starting it when none ran or the last one was refused. */
+  private initialized(session: Session, live: LiveSessionState): Promise<void> {
+    if (live.init === undefined) {
+      live.init = this.serialize(session.id, live.initialize)
+      // Flush and background writes observe the refusal; clearing it lets the next one retry.
+      live.init.catch(() => { live.init = undefined })
+    }
+    return live.init
   }
 
   /** Bind one exact prepared Session and persist only its unpublished suffix. */
@@ -1217,13 +1233,11 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     this.preparations.attach(reservation)
     state.owner = session
     const live: LiveSessionState = {
-      init: Promise.resolve(),
-      writes: this.createWriteBehind(session, () => live.init),
+      init: undefined,
+      initialize: () => this.appendCore(session.id, suffix),
+      writes: this.createWriteBehind(session, () => this.initialized(session, live)),
     }
-    if (suffix.length > 0) {
-      live.init = this.serialize(session.id, () => this.appendCore(session.id, suffix))
-      live.init.catch(() => { /* observed by flush/dispose through the controller */ })
-    }
+    void this.initialized(session, live)
     return live
   }
 
@@ -1245,8 +1259,9 @@ export class PersistenceCoordinator<TornMarker = unknown> {
    * On session/created: sync the backend's in-memory state to a live Session.
    *
    * Cases, by whether this backend tracks the id and whether an artifact exists:
-   *   1. Already tracked → no-op (or claim ownerless state if the seed matches,
-   *      or reclaim a truly-abandoned id, else reject as a collision).
+   *   1. Already tracked → persist the seed events a refused attempt left behind
+   *      (or claim ownerless state if the seed matches, or reclaim a
+   *      truly-abandoned id, else reject as a collision).
    *   2. Not tracked, an artifact EXISTS at the same cwd and is a seq-aligned
    *      PREFIX of the live events → ADOPT it, persisting any live suffix.
    *   3. Not tracked, an artifact EXISTS at another cwd or is NOT a prefix →
@@ -1259,8 +1274,11 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const tracked = this.states.get(id)
     if (tracked !== undefined) {
       // case 1: already tracked.
-      /* v8 ignore next -- initFor dedupes per session object; same-object re-entry can't occur */
-      if (tracked.owner === session) return
+      if (tracked.owner === session) {
+        // An earlier attempt bound the id before storage refused the seed.
+        await this.appendCore(id, seed.slice(tracked.cursor))
+        return
+      }
       if (tracked.owner === undefined) {
         // Ownerless state from the public create()/load() API. The FIRST live
         // session claims it — but ONLY if BOTH the cwd scope and the seed match.
@@ -1283,7 +1301,9 @@ export class PersistenceCoordinator<TornMarker = unknown> {
         return
       }
       const owner = this.live.get(tracked.owner)
-      if (!tracked.materialized && !owner?.writes.hasWork) {
+      // A live owner keeps its id even while idle: the retried initialization of a
+      // disposed session must not take it from the session created after it.
+      if (!tracked.materialized && !owner?.writes.hasWork && this.ctx.sessions.get(id) !== tracked.owner) {
         this.states.delete(id)
       } else {
         throw new Error(`session "${id}" is already bound to a different live session in this backend (id collision)`)
@@ -1347,7 +1367,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const live = this.initFor(session)
     live.writes.cancelAutomaticWait()
     try {
-      await live.init
+      await this.initialized(session, live)
     } catch (error: unknown) {
       // Admission is closed during retirement/teardown, but an ordinary flush
       // may have raced one last enqueue while initialization was pending.
