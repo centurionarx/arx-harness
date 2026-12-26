@@ -1115,7 +1115,10 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     ctx.effect(() => async () => {
       let disposeError: unknown
       try {
-        const errors = await settledErrors([...this.live.keys()].map(session => this.flush(session)))
+        // Sessions still live claim their ids before the retried flushes of disposed ones.
+        const isLive = (session: Session): number => Number(ctx.sessions.get(session.id) === session)
+        const sessions = [...this.live.keys()].sort((a, b) => isLive(b) - isLive(a))
+        const errors = await settledErrors(sessions.map(session => this.flush(session)))
         while (this.chains.size > 0) await Promise.allSettled([...this.chains.values()])
         if (errors.length > 0) {
           throw new AggregateError(errors, `${this.backend.name} dispose failed`)

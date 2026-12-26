@@ -562,7 +562,10 @@ describe('PersistenceCoordinator refused initialization', () => {
     }
   })
 
-  it('leaves the id to a live successor when teardown retries a disposed session', async () => {
+  it.each([
+    { successorProbe: 'accepted' },
+    { successorProbe: 'refused' },
+  ])('leaves the id to a live successor whose probe was $successorProbe when teardown retries a disposed session', async ({ successorProbe }) => {
     const backend = new ControlledBackend()
     const id = SessionId('refused-then-reused')
     let refused = true
@@ -582,9 +585,12 @@ describe('PersistenceCoordinator refused initialization', () => {
       await expect(ctx.sessions.flush(disposed)).rejects.toThrow('storage probe refused')
       await owner.dispose()
 
-      refused = false
+      refused = successorProbe === 'refused'
       const successor = ctx.sessions.create(id)
-      await ctx.sessions.flush(successor)
+      const probed = ctx.sessions.flush(successor)
+      if (refused) await expect(probed).rejects.toThrow('storage probe refused')
+      else await probed
+      refused = false
       await first.dispose()
       expect(backend.store.has(id)).toBe(false)
 
