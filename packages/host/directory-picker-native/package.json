@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-host-directory-picker-native",
   "description": "Native-OS-chooser backend of the directory-picker seam for the arx Harness web GUI host",
-  "version": "1.0.178",
+  "version": "1.0.180",
   "publishConfig": {
     "access": "public"
   },
@@ -48,6 +48,6 @@
   "devDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
-    "tsx": "^4.19.2"
+    "tsx": "^4.23.15"
   }
 }

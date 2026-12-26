@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx",
   "description": "arx CLI: profile boot, plugin management, and the browser UI alias",
-  "version": "1.0.178",
+  "version": "1.0.180",
   "publishConfig": {
     "access": "public"
   },
@@ -100,6 +100,6 @@
     "@arx-ai/arx-system-prompt": "workspace:^",
     "@arx-ai/arx-tools": "workspace:^",
     "@types/js-yaml": "^4.0.9",
-    "execa": "^10.0.0"
+    "execa": "^10.2.1"
   }
 }
