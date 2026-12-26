@@ -1,0 +1,25 @@
+# Session storage refuses every read until the first turn ends; every other row is
+# the shipped app's. The app patch re-pins the recorded flash model, so its scenario
+# shares the default header class.
+- id: base
+  name: '@arx-ai/cordis-plugin-include'
+  config:
+    path: ../cordis.yml
+    patches:
+      - id: acp-agent
+        name: '@arx-ai/arx-acp-demo'
+        config:
+          provider: deepseek-official
+          model: deepseek-v4-flash
+          persistenceRoot: !!js process.env.ARX_SNAPSHOT_SESSIONS_ROOT ?? './.sessions'
+          persistenceCompression: !!js "process.env.ARX_SNAPSHOT === undefined ? 'zstd' : 'none'"
+          workspaceContext:
+            userGlobalMaxBytes: 65536
+            projectMaxBytes: 65536
+          persona: |
+            You are a coding assistant powered by the {{model}} model. Your working directory is {{cwd}}. Your bash tool runs under a file sandbox — a `[sandbox: file access denied …]` result is policy, not a command bug.
+
+            Verify your work by running the code or tests. Keep answers brief and factual.
+      - insert:
+          - id: refused-session-storage
+            name: './tests/fixtures/refused-session-storage.ts'

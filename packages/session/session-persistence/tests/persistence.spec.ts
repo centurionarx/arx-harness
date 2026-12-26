@@ -455,6 +455,131 @@ describe('PersistenceCoordinator bounded writes', () => {
   })
 })
 
+describe('PersistenceCoordinator refused initialization', () => {
+  /** Boot a coordinator over a controllable backend with a short batching window. */
+  async function boot(backend: ControlledBackend): Promise<{
+    ctx: Context
+    coordinator: PersistenceCoordinator<never>
+    dispose: () => Promise<void>
+  }> {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    let coordinator!: PersistenceCoordinator<never>
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, backend, {
+        preparedSessionCacheSize: DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+        writeBatchMaxDelayMs: 1,
+      })
+    }, { inject: ['sessions'] }))
+    return {
+      ctx,
+      coordinator,
+      dispose: async () => {
+        await fiber.dispose()
+        await ctx.fiber.dispose()
+      },
+    }
+  }
+
+  const storedSeqs = (backend: ControlledBackend, id: SessionId): number[] | undefined =>
+    backend.store.get(id)?.events.map(event => event.seq)
+
+  it('retries a refused storage probe at the next flush', async () => {
+    const backend = new ControlledBackend()
+    const failure = new Error('storage probe refused')
+    backend.beforeLoadStored = async (attempt) => { if (attempt === 1) throw failure }
+    const { ctx, dispose } = await boot(backend)
+    try {
+      const session = ctx.sessions.create(SessionId('refused-probe'))
+      await expect(ctx.sessions.flush(session)).rejects.toBe(failure)
+
+      session.append('turn/start', { turn: 1 })
+      await expect(ctx.sessions.flush(session)).resolves.toBe(true)
+      expect(storedSeqs(backend, session.id)).toEqual([0])
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('persists the complete seed when its first append was refused', async () => {
+    const backend = new ControlledBackend()
+    const failure = new Error('seed append refused')
+    backend.beforeAppend = async (attempt) => { if (attempt === 1) throw failure }
+    const { ctx, dispose } = await boot(backend)
+    try {
+      const session = ctx.sessions.create(SessionId('refused-seed'), { seed: oneTurnLog() })
+      await expect(ctx.sessions.flush(session)).rejects.toBe(failure)
+      expect(storedSeqs(backend, session.id)).toBeUndefined()
+
+      session.append('turn/start', { turn: 2 })
+      await expect(ctx.sessions.flush(session)).resolves.toBe(true)
+      expect(backend.store.get(session.id)?.events).toEqual(session.events)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('persists the unpublished suffix of a resumed session after a refusal', async () => {
+    const backend = new ControlledBackend()
+    const id = SessionId('refused-resume')
+    backend.store.set(id, { meta: meta(id), events: oneTurnLog() })
+    const failure = new Error('resume append refused')
+    backend.beforeAppend = async (attempt) => { if (attempt === 1) throw failure }
+    const { ctx, coordinator, dispose } = await boot(backend)
+    const preparation = await coordinator.prepare(id)
+    const { session } = preparation
+    const detach = ctx.sessions.enter(session)
+    try {
+      ctx.sessions.announce(session)
+      await expect(ctx.sessions.flush(session)).rejects.toBe(failure)
+      expect(storedSeqs(backend, id)).toHaveLength(oneTurnLog().length)
+
+      session.append('turn/start', { turn: 2 })
+      await expect(ctx.sessions.flush(session)).resolves.toBe(true)
+      expect(backend.store.get(id)?.events).toEqual(session.events)
+    } finally {
+      detach()
+      preparation[Symbol.dispose]()
+      await dispose()
+    }
+  })
+
+  it('retries in the background when a new event follows a refused flush', async () => {
+    const backend = new ControlledBackend()
+    let refused = true
+    backend.beforeLoadStored = async () => { if (refused) throw new Error('storage probe refused') }
+    const { ctx, dispose } = await boot(backend)
+    try {
+      const session = ctx.sessions.create(SessionId('refused-background'))
+      session.append('turn/start', { turn: 1 })
+      await expect(ctx.sessions.flush(session)).rejects.toThrow('storage probe refused')
+
+      refused = false
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      await vi.waitFor(() => { expect(storedSeqs(backend, session.id)).toEqual([0, 1]) })
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('keeps rejecting an id collision without changing the stored log', async () => {
+    const backend = new ControlledBackend()
+    const id = SessionId('refused-collision')
+    backend.store.set(id, { meta: meta(id), events: oneTurnLog() })
+    const { ctx, dispose } = await boot(backend)
+    try {
+      const session = ctx.sessions.create(id)
+      session.append('turn/start', { turn: 1 })
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(ctx.sessions.flush(session)).rejects.toThrow('id collision')
+      }
+      expect(backend.store.get(id)?.events).toEqual(oneTurnLog())
+    } finally {
+      await dispose()
+    }
+  })
+})
+
 describe('PersistenceCoordinator stored identity', () => {
   it('rejects a mismatched backend header before repair or state publication', async () => {
     const ctx = new Context()

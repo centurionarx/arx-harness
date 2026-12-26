@@ -71,10 +71,11 @@ export class SessionWriteBehind {
     return barrier.promise
   }
 
-  /** Cancel the current automatic deadline without draining retained work. */
+  /** Cancel the current automatic deadline; retained work waits for a new event or an explicit flush. */
   cancelAutomaticWait(): void {
     this.cancelTimer()
     this.deadlineExpired = false
+    this.automaticPaused = true
   }
 
   /** Start the one fixed window for the current pending prefix. */
