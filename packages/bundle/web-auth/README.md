@@ -142,7 +142,7 @@ Treat everything the worker sends as written by the agent. Commands share its lo
 
 #### What the model sees
 
-The base composition with this persona, with the [guidance for clickable file names](../../client/ui-deliverables/README.md), and without the Web, subagent and workflow tools; commands, files and searches run in the assigned volume.
+The base composition with this persona, with the [guidance for clickable file names](../../client/ui-deliverables/README.md), and without the Web, subagent, workflow and `ask_user_question` tools; commands, files and searches run in the assigned volume.
 
 ##### Persona
 
@@ -168,6 +168,7 @@ Prefix-stable: the persona and the tool list do not change during the life of a 
 - **One worker can use up the relay socket** — the supervisor does not count connections. The service manager must limit them per worker.
 - **An idle stop ends background jobs** — a job that outlives its turn does not make an agent busy, so it ends with the worker after `idleWorkerMs` or when another workspace needs the place.
 - **No Web tools** — Web search and fetch are not mounted. Commands reach at most the sites of the [list](#internet-access), and SSH and plain HTTP do not work.
+- **No question form** — `ask_user_question` is not mounted, so the agent asks in an ordinary message and the user answers in the chat. The plan mode guidance of the base composition still names the tool, so the model can call it and gets the error `unknown tool "ask_user_question"`. The turn continues, and the request to approve a finished plan still appears.
 - **No subagents and no workflows** — control stores only sessions that it allocated, and a child session gets its id in the worker. The tools that start children are therefore not mounted. Support needs an allocation of child sessions in control.
 - **Linux only** — the process needs an inherited listening descriptor and a Unix-domain relay socket.
 - **User settings do not persist** — no settings provider is mounted, so a saved default model lasts as long as the process.

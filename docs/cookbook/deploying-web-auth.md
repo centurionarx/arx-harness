@@ -112,6 +112,7 @@ systemctl reload nginx
 ## Operation
 
 - **Updates** — install the new version in a new directory, change the link `current`, and run `systemctl restart arx-control`. This ends running turns. When the units changed, copy them again as in steps 1 and 3 and run `systemctl daemon-reload` before the restart.
+- **Questions of the agent** — tell the users that the agent cannot show a question form in this deployment, also in plan mode. It asks in the chat, and they answer there. The request to approve a finished plan still appears.
 - **Security updates** — install those of the operating system without delay, above all for the kernel, systemd, nginx and Squid. Workers run code that users and models write, and Squid reads what they send.
 - **Backup** — stop the deployment, back up `/var/lib/arx-control` and `/var/lib/private/arx-worker`, and start it again. The second directory holds the files of the users; `/var/lib/arx-worker` has only links to it. Store the identity key in another place than this backup. Keep `/var/lib/arx-authority` out of it and on storage with its own redundancy, such as a mirrored disk. It records removed accounts and grants, so an older copy would bring them back, and control refuses to start with one. If it is lost, the accounts cannot be recovered.
 - **Stop** — run `systemctl stop arx-control arx-supervisor arx-relay.socket`. With the relay socket open, a connection starts the supervisor again.
