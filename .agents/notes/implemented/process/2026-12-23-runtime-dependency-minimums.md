@@ -20,7 +20,7 @@ A published `@arx-ai/*` package carries its own version ranges, not the workspac
 
 **Declare the indirect packages in our manifests.** No source file imports them, and each declaration would have to be maintained and disclosed in `THIRD_PARTY_NOTICES.md`.
 
-**Hold the younger versions with pnpm overrides.** An override also prevents the older version, but it forces its range on every consumer, replaces the peer range of `@hono/node-server` in the lockfile, and keeps acting after the version is old enough. An exact entry in `minimumReleaseAgeExclude` has no effect once the lockfile moves to another version.
+**Hold the younger versions with pnpm overrides.** An override also prevents the older version, but it forces its range on every consumer, replaces the peer range of `@hono/node-server` in the lockfile, and keeps acting after the version is old enough. An exact entry in `minimumReleaseAgeExclude` applies to that version alone, so it holds nothing once the lockfile moves to another version.
 
 **Update `e2b` to 2.68.0.** It moves `tar`, `glob`, and `undici` to new major versions, which hold security releases that the `e2b` 2.51.0 ranges and its exact `undici` 8.10.2 pin exclude. The package is pinned exactly, is not part of the CLI or the Python runtime, and its end-to-end test needs an E2B key, so the update waits for a run against the real service.
 
