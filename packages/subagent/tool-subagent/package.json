@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-subagent",
   "description": "Model-facing subagent delegation tool over the ctx.subagents seam",
-  "version": "1.0.181",
+  "version": "1.0.182",
   "publishConfig": {
     "access": "public"
   },

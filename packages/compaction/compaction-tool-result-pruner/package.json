@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-compaction-tool-result-pruner",
   "description": "Replay-safe model-free head/middle/tail pruning for tool-result surface nodes",
-  "version": "1.0.181",
+  "version": "1.0.182",
   "publishConfig": {
     "access": "public"
   },
