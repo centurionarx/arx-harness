@@ -48,6 +48,6 @@
   "devDependencies": {
     "@arx-ai/arx-invariants": "workspace:^",
     "@arx-ai/cordis": "workspace:^",
-    "tsx": "^4.19.2"
+    "tsx": "^4.23.15"
   }
 }

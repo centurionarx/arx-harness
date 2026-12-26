@@ -27,6 +27,13 @@ linkWorkspacePackages: true
 overrides:
   '@arx-ai/cosmokit': 'link:vendor/cosmokit'
   '@arx-ai/schemastery': 'link:vendor/schemastery'
+  # Indirect dependencies whose fixed version was younger than the Dependabot
+  # cooldown when it was adopted. Dependabot resolves with that cooldown as the
+  # minimum release age, so without an override it puts the older version back.
+  # Remove an entry once its minimum version is more than 30 days old.
+  # See .agents/notes/implemented/process/2026-12-26-overrides-hold-young-dependency-fixes.md.
+  cross-spawn: ^7.1.2
+  hono: ^4.13.26
 
 peerDependencyRules:
   allowedVersions:
