@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-agent-instructions",
   "description": "Workspace context loader for AGENTS.md/CLAUDE.md instruction files",
-  "version": "1.0.181",
+  "version": "1.0.182",
   "publishConfig": {
     "access": "public"
   },

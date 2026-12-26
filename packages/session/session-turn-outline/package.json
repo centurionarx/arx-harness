@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-session-turn-outline",
   "description": "Whole-session turn index for conversation navigation",
-  "version": "1.0.181",
+  "version": "1.0.182",
   "publishConfig": {
     "access": "public"
   },
