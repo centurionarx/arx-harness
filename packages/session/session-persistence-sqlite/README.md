@@ -59,5 +59,6 @@ Physical packing does not mutate request prefixes. Provider cache reuse depends 
 - **Synchronous compression** — Node's SQLite and Zstandard calls block the JavaScript thread; the 4 KiB threshold limits per-frame work for small records.
 - **`DatabaseSync` blocks the event loop** — physical row reduction does not make SQLite operations asynchronous.
 - **Busy waits block the event loop** — SQLite waits inside synchronous `DatabaseSync` calls; only a busy journal-mode transition yields between attempts, and the open-relative cutoff prevents another attempt rather than interrupting an active call.
+- **A refused first open outlasts the outage** — the store keeps the result of its first database open, so when that open fails, every operation returns the same error until the plugin restarts.
 - **External SQL readers must understand physical tags** — supported consumers read through this provider rather than treating every `events.type` as a logical event type.
 - **No deletion or background historical compaction** — normal appends are insert-only.

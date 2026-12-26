@@ -1298,7 +1298,9 @@ export class PersistenceCoordinator<TornMarker = unknown> {
         return
       }
       const owner = this.live.get(tracked.owner)
-      if (!tracked.materialized && !owner?.writes.hasWork) {
+      // A live owner keeps its id even while idle: the retried initialization of a
+      // disposed session must not take it from the session created after it.
+      if (!tracked.materialized && !owner?.writes.hasWork && this.ctx.sessions.get(id) !== tracked.owner) {
         this.states.delete(id)
       } else {
         throw new Error(`session "${id}" is already bound to a different live session in this backend (id collision)`)

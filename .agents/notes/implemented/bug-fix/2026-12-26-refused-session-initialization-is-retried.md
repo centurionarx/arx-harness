@@ -12,6 +12,7 @@ A refused write after initialization did not have this problem: the write contro
 
 - The coordinator keeps the initialization operation beside its promise and clears the promise when the operation rejects. The next flush, background write, retirement, or backend teardown starts it again; callers that arrive while an attempt runs join it.
 - A second attempt continues where the first one stopped. When the first attempt bound the id to the session and storage then refused the seed, the second appends the seed events after the stored cursor. An earlier refusal repeats the complete check, so an id collision, a different working directory, or an unsupported log rejects again and the stored log stays unchanged.
+- A session reclaims an unused id only when the session that holds it is no longer live. Backend teardown retries the disposed sessions whose final flush failed; without this check, such a retry could store its own log under the id of a live session that had stored nothing yet, and the live session would then collide with it.
 - The failed flush still rejects with the storage error. The coordinator does not retry on its own timer.
 - `SessionWriteBehind.cancelAutomaticWait()` now pauses automatic writes. A flush whose initialization is refused leaves events in the queue without a timer; without the pause, a later event found a queue that was not empty and started no batching window, so only another flush could store it.
 
@@ -19,12 +20,13 @@ A refused write after initialization did not have this problem: the write contro
 
 **Retry inside the failed flush.** The caller would wait an unbounded time for storage that may stay unavailable. The write controller already reports the failure and leaves the retry to the next write or flush.
 
-**Retry only storage errors and keep collisions.** The coordinator would need to classify the errors of every backend, including third-party ones. Repeating the check costs one storage read per flush of a session that cannot be stored, and it gives the current answer.
+**Retry only storage errors and keep collisions.** The coordinator would need to classify the errors of every backend, including third-party ones. Repeating the check costs one storage read per flush or background write of a session that cannot be stored, and it gives the current answer.
 
 **Dispose and recreate the session.** Its events exist only in memory at that point, so this loses what the retry stores.
 
 ## Consequences
 
-- A session whose start met a storage outage continues in the same process once storage works, with a complete log.
-- A session with an id collision reads storage at each flush instead of returning the first error.
-- [persistence.spec.ts](../../../../packages/session/session-persistence/tests/persistence.spec.ts) covers a refused probe, a refused seed, a refused resume, a background retry, and a repeated collision. The [`refused-session-storage` scenario](../../../../examples/acp-agent/tests/snapshots/refused-session-storage/input.json) runs the assembled ACP app: the first turn fails with the storage error, and the second completes and stores both turns.
+- A session whose first operation was refused continues in the same process, with a complete log, once the backend accepts the operation.
+- The backends still keep some refusals themselves, and the retry then receives the same error until the backend restarts. The JSONL backend keeps the result of its first scan of the root and refuses to publish a log again after a failed directory sync ([limitation](../../../../packages/session/session-persistence-jsonl/README.md#known-limitations-and-deferred-work)); the SQLite backend keeps the result of its first database open ([limitation](../../../../packages/session/session-persistence-sqlite/README.md#known-limitations-and-deferred-work)).
+- A session with an id collision reads storage at each flush and background write instead of returning the first error.
+- [persistence.spec.ts](../../../../packages/session/session-persistence/tests/persistence.spec.ts) covers a refused probe, a refused seed, a refused resume, a background retry, a live successor of a disposed session, and a repeated collision. The [`refused-session-storage` scenario](../../../../examples/acp-agent/tests/snapshots/refused-session-storage/input.json) runs the assembled ACP app: the first turn fails with the storage error, and the second completes and stores both turns.

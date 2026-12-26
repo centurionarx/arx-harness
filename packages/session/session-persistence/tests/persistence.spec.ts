@@ -562,6 +562,43 @@ describe('PersistenceCoordinator refused initialization', () => {
     }
   })
 
+  it('leaves the id to a live successor when teardown retries a disposed session', async () => {
+    const backend = new ControlledBackend()
+    const id = SessionId('refused-then-reused')
+    let refused = true
+    backend.beforeLoadStored = async () => { if (refused) throw new Error('storage probe refused') }
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const plugin = Object.assign((inner: Context) => {
+      new PersistenceCoordinator(inner, backend)
+    }, { inject: ['sessions'] })
+    const first = await ctx.plugin(plugin)
+    try {
+      const owner = await ctx.plugin(Object.assign((inner: Context) => {
+        inner.sessions.create(id).append('turn/start', { turn: 1 })
+      }, { inject: ['sessions'] }))
+      const disposed = ctx.sessions.get(id)
+      if (disposed === undefined) throw new Error('the first session must be live')
+      await expect(ctx.sessions.flush(disposed)).rejects.toThrow('storage probe refused')
+      await owner.dispose()
+
+      refused = false
+      const successor = ctx.sessions.create(id)
+      await ctx.sessions.flush(successor)
+      await first.dispose()
+      expect(backend.store.has(id)).toBe(false)
+
+      const reloaded = await ctx.plugin(plugin)
+      successor.append('turn/start', { turn: 1 })
+      await ctx.sessions.flush(successor)
+      expect(backend.store.get(id)?.events).toEqual(successor.events)
+      await reloaded.dispose()
+    } finally {
+      await first.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps rejecting an id collision without changing the stored log', async () => {
     const backend = new ControlledBackend()
     const id = SessionId('refused-collision')
