@@ -215,9 +215,7 @@ describe('web e2e: Trajectory virtualization over tail-paged history', () => {
 
     let held = false
     let releaseHistory: () => void = () => {}
-    let finishHeldRequest: () => void = () => {}
     const gate = new Promise<void>((resolve) => { releaseHistory = resolve })
-    const heldRequestFinished = new Promise<void>((resolve) => { finishHeldRequest = resolve })
     await page.route('**/api/session.history', async (route) => {
       const request = route.request().postDataJSON() as {
         method?: string
@@ -226,12 +224,6 @@ describe('web e2e: Trajectory virtualization over tail-paged history', () => {
       if (!held && request.method === 'session.history' && request.payload?.beforeSeq !== undefined) {
         held = true
         await gate
-        try {
-          await route.continue()
-        } finally {
-          finishHeldRequest()
-        }
-        return
       }
       await route.continue()
     })
@@ -339,8 +331,6 @@ describe('web e2e: Trajectory virtualization over tail-paged history', () => {
       }).toEqual({ pageErrors: [], warnings: [] })
     } finally {
       releaseHistory()
-      if (held) await heldRequestFinished
-      await page.unroute('**/api/session.history')
     }
   }, 180_000)
 })

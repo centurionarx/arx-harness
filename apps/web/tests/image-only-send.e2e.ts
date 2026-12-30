@@ -72,7 +72,15 @@ describe.skipIf(MODE === 'record')('web e2e: an image-only send', () => {
     await expect.poll(() => pending.count(), { timeout: 10_000 }).toBe(1)
 
     // The first attempt never reaches the Host: the image stays and can be sent again.
-    await page.route(url => url.pathname === '/api/session.prompt', route => route.abort(), { times: 1 })
+    let refused = false
+    await page.route(url => url.pathname === '/api/session.prompt', async (route) => {
+      if (refused) {
+        await route.continue()
+        return
+      }
+      refused = true
+      await route.abort()
+    })
     await input.press('Enter')
     await page.getByRole('alert').first().waitFor({ timeout: 10_000 })
     await expect.poll(() => send.isEnabled(), { timeout: 10_000 }).toBe(true)

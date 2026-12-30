@@ -252,9 +252,19 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
     let firstClaimed = false
     let emptyDelivered = false
     let trailingRequested = false
+    let catalogReleased = false
     let releaseCatalog = (): void => {}
-    const catalogHeld = new Promise<void>((resolve) => { releaseCatalog = resolve })
+    const catalogHeld = new Promise<void>((resolve) => {
+      releaseCatalog = () => {
+        catalogReleased = true
+        resolve()
+      }
+    })
     await page.route(pattern, async (route) => {
+      if (catalogReleased) {
+        await route.continue()
+        return
+      }
       if (firstClaimed) {
         const response = await route.fetch()
         trailingRequested = true
@@ -295,7 +305,6 @@ describe('web e2e: persisted subagent conversation and human continuation', () =
       await tree.press('Escape')
     } finally {
       releaseCatalog()
-      await page.unroute(pattern)
     }
   })
 
