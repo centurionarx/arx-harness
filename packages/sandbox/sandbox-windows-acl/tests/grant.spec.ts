@@ -61,7 +61,10 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
   })
 
   it('a folder that only inherits Modify is refused, and the command in the error makes a confined command work there', async () => {
-    const parent = scratch()
+    // mkdtemp gives the scratch directory explicit Administrators and SYSTEM
+    // entries; a plain child only inherits them, so /inheritance:r drops them.
+    const parent = join(scratch(), 'parent')
+    mkdirSync(parent)
     const setup = spawnSync('icacls', [parent, '/inheritance:r', '/grant:r', `${process.env.USERDOMAIN}\\${userInfo().username}:(OI)(CI)M`], { encoding: 'utf8' })
     expect(setup.status, `icacls: ${setup.stdout}\n${setup.stderr}`).toBe(0)
     const workspace = join(parent, 'work space')
