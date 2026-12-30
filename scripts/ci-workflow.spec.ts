@@ -564,10 +564,10 @@ describe('Issue lifecycle workflow', () => {
 describe('npm release workflows', () => {
   it('keeps publication dispatch-only and pack in the PR workflow', () => {
     // pack stays in the PR/master release workflows so a PR proves the set packs.
-    for (const file of ['release.yml', 'release-vendor.yml']) {
+    for (const [file, jobs] of Object.entries({ 'release.yml': ['pack', 'windows-install'], 'release-vendor.yml': ['pack'] })) {
       const workflow = loadWorkflow(`.github/workflows/${file}`)
       if (!isRecord(workflow.jobs)) throw new TypeError(`${file} must define jobs`)
-      expect(Object.keys(workflow.jobs).sort()).toEqual(['pack'])
+      expect(Object.keys(workflow.jobs).sort()).toEqual(jobs)
     }
 
     // publication is workflow_dispatch-only (never a PR check) and keeps the
