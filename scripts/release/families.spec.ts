@@ -162,8 +162,8 @@ describe('release families', () => {
       member('packages/a/right', '@arx-ai/arx-right', { peerDependencies: { '@arx-ai/arx-left': 'workspace:^' } }),
     ]
 
-    // Sibling packages declare each other as peers, and npm treats an unmet peer
-    // as a warning, so this pair has to publish rather than fail the release.
+    // Sibling packages legitimately declare each other as peers, so this pair has
+    // to publish rather than fail the release.
     const plan = arx.publishOrder(members)
     expect(plan.order.map(entry => entry.name)).toEqual([
       '@arx-ai/arx-right',

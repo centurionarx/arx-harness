@@ -9,14 +9,18 @@
 
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { pnpmInvocation } from '../pnpm-invocation.ts'
 import { releaseFamily, tarballName, type ReleaseFamily, type ReleaseMember } from './families.ts'
 import { isEntry, run } from './process.ts'
-import { PUBLISH_ORDER_FILE, tarballFiles } from './tarball.ts'
+import { PUBLISH_ORDER_FILE, packedManifest, requiredArxPeers, tarballFiles } from './tarball.ts'
 
 /** Where pack output lands when `--out` is omitted. */
 const DEFAULT_OUTPUT = 'dist/npm'
+
+/** pnpm hook file that rewrites peers between arx packages as each manifest is packed. */
+const PACK_HOOKS = fileURLToPath(new URL('pack-manifest.mjs', import.meta.url))
 
 /**
  * Pack one member and check what its tarball carries.
@@ -26,13 +30,17 @@ const DEFAULT_OUTPUT = 'dist/npm'
  * @returns The tarball filename.
  */
 function packMember(family: ReleaseFamily, member: ReleaseMember, destination: string): string {
-  const pack = pnpmInvocation(['--dir', member.directory, 'pack', '--pack-destination', destination])
+  const pack = pnpmInvocation(['--dir', member.directory, 'pack', '--pack-destination', destination, `--config.pnpmfile=${PACK_HOOKS}`])
   run(pack.command, pack.args)
 
   const filename = tarballName(member)
   const tarball = join(destination, filename)
   if (!existsSync(tarball)) throw new Error(`${member.name} produced no tarball at ${tarball}`)
   family.validatePayload(member, tarballFiles(tarball))
+  const peers = requiredArxPeers(packedManifest(tarball))
+  if (peers.length > 0) {
+    throw new Error(`${member.name} packed required peer dependencies on arx packages, which npm cannot install in bounded time: ${peers.join(', ')}`)
+  }
   return filename
 }
 
