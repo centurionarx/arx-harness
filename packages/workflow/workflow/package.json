@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-workflow",
   "description": "Workflow capability seam: ctx.workflowEngine service, run vocabulary, and workflow/* events",
-  "version": "1.0.186",
+  "version": "1.0.187",
   "publishConfig": {
     "access": "public"
   },
