@@ -1,7 +1,7 @@
 {
   "name": "@arx-ai/arx-tool-web",
   "description": "Model-facing web tools (web_search, web_fetch) over the arx Harness web capability seam (ctx.web)",
-  "version": "1.0.185",
+  "version": "1.0.187",
   "publishConfig": {
     "access": "public"
   },
@@ -42,7 +42,7 @@
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.67",
     "@arx-ai/schemastery": "workspace:^",
-    "turndown": "^7.2.4"
+    "turndown": "^7.2.5"
   },
   "devDependencies": {
     "@arx-ai/arx-agent": "workspace:^",

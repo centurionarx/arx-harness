@@ -343,7 +343,7 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
 
 /** A marker prompt printed right after the echo with no line break, which only the marker proof accepts. */
 const GLUED_MARKER_PROMPT = " ' }\x1b]133;D;0\x07arx> "
-/** The real prompt on a host that denies `[Console]::`: no marker, on its own CR LF row. */
+/** The controlled prompt from a terminal that drops the marker, on its own CR LF row. */
 const MARKERLESS_LINE_PROMPT = " ' }\r\narx> "
 
 /**
@@ -583,5 +583,18 @@ describe.skipIf(!hasPwsh)('terminal-bash pwsh real shell', () => {
     const result = await sent.done
     expect(result.viewport).toContain('€€ encoding-ok')
     await ctx.terminals.kill(agent, created.sessionId)
+  }, 30_000)
+
+  it('disables history saving when PSReadLine has no -PredictionSource', () => {
+    // Stands in for the PSReadLine 2.0.0 that ships with Windows PowerShell 5.1.
+    const oldModule = 'New-Module PSReadLine { function Set-PSReadLineOption { [CmdletBinding()] param([string]$HistorySaveStyle) '
+      + '"style=$HistorySaveStyle" } } | Import-Module; '
+    const result = spawnSync(
+      resolvePwshPath(),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', oldModule + PWSH_READLINE_SETUP + "'done'"],
+      { encoding: 'utf8' },
+    )
+    expect(result.stderr).toBe('')
+    expect(result.stdout.trim().split(/\r?\n/)).toEqual(['style=SaveNothing', 'done'])
   }, 30_000)
 })
