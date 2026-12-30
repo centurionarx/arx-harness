@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path'
 
 import { allocNullPtrSlot, allocOverlapped, allocPtrSlot, decodePtr, decodeUint8At, decodeUint16At, decodeUint32At, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32 } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
+import { Win32Error } from './errors.ts'
 import * as abi from './win32-abi.ts'
 
 /**
@@ -172,19 +173,23 @@ export function buildLowLabelSacl(): Buffer {
  * includes. The command is for a Command Prompt: PowerShell would expand
  * `$` in a double-quoted path. A path that contains `%NAME%` of a defined
  * variable still needs editing. The text is one line because the runner's callers keep
- * only the matched stderr line, and ends with the command so it can be copied.
+ * only the matched stderr line. It starts with the cause, because the Client
+ * shows only the start of a failed command's error until the user expands it,
+ * and ends with the command so it can be copied.
  * @param folder - the directory whose rights the user must change.
- * @returns the error detail, addressed to the reader of a failed command.
+ * @param summary - the failed call, path, and Win32 code.
+ * @returns the error message, addressed to the reader of a failed command.
  */
-function accessDeniedAdvice(folder: string): string {
+function accessDeniedAdvice(folder: string, summary: string): string {
   const { username } = userInfo()
   const domain = process.env.USERDOMAIN
   const account = domain === undefined ? username : `${domain}\\${username}`
   // A closing \" would escape the quote, so a drive root is spelled `D:\.`.
   const quotable = folder.endsWith('\\') ? `${folder}.` : folder
-  return `Windows denied the change that lets sandboxed commands write there. The account ${account} needs Full control of "${folder}" `
-    + '(the rights WRITE_DAC and WRITE_OWNER); Modify access is not enough, even for the owner of the folder. '
-    + 'If it already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
+  return `Modify access is not enough: to run sandboxed commands here, the account ${account} needs Full control of "${folder}", `
+    + 'which adds the rights WRITE_DAC and WRITE_OWNER. Being the owner of the folder is not enough either. '
+    + `Windows refused the change (${summary}). `
+    + 'If the account already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
     + `opened as administrator if Windows denies it otherwise: icacls "${quotable}" /grant "${account}:(OI)(CI)F"`
 }
 
@@ -249,9 +254,10 @@ function mergeAndApply(
   const freedNew = api.localFree(newAcl)
   if (applyResult !== abi.ERROR_SUCCESS) {
     const target = `${label}(${path})${labelSacl === null ? '' : ' DACL and Low label'}`
-    throwWin32(api, 'SetNamedSecurityInfoW', applyResult, adviceFolder !== null && applyResult === abi.ERROR_ACCESS_DENIED
-      ? `${target}: ${accessDeniedAdvice(adviceFolder)}`
-      : target)
+    if (adviceFolder !== null && applyResult === abi.ERROR_ACCESS_DENIED) {
+      throw new Win32Error('SetNamedSecurityInfoW', applyResult, target, summary => accessDeniedAdvice(adviceFolder, summary))
+    }
+    throwWin32(api, 'SetNamedSecurityInfoW', applyResult, target)
   }
   if (freedDescriptor !== null && !isNullPtr(freedDescriptor)) throwLastError(api, 'LocalFree', `${label}(${path}) descriptor`)
   if (!isNullPtr(freedNew)) throwLastError(api, 'LocalFree', `${label}(${path}) new ACL`)

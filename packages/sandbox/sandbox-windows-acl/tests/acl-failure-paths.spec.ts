@@ -277,14 +277,14 @@ describe('mergeAndApply failure paths', () => {
       throw new Error('grantWrite did not throw')
     }
 
-    it('explains the missing rights and ends with the command that grants them', () => {
+    it('starts with the missing rights and ends with the command that grants them', () => {
       vi.stubEnv('USERDOMAIN', 'CORP')
       const account = `CORP\\${userInfo().username}`
       expect(denied('C:\\my work')).toBe(
-        'SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\\my work) DACL and Low label: '
-        + `Windows denied the change that lets sandboxed commands write there. The account ${account} needs Full control of "C:\\my work" `
-        + '(the rights WRITE_DAC and WRITE_OWNER); Modify access is not enough, even for the owner of the folder. '
-        + 'If it already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
+        `Modify access is not enough: to run sandboxed commands here, the account ${account} needs Full control of "C:\\my work", `
+        + 'which adds the rights WRITE_DAC and WRITE_OWNER. Being the owner of the folder is not enough either. '
+        + 'Windows refused the change (SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\\my work) DACL and Low label). '
+        + 'If the account already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
         + `opened as administrator if Windows denies it otherwise: icacls "C:\\my work" /grant "${account}:(OI)(CI)F"`,
       )
     })

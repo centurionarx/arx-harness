@@ -8,11 +8,11 @@ A `workspace-write` grant sets the capability ACE and the Low label on the works
 
 ## Decision
 
-When Windows denies the apply step of a grant, `grantWrite` in [acl.ts](../../../../packages/sandbox/sandbox-windows-acl/src/acl.ts) explains the missing rights and ends the error with `icacls "<folder>" /grant "<account>:(OI)(CI)F"`.
+When Windows denies the apply step of a grant, `grantWrite` in [acl.ts](../../../../packages/sandbox/sandbox-windows-acl/src/acl.ts) starts the error with the missing rights and ends it with `icacls "<folder>" /grant "<account>:(OI)(CI)F"`.
 
 - The folder is the workspace itself. For a private temp directory it is the parent, because the provider removes the random directory after the failure. The parent is never suggested when it is a drive root.
 - The rights are inheritable, because the grant changes the label of existing files and subfolders too.
-- The text stays on one line, because the shell providers keep only the matched line when the standalone runner reports the error, and the command comes last.
+- The text stays on one line, because the shell providers keep only the matched line when the standalone runner reports the error, and the command comes last. The cause comes first, because the conversation shows only the start of the error until the user expands it; the failed Win32 call follows it.
 - Only access-denied errors carry the command. The grant still fails closed, and the capability mask, the label, and the token are unchanged.
 - The error is English only. It is a tool result, and the Client shows tool results without translation.
 
