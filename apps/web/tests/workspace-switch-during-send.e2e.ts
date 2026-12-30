@@ -70,6 +70,8 @@ describe.skipIf(MODE === 'record')('web e2e: switching workspace during a send',
     }
     /** Open a workspace's blank session from the sidebar, which moves no draft. */
     const openBlank = async (name: string): Promise<void> => {
+      // The row of the open session, inserted late at startup, moves the rows below it away from the pointer.
+      await page.locator('[role="treeitem"][aria-selected="true"]').waitFor({ timeout: 10_000 })
       await page.getByRole('treeitem').filter({ hasText: name }).first().hover()
       await page.getByRole('button', { name: `New session in ${name}` }).click()
       await expect.poll(openWorkspace, { timeout: 10_000 }).toBe(name)
