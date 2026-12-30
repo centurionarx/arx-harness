@@ -83,7 +83,6 @@ describe.skipIf(MODE === 'record')('web e2e: switching workspace during a send',
     await expect.poll(() => images.count(), { timeout: 10_000 }).toBe(1)
 
     const promptHeld = Promise.withResolvers<undefined>(), promptFails = Promise.withResolvers<undefined>()
-    // This route has no use limit: when a page's last limited route is used up, Chromium lets every held request go.
     await page.route(url => url.pathname === '/api/session.prompt', async (route) => {
       promptHeld.resolve(undefined)
       await promptFails.promise

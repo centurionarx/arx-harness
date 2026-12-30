@@ -66,6 +66,7 @@ describe('web e2e: settings modal and General preferences', () => {
     const openDocument = dialog.getByRole('button', { name: 'Open configuration file' })
     await openDocument.waitFor({ timeout: 10_000 })
     let openRequests = 0
+    // Stubbed for the rest of the page's life: the Host would open the file in a desktop application.
     await page.route('**/api/settings.openDocument', async (route) => {
       const envelope = route.request().postDataJSON() as {
         rpcId: string
