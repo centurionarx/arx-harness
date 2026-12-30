@@ -8,11 +8,12 @@
  * real-FFI round-trip lives in acl.spec.ts (win32 only).
  */
 
-import { tmpdir } from 'node:os'
-import { describe, expect, it, vi } from 'vitest'
+import { tmpdir, userInfo } from 'node:os'
+import { join, parse } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import koffi from 'koffi'
 
-import { buildLowLabelSacl, grantWrite, revokeWrite, withPathLock } from '../src/acl.ts'
+import { buildLowLabelSacl, grantWrite, revokeWrite, tempAdviceFolder, withPathLock } from '../src/acl.ts'
 import { allocBytes, ptrAddress } from '../src/ffi.ts'
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import { Win32Error } from '../src/errors.ts'
@@ -260,11 +261,60 @@ describe('mergeAndApply failure paths', () => {
     }
     expect(caught).toBeInstanceOf(Win32Error)
     expect((caught as Win32Error).api).toBe('SetNamedSecurityInfoW')
-    expect((caught as Win32Error).message).toContain('requires WRITE_DAC and WRITE_OWNER')
     expect(localFree).toHaveBeenCalledWith(9n)
   })
 
-  it('a failed revoke apply names only the DACL edit (no label, so no WRITE_OWNER hint)', () => {
+  describe('an access-denied grant', () => {
+    afterEach(() => { vi.unstubAllEnvs() })
+
+    const denied = (path: string, adviceFolder?: string, win32Code = 5): string => {
+      const api = aclApi({ setNamedSecurityInfoW: vi.fn(() => win32Code) })
+      try {
+        grantWrite(api, path, craftSid(1, 0), adviceFolder)
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('grantWrite did not throw')
+    }
+
+    it('starts with the missing rights and ends with the command that grants them', () => {
+      vi.stubEnv('USERDOMAIN', 'CORP')
+      const account = `CORP\\${userInfo().username}`
+      expect(denied('C:\\my work')).toBe(
+        `Modify access is not enough: to run sandboxed commands here, the account ${account} needs Full control of "C:\\my work", `
+        + 'which adds the rights WRITE_DAC and WRITE_OWNER. Being the owner of the folder is not enough either. '
+        + 'Windows refused the change (SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\\my work) DACL and Low label). '
+        + 'If the account already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
+        + `opened as administrator if Windows denies it otherwise: icacls "C:\\my work" /grant "${account}:(OI)(CI)F"`,
+      )
+    })
+
+    it('names the account without a domain when Windows supplies none', () => {
+      vi.stubEnv('USERDOMAIN', undefined)
+      expect(denied('C:\\granted')).toContain(`/grant "${userInfo().username}:(OI)(CI)F"`)
+    })
+
+    it('keeps the closing quote of a drive root', () => {
+      expect(denied('D:\\')).toContain('icacls "D:\\." /grant')
+    })
+
+    it('names the folder that the caller asks the user to change', () => {
+      expect(denied('C:\\Temp\\arx-abc123', 'C:\\Temp')).toContain('icacls "C:\\Temp" /grant')
+    })
+
+    it('suggests the parent of a private temp directory, but never a root', () => {
+      const root = parse(tmpdir()).root
+      const temp = join(root, 'temp', 'arx-abc123')
+      expect(tempAdviceFolder(temp)).toBe(join(root, 'temp'))
+      expect(tempAdviceFolder(join(root, 'temp'))).toBe(join(root, 'temp'))
+    })
+
+    it('gives no command for another error', () => {
+      expect(denied('C:\\granted', undefined, 1307)).toBe('SetNamedSecurityInfoW failed (Win32 1307): grantWrite(C:\\granted) DACL and Low label')
+    })
+  })
+
+  it('a failed revoke apply names only the DACL edit (no label and no command to run)', () => {
     const sid = craftSid(1, 0)
     const api = aclApi({
       getNamedSecurityInfoW: readsSecurity(ptrAddress(craftAclWithGrant(sid, true)), 0n, 6n),
@@ -278,7 +328,7 @@ describe('mergeAndApply failure paths', () => {
     }
     expect(caught).toBeInstanceOf(Win32Error)
     expect((caught as Win32Error).api).toBe('SetNamedSecurityInfoW')
-    expect((caught as Win32Error).message).not.toContain('WRITE_OWNER')
+    expect((caught as Win32Error).message).not.toContain('icacls')
   })
 
   it('reports a failed descriptor LocalFree after a successful apply', () => {

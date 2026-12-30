@@ -47,7 +47,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { grantWrite, revokeWrite } from './acl.ts'
+import { grantWrite, revokeWrite, tempAdviceFolder } from './acl.ts'
 import { Win32Error } from './errors.ts'
 import { allocCopy, allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32 } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
@@ -271,7 +271,7 @@ export class AclSandbox {
             // apply (a LocalFree failure), and the fail-closed catch must still
             // revoke that path (revoking an ungranted path is a no-op merge).
             this.grantedPaths.push({ path: tempDir, sidPtr: this.tempWriteSidPtr })
-            grantWrite(api, tempDir, this.tempWriteSidPtr)
+            grantWrite(api, tempDir, this.tempWriteSidPtr, tempAdviceFolder(tempDir))
           }
         }
       }
