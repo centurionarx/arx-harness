@@ -11,9 +11,7 @@
  * @module @arx-ai/arx-sandbox-windows-acl/grant
  */
 
-import { dirname } from 'node:path'
-
-import { grantWrite, revokeWrite } from './acl.ts'
+import { grantWrite, revokeWrite, tempAdviceFolder } from './acl.ts'
 import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 
@@ -68,7 +66,7 @@ export class AclWriteGrant {
    * revoke it, and revoking an ungranted path is a no-op merge. Callers
    * treat a throw as a failed materialization and dispose the instance to
    * revoke the paths granted so far. An access-denied error names the folder
-   * to change: a standing path itself, or the parent of a revocable one.
+   * to change: a standing path itself, or {@link tempAdviceFolder} of a revocable one.
    * @param path - the directory whose DACL gains the grant.
    * @param standing - the ACE outlives this grant (the workspace reuse
    *   cache; dispose() skips revoking it). Default false (revoked on
@@ -76,7 +74,7 @@ export class AclWriteGrant {
    */
   add(path: string, standing = false): void {
     ;(standing ? this.standingPaths : this.revocablePaths).push(path)
-    grantWrite(this.api, path, this.sidPtr, standing ? path : dirname(path))
+    grantWrite(this.api, path, this.sidPtr, standing ? path : tempAdviceFolder(path))
   }
 
   /** Every directory currently carrying the grant, in grant order. */

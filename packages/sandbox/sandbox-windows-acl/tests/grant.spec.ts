@@ -8,12 +8,12 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AclWriteGrant, Win32Error } from '../src/index.ts'
+import { AclSandbox, AclWriteGrant, Win32Error } from '../src/index.ts'
 
 const isWin32 = process.platform === 'win32'
 
@@ -60,7 +60,7 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
     expect(icaclsText(standingDir)).toContain('S-1-4-9000-77')
   })
 
-  it('a folder that only inherits Modify is refused, and the command in the error makes both grant lifecycles work', () => {
+  it('a folder that only inherits Modify is refused, and the command in the error makes a confined command work there', async () => {
     const parent = scratch()
     const setup = spawnSync('icacls', [parent, '/inheritance:r', '/grant:r', `${process.env.USERDOMAIN}\\${userInfo().username}:(OI)(CI)M`], { encoding: 'utf8' })
     expect(setup.status, `icacls: ${setup.stdout}\n${setup.stderr}`).toBe(0)
@@ -96,6 +96,17 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
     grant.add(temp)
     grant.dispose()
     expect(icaclsText(temp)).not.toContain('S-1-4-9000-80')
+
+    const sandbox = new AclSandbox({ writableDirs: [workspace], tempDir: temp, writeSid: 'S-1-4-9000-80', tempWriteSid: 'S-1-4-9000-81', mode: 'workspace-write' })
+    await sandbox.init()
+    try {
+      const child = sandbox.spawn({ command: process.execPath, args: ['-e', "require('fs').writeFileSync('existing.txt', 'changed')"], cwd: workspace })
+      const { exitCode, stderr } = await child.wait()
+      expect(exitCode, stderr.toString()).toBe(0)
+    } finally {
+      sandbox.dispose()
+    }
+    expect(readFileSync(join(workspace, 'existing.txt'), 'utf8')).toBe('changed')
   })
 
   it('two grants with different SIDs coexist and revoke independently', () => {

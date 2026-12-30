@@ -10,7 +10,7 @@ A `workspace-write` grant sets the capability ACE and the Low label on the works
 
 When Windows denies the apply step of a grant, `grantWrite` in [acl.ts](../../../../packages/sandbox/sandbox-windows-acl/src/acl.ts) explains the missing rights and ends the error with `icacls "<folder>" /grant "<account>:(OI)(CI)F"`.
 
-- The folder is the workspace itself. For a private temp directory it is the parent, because the provider removes the random directory after the failure.
+- The folder is the workspace itself. For a private temp directory it is the parent, because the provider removes the random directory after the failure. A drive root is never suggested.
 - The rights are inheritable, because the grant changes the label of existing files and subfolders too.
 - The text stays on one line, because the shell providers keep only the matched line when the standalone runner reports the error, and the command comes last.
 - Only access-denied errors carry the command. The grant still fails closed, and the capability mask, the label, and the token are unchanged.
@@ -22,12 +22,12 @@ When Windows denies the apply step of a grant, `grantWrite` in [acl.ts](../../..
 
 **Let the sandbox give the account WRITE_OWNER itself.** The owner of a folder may always change its DACL, so this would work without an administrator when the account owns the folder. It is a lasting change to the user's own rights that nobody asked for, and it cannot work when another account owns the folder. It needs a separate decision with the user's consent.
 
-**Suggest only WRITE_DAC and WRITE_OWNER instead of Full control.** This is enough only when the account already has Modify access. Full control covers every denied case, and it is the setting that was observed to work.
+**Suggest only WRITE_DAC and WRITE_OWNER instead of Full control.** This is enough only when the account already has Modify access. Full control also covers an account with less access, and it is the setting that was observed to work.
 
 ## Consequences
 
-The user must run the command once per folder tree, and as administrator when another account owns the folder. Full control applies to every unconfined process of the account; the confined command still depends on the capability ACE, whose mask excludes WRITE_DAC and WRITE_OWNER.
+The user must run the command once per folder tree, and as administrator when another account owns the folder. The command does not help when something other than missing rights causes the refusal, such as a deny entry, and the error says so. Full control applies to every unconfined process of the account; the confined command still depends on the capability ACE, whose mask excludes WRITE_DAC and WRITE_OWNER.
 
 ## Testing
 
-`acl-failure-paths.spec.ts` pins the complete text on every platform. A native Windows case in `grant.spec.ts` creates a folder that only inherits Modify, requires the refusal, runs the command exactly as printed, and repeats the grant for a workspace and for a temp directory. No runnable-example snapshot covers it, because the replayed scenarios must run on Linux and macOS, where this backend does not exist.
+`acl-failure-paths.spec.ts` pins the complete text on every platform. A native Windows case in `grant.spec.ts` creates a folder that only inherits Modify, requires the refusal, runs the command exactly as printed, repeats the grant for a workspace and for a temp directory, and runs a confined command that changes an existing file. No runnable-example snapshot covers it, because the replayed scenarios must run on Linux and macOS, where this backend does not exist.

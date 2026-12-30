@@ -9,10 +9,11 @@
  */
 
 import { tmpdir, userInfo } from 'node:os'
+import { join, parse } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import koffi from 'koffi'
 
-import { buildLowLabelSacl, grantWrite, revokeWrite, withPathLock } from '../src/acl.ts'
+import { buildLowLabelSacl, grantWrite, revokeWrite, tempAdviceFolder, withPathLock } from '../src/acl.ts'
 import { allocBytes, ptrAddress } from '../src/ffi.ts'
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
 import { Win32Error } from '../src/errors.ts'
@@ -283,7 +284,7 @@ describe('mergeAndApply failure paths', () => {
         'SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\\my work) DACL and Low label: '
         + `Windows denied the change that lets sandboxed commands write there. The account ${account} needs Full control of "C:\\my work" `
         + '(the rights WRITE_DAC and WRITE_OWNER); Modify access is not enough, even for the owner of the folder. '
-        + 'Either work in a folder where the account already has Full control, or have the user run this command once at a Command Prompt, '
+        + 'If it already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
         + `opened as administrator if Windows denies it otherwise: icacls "C:\\my work" /grant "${account}:(OI)(CI)F"`,
       )
     })
@@ -299,6 +300,13 @@ describe('mergeAndApply failure paths', () => {
 
     it('names the folder that the caller asks the user to change', () => {
       expect(denied('C:\\Temp\\arx-abc123', 'C:\\Temp')).toContain('icacls "C:\\Temp" /grant')
+    })
+
+    it('suggests the parent of a private temp directory, but never a root', () => {
+      const root = parse(tmpdir()).root
+      const temp = join(root, 'temp', 'arx-abc123')
+      expect(tempAdviceFolder(temp)).toBe(join(root, 'temp'))
+      expect(tempAdviceFolder(join(root, 'temp'))).toBe(join(root, 'temp'))
     })
 
     it('gives no command for another error', () => {

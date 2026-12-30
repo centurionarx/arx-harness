@@ -169,8 +169,9 @@ export function buildLowLabelSacl(): Buffer {
 /**
  * Explain an access-denied grant and give the command that fixes it. Setting
  * the label needs WRITE_OWNER, which neither Modify access nor ownership
- * includes. The command is valid at a Command Prompt, where a double-quoted
- * path stays literal. The text is one line because the runner's callers keep
+ * includes. The command is for a Command Prompt: PowerShell would expand
+ * `$` in a double-quoted path. A path that contains `%NAME%` of a defined
+ * variable still needs editing. The text is one line because the runner's callers keep
  * only the matched stderr line, and ends with the command so it can be copied.
  * @param folder - the directory whose rights the user must change.
  * @returns the error detail, addressed to the reader of a failed command.
@@ -183,8 +184,21 @@ function accessDeniedAdvice(folder: string): string {
   const quotable = folder.endsWith('\\') ? `${folder}.` : folder
   return `Windows denied the change that lets sandboxed commands write there. The account ${account} needs Full control of "${folder}" `
     + '(the rights WRITE_DAC and WRITE_OWNER); Modify access is not enough, even for the owner of the folder. '
-    + 'Either work in a folder where the account already has Full control, or have the user run this command once at a Command Prompt, '
+    + 'If it already has Full control, something else blocks the change, such as a deny entry. Otherwise use a folder where it has Full control, or have the user run this command once at a Command Prompt, '
     + `opened as administrator if Windows denies it otherwise: icacls "${quotable}" /grant "${account}:(OI)(CI)F"`
+}
+
+/**
+ * The directory that the access-denied error of a private temp grant names:
+ * its parent, because the owner removes the directory itself after the
+ * failure. A drive root is never suggested, because the rights would then
+ * reach the whole drive.
+ * @param tempDir - the private temp directory whose grant may be refused.
+ * @returns the parent directory, or `tempDir` when the parent is a root.
+ */
+export function tempAdviceFolder(tempDir: string): string {
+  const parent = dirname(tempDir)
+  return dirname(parent) === parent ? tempDir : parent
 }
 
 /**
@@ -324,7 +338,7 @@ function hasLowLabel(labelAcl: NativePtr): boolean {
  * @param path - the directory whose DACL gains the grant (the workspace or temp root).
  * @param sidPtr - the capability SID the ACE names.
  * @param adviceFolder - the directory an access-denied error tells the user to change; a
- *   private temp directory passes its parent, because the directory itself is removed after the failure.
+ *   private temp directory passes {@link tempAdviceFolder}.
  */
 export function grantWrite(api: Win32Bindings, path: string, sidPtr: NativePtr, adviceFolder: string = path): void {
   withPathLock(api, path, () => {
