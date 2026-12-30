@@ -8,21 +8,28 @@ import { CONTROLLED_PROMPT } from './sanitize.ts'
 
 /**
  * The pwsh prompt function that emits the shared OSC `133;D;` + BEL marker
- * before every prompt, mirroring bash's PROMPT_COMMAND. `[char]27`/`[char]7`
+ * before every prompt, mirroring bash's PROMPT_COMMAND. The marker is part of
+ * the returned text because ConstrainedLanguage, the mode of the Windows
+ * read-only sandbox, refuses `[Console]::Write`, and PowerShell replaces the
+ * prompt of a function that throws with `PS>`. `[char]27`/`[char]7`
  * build the control bytes at runtime because raw ESC characters in submitted
  * input are unreliable under PSReadLine.
  */
 export const PWSH_PROMPT_SETUP =
-  "function prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); '" + CONTROLLED_PROMPT + "' }"
+  "function prompt { [char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7 + '" + CONTROLLED_PROMPT + "' }"
 
 /**
  * PSReadLine settings the bootstrap applies before any command: inline
  * prediction renders text from earlier sessions' history into the echo, and
  * saved history would write the model's commands into the user's own
  * history file. Guarded so a host without the module runs the same line.
+ * The options are set separately, history first, because the PSReadLine 2.0.0
+ * of Windows PowerShell 5.1 has no `-PredictionSource` and an unknown
+ * parameter makes the whole call fail. The empty `catch` swallows only that
+ * error: such a version has no inline prediction to turn off.
  */
 export const PWSH_READLINE_SETUP =
-  'if (Get-Module PSReadLine) { Set-PSReadLineOption -PredictionSource None -HistorySaveStyle SaveNothing }; '
+  'if (Get-Module PSReadLine) { Set-PSReadLineOption -HistorySaveStyle SaveNothing; try { Set-PSReadLineOption -PredictionSource None } catch { } }; '
 
 /** The setup source that precedes the quoted prompt literal, ending at its opening quote. */
 export const PROMPT_LITERAL_LEAD = PWSH_PROMPT_SETUP.slice(0, PWSH_PROMPT_SETUP.indexOf(`'${CONTROLLED_PROMPT}'`) + 1)

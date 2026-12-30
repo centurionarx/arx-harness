@@ -94,9 +94,9 @@ function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect)
  * falls relative to the echo.
  * Without a marker, the prompt must be the whole last line and the text
  * before it, with line breaks removed, must not end with the setup source
- * that leads into the prompt literal. That proof serves a host that prints
- * the prompt without the marker, as the Windows read-only sandbox may when
- * it denies `[Console]::`; no real pwsh host of that kind is measured.
+ * that leads into the prompt literal. That proof serves a terminal that
+ * drops the marker; the prompt function returns both as one string, and no
+ * real pwsh host is measured to print the prompt without the marker.
  * The caller passes the last {@link STARTUP_READ_LINES} retained lines, which
  * hold the end of the echoed source and the prompt line; one send's viewport
  * can begin inside that source.
