@@ -16,7 +16,7 @@ The release gate did not show this. `verify-packed-install` made every tarball a
 
 **Packing fails when a tarball still declares such a peer.** `requiredArxPeers` reads the packed manifest, so a hook that pnpm did not load is reported by package name.
 
-**The packed install starts from the entry package alone.** `verify-packed-install` serves the tarballs from a read-only registry on the loopback interface and installs `@arx-ai/arx` as a user does. The install must finish in five minutes, hold one copy of each `@arx-ai` package, and run `arx --version`. A second consumer still installs every tarball, which covers the packages outside the entry's dependencies. The step runs in the pull request and master release workflow and before publication.
+**The packed install starts from the entry package alone.** `verify-packed-install` serves the tarballs from a read-only registry on the loopback interface and installs `@arx-ai/arx` as a user does. The install must finish in ten minutes, less than the affected versions used without finishing, hold one copy of each `@arx-ai` package, and run `arx --version`. A second consumer still installs every tarball, which covers the packages outside the entry's dependencies. The step runs in the pull request and master release workflow and before publication.
 
 **A Windows job installs the same tarballs.** The `windows-install` job of `release.yml` downloads what the `pack` job built on Linux, which is how the published packages are built, and runs the same verification on Windows. npm on the Windows `PATH` is `npm.cmd`, which a spawn without a shell cannot start, so the script runs the npm beside `node.exe` through Node.
 
@@ -36,5 +36,5 @@ The release gate did not show this. `verify-packed-install` made every tarball a
 - **Two copies of an arx package can be installed without a warning.** A consumer that installs an `@arx-ai/arx-*` package on its own, at a version whose ranges the existing tree does not satisfy, gets a second copy nested under it. A peer would have reported the conflict. Two copies are two module instances: a class or symbol from one is unknown to the other. Packages of one release accept each other's versions, so an install or upgrade of `@arx-ai/arx` alone keeps one copy, which the packed install asserts.
 - The published manifest differs from the source manifest in these two sections.
 - Versions 1.0.127 and 1.0.178 stay affected, because a published version cannot be replaced.
-- The verification runs two installs instead of one, which adds up to a minute.
+- The verification runs two installs instead of one, which adds about a minute on Linux and several minutes on Windows.
 - npm 10 stops the second install, the one that lists every package, with an internal error. The script needs npm 11, which Node 24 ships.

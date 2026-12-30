@@ -128,5 +128,9 @@ jobs:
           name: arx-npm-tarballs
           path: dist
 
+      # The default temporary directory is on the slower system drive.
       - name: Verify packed install
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: pnpm run release:verify-packed-install --family arx --from dist/npm --from dist/npm-vendor --from dist/npm-landlock

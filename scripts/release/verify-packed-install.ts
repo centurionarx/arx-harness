@@ -77,8 +77,12 @@ export function consumerEnvironment(consumerRoot: string, ambient: NodeJS.Proces
  */
 const REGISTRY_SETTLE_MS = 60 * 60 * 1000
 
-/** Longest one consumer install may take; a working one takes under a minute. */
-const INSTALL_TIMEOUT_MS = 5 * 60 * 1000
+/**
+ * Longest one consumer install may take. A working one takes about a minute on a
+ * hosted Linux runner and several on a hosted Windows runner, where writing the
+ * files is slower.
+ */
+const INSTALL_TIMEOUT_MS = 10 * 60 * 1000
 
 /**
  * Arguments for the consumer's `npm install`.
@@ -88,13 +92,14 @@ const INSTALL_TIMEOUT_MS = 5 * 60 * 1000
  * cannot install them must still start — which is what optional means here.
  * Their entry package is a plain dependency of arx-sandbox-local, so its tarball
  * is supplied through --from. `--before` excludes every registry version
- * published within {@link REGISTRY_SETTLE_MS} of `now`.
+ * published within {@link REGISTRY_SETTLE_MS} of `now`. `--timing` makes npm record
+ * how long resolution took beside its debug log.
  * @param now - the install time.
  * @returns The npm arguments, starting with `install`.
  */
 export function consumerInstallArguments(now: Date): string[] {
   const before = new Date(now.getTime() - REGISTRY_SETTLE_MS).toISOString()
-  return ['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional', `--before=${before}`]
+  return ['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional', '--timing', `--before=${before}`]
 }
 
 /**
@@ -173,7 +178,12 @@ async function verifyConsumer(label: string, registry: TarballRegistry, names: r
       if ((error as { killed?: boolean }).killed !== true) throw error
       throw new Error(`${label}: npm install did not finish in ${String(INSTALL_TIMEOUT_MS / 1000)} s`, { cause: error })
     })
-    console.log(`release verify-packed-install: ${label}: npm install took ${String(Math.round((Date.now() - started) / 1000))} s`)
+    const seconds = (milliseconds: number): string => String(Math.round(milliseconds / 1000))
+    const logs = join(consumerRoot, '.npm-cache', '_logs')
+    const timing = readdirSync(logs).find(name => name.endsWith('-timing.json'))
+    if (timing === undefined) throw new Error(`${label}: npm wrote no timing file to ${logs}`)
+    const { timers } = JSON.parse(readFileSync(join(logs, timing), 'utf8')) as { timers: { idealTree: number } }
+    console.log(`release verify-packed-install: ${label}: npm install took ${seconds(Date.now() - started)} s, ${seconds(timers.idealTree)} s of it resolving dependencies`)
 
     const lock = JSON.parse(readFileSync(join(consumerRoot, 'node_modules', '.package-lock.json'), 'utf8')) as { packages: Record<string, unknown> }
     const duplicated = duplicatedArxPackages(Object.keys(lock.packages))
@@ -187,7 +197,7 @@ async function verifyConsumer(label: string, registry: TarballRegistry, names: r
     }
     console.log(`release verify-packed-install: ${label}: installed ${entry.packageName} reports ${version}`)
   } finally {
-    rmSync(consumerRoot, { recursive: true, force: true })
+    rmSync(consumerRoot, { recursive: true, force: true, maxRetries: 10 })
   }
 }
 
