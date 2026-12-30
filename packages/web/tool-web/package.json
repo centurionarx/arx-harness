@@ -42,7 +42,7 @@
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.67",
     "@arx-ai/schemastery": "workspace:^",
-    "turndown": "^7.2.4"
+    "turndown": "^7.2.5"
   },
   "devDependencies": {
     "@arx-ai/arx-agent": "workspace:^",
