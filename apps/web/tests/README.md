@@ -42,3 +42,9 @@ That reachability is incidental, not a guarantee — if it ever leaves the graph
 mirror the helper like the rest.
 
 Nothing mechanically enforces this rule; keep it in review.
+
+## Keep routes registered
+
+Do not call `page.unroute` or `page.unrouteAll`, and do not pass `times` to `page.route`, while the page can send requests. Playwright intercepts every request of a page that has a route, whatever URL the route matches. Removing the last route, which a used-up `times` route does by itself, turns the interception off, and in Chromium 149 requests in flight at that moment can stay unanswered. `unrouteAll` with `behavior: 'wait'` waits only for the test's own handlers, not for those requests.
+
+Leave the route registered and let its handler pass requests through once it has done its work, with `route.continue()`, or with `route.fallback()` when another route may match the same URL. A handler that calls `route.fetch()` must also stop doing so once its work is done, because a fetch in progress when the browser closes rejects and fails the run. Routes of a `BrowserContext` follow the same rules. [`holdNextApiRequest`](support.ts) holds one request this way.
