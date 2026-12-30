@@ -1,8 +1,8 @@
 /** The consumer install's npm arguments and environment. */
 
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { consumerEnvironment, consumerInstallArguments, duplicatedArxPackages } from './verify-packed-install.ts'
+import { consumerEnvironment, consumerInstallArguments, duplicatedArxPackages, npmInvocation } from './verify-packed-install.ts'
 
 describe('consumerInstallArguments', () => {
   it('excludes registry versions published within the hour before the install', () => {
@@ -29,6 +29,16 @@ describe('consumerEnvironment', () => {
       .toEqual([['npm_config_cache', resolve('/consumer', '.npm-cache')]])
     expect(environment).toMatchObject({ PATH: '/bin', ARX_HOME: resolve('/consumer', '.arx') })
     expect(environment).not.toHaveProperty('NODE_OPTIONS')
+  })
+})
+
+describe('npmInvocation', () => {
+  it('runs the npm beside node.exe on Windows and npm from the PATH elsewhere', () => {
+    expect(npmInvocation(['install'], 'win32', join('node', 'node.exe'))).toEqual({
+      command: join('node', 'node.exe'),
+      args: [join('node', 'node_modules', 'npm', 'bin', 'npm-cli.js'), 'install'],
+    })
+    expect(npmInvocation(['install'], 'linux')).toEqual({ command: 'npm', args: ['install'] })
   })
 })
 

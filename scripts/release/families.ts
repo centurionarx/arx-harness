@@ -157,7 +157,7 @@ export abstract class ReleaseFamily {
    * Order members so every package publishes after the family members it
    * depends on, which is what makes a partial publication self-consistent: an
    * interrupted run leaves a prefix whose packages never point at something
-   * absent from the registry.
+   * absent from the registry, except through a reported dropped edge.
    *
    * Install edges are honoured absolutely — a cycle among them is a defect this
    * reports rather than works around. Peer edges order what they can and are

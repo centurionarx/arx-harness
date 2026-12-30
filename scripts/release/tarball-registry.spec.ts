@@ -17,7 +17,7 @@ const manifest = {
 }
 
 describe('the pack hook', () => {
-  it('publishes required arx peers as dependencies and leaves framework and optional peers', async () => {
+  it('publishes required arx peers as dependencies and leaves every other manifest entry', async () => {
     const { hooks } = await import(new URL('pack-manifest.mjs', import.meta.url).href) as {
       hooks: { beforePacking(input: typeof manifest): typeof manifest }
     }
@@ -28,6 +28,7 @@ describe('the pack hook', () => {
     expect(packed.dependencies).toEqual({ 'js-yaml': '^4.0.0', '@arx-ai/arx-llm': '^1.2.3' })
     expect(packed.peerDependencies).toEqual({ '@arx-ai/cordis': '^4.0.2', '@arx-ai/arx-optional': '^1.2.3' })
     expect(requiredArxPeers(packed)).toEqual([])
+    expect(hooks.beforePacking(packed)).toBe(packed)
   })
 })
 

@@ -36,7 +36,7 @@
 import { execFile } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { releaseFamily, type InstalledEntry } from './families.ts'
 import { capture, isEntry } from './process.ts'
@@ -98,6 +98,24 @@ export function consumerInstallArguments(now: Date): string[] {
 }
 
 /**
+ * How to start npm without a shell. On Windows npm on the `PATH` is `npm.cmd`,
+ * which a spawn without a shell cannot start, so the npm that ships beside
+ * `node.exe` runs through Node.
+ * @param args - npm arguments.
+ * @param platform - host platform; this process's by default.
+ * @param node - Node executable; this process's by default.
+ * @returns The command and its arguments.
+ */
+export function npmInvocation(
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  node: string = process.execPath,
+): { command: string; args: string[] } {
+  if (platform !== 'win32') return { command: 'npm', args: [...args] }
+  return { command: node, args: [join(dirname(node), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...args] }
+}
+
+/**
  * Every packed tarball in the given directories.
  *
  * The directories are read by their contents rather than a pack order file: a
@@ -148,7 +166,8 @@ async function verifyConsumer(label: string, registry: TarballRegistry, names: r
     console.log(`release verify-packed-install: ${label}: installing ${String(names.length)} package(s) into ${consumerRoot}`)
     const started = Date.now()
     // The registry answers from this process, so npm runs without blocking it.
-    await promisify(execFile)('npm', consumerInstallArguments(new Date()), {
+    const npm = npmInvocation(consumerInstallArguments(new Date()))
+    await promisify(execFile)(npm.command, npm.args, {
       cwd: consumerRoot, env: environment, timeout: INSTALL_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: Infinity,
     }).catch((error: unknown) => {
       if ((error as { killed?: boolean }).killed !== true) throw error

@@ -18,13 +18,15 @@ export const hooks = {
    * @returns The manifest to write into the tarball.
    */
   beforePacking(manifest) {
-    const peers = { ...manifest.peerDependencies }
-    const dependencies = { ...manifest.dependencies }
-    for (const [name, range] of Object.entries(peers)) {
-      if (!name.startsWith('@arx-ai/arx-') || manifest.peerDependenciesMeta?.[name]?.optional === true) continue
-      dependencies[name] ??= range
-      delete peers[name]
+    const moved = Object.entries(manifest.peerDependencies ?? {})
+      .filter(([name]) => name.startsWith('@arx-ai/arx-') && manifest.peerDependenciesMeta?.[name]?.optional !== true)
+    // An unchanged manifest keeps the bytes, and so the integrity, of a published version.
+    if (moved.length === 0) return manifest
+    const movedNames = new Set(moved.map(([name]) => name))
+    return {
+      ...manifest,
+      dependencies: { ...Object.fromEntries(moved), ...manifest.dependencies },
+      peerDependencies: Object.fromEntries(Object.entries(manifest.peerDependencies ?? {}).filter(([name]) => !movedNames.has(name))),
     }
-    return { ...manifest, dependencies, peerDependencies: peers }
   },
 }

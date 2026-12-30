@@ -16,7 +16,9 @@ The release gate did not show this. `verify-packed-install` made every tarball a
 
 **Packing fails when a tarball still declares such a peer.** `requiredArxPeers` reads the packed manifest, so a hook that pnpm did not load is reported by package name.
 
-**The packed install starts from the entry package alone.** `verify-packed-install` serves the tarballs from a read-only registry on the loopback interface and installs `@arx-ai/arx` as a user does. The install must finish in five minutes, hold one copy of each `@arx-ai` package, and run `arx --version`. A second consumer still installs every tarball, which covers the packages outside the entry's dependencies. The step runs in the pull request and master release workflow, in the native Windows job, and before publication.
+**The packed install starts from the entry package alone.** `verify-packed-install` serves the tarballs from a read-only registry on the loopback interface and installs `@arx-ai/arx` as a user does. The install must finish in five minutes, hold one copy of each `@arx-ai` package, and run `arx --version`. A second consumer still installs every tarball, which covers the packages outside the entry's dependencies. The step runs in the pull request and master release workflow and before publication.
+
+**A Windows job installs the same tarballs.** The `windows-install` job of `release.yml` downloads what the `pack` job built on Linux, which is how the published packages are built, and runs the same verification on Windows. npm on the Windows `PATH` is `npm.cmd`, which a spawn without a shell cannot start, so the script runs the npm beside `node.exe` through Node.
 
 ## Alternatives considered
 
