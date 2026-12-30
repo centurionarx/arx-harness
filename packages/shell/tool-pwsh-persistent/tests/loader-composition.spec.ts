@@ -73,9 +73,10 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 /**
  * Boot the persistent pwsh composition through the Loader.
  * @param shellPath - the PowerShell binary; the backend resolves one when absent.
+ * @param shellArgs - the shell arguments; the backend's defaults apply when absent.
  * @returns the context, its workspace, and a function that runs one command and returns its result text.
  */
-async function boot(shellPath?: string) {
+async function boot(shellPath?: string, shellArgs?: string[]) {
   // PowerShell reports its location in the canonical spelling, which a
   // symlinked or 8.3 short temp dir does not use.
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'arx-persistent-pwsh-loader-')))
@@ -96,6 +97,7 @@ async function boot(shellPath?: string) {
     '  config:',
     '    shellDialect: pwsh',
     ...shellPath === undefined ? [] : [`    shellPath: ${JSON.stringify(shellPath)}`],
+    ...shellArgs === undefined ? [] : [`    shellArgs: ${JSON.stringify(shellArgs)}`],
     '    pollIntervalMs: 10',
     // Past the send bound: only the prompt or silence settles, as on Windows.
     '    exactProbeAfterMs: 60000',
@@ -147,6 +149,16 @@ async function boot(shellPath?: string) {
   }))
   return { ctx, cwd, execute }
 }
+
+// Windows PowerShell 5.1 is the last binary the backend's resolver tries and exists only on Windows.
+const shells = [
+  { shell: 'the resolved pwsh', shellPath: undefined, present: true },
+  {
+    shell: 'Windows PowerShell 5.1',
+    shellPath: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    present: process.platform === 'win32',
+  },
+].filter(({ present }) => present)
 
 describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader composition', () => {
   it('preserves cwd and environment across calls', async () => {
@@ -212,15 +224,7 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     expect(await execute('after-exit', 'Write-Output "$PWD"')).toBe(cwd)
   }, 120_000)
 
-  // Windows PowerShell 5.1 is the last binary the backend's resolver tries and exists only on Windows.
-  it.each([
-    { shell: 'the resolved pwsh', shellPath: undefined, present: true },
-    {
-      shell: 'Windows PowerShell 5.1',
-      shellPath: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      present: process.platform === 'win32',
-    },
-  ].filter(({ present }) => present))('returns the PowerShell error message on $shell', async ({ shellPath }) => {
+  it.each(shells)('returns the PowerShell error message on $shell', async ({ shellPath }) => {
     const { execute } = await boot(shellPath)
 
     expect(await execute('exception', 'throw "boom"')).toMatch(/boom[^]*\n\[exit code: 1\]$/)
@@ -244,5 +248,25 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
     expect(await execute('native-then-error', `& '${process.execPath}' -e 0; throw "boom"`))
       .toMatch(/boom[^]*\n\[exit code: 1\]$/)
     expect(await execute('after-errors', 'Write-Output ready')).toBe('ready')
+  }, 120_000)
+
+  it.each(shells)('keeps commands out of the PSReadLine history file on $shell', async ({ shellPath }) => {
+    const { execute } = await boot(shellPath)
+    expect(await execute('history', '"$((Get-PSReadLineOption).HistorySaveStyle)"')).toBe('SaveNothing')
+  }, 120_000)
+
+  // ConstrainedLanguage is the mode pwsh starts in under the Windows read-only sandbox.
+  it.each(shells)('starts and settles on the prompt in ConstrainedLanguage on $shell', async ({ shellPath }) => {
+    const { ctx, execute } = await boot(shellPath, [
+      '-NoLogo', '-NoProfile', '-NoExit', '-Command',
+      "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'",
+    ])
+    expect(await execute('mode', '"$($ExecutionContext.SessionState.LanguageMode)"')).toBe('ConstrainedLanguage')
+    const startSend = vi.spyOn(ctx.terminals, 'startSend')
+    expect(await execute('ready', 'Write-Output ready')).toBe('ready')
+    const operation = startSend.mock.results.at(-1)!.value as ReturnType<typeof ctx.terminals.startSend>
+    expect((await operation.done).waitReason).toBe('stdin_read')
+    startSend.mockRestore()
+    expect(await execute('error', 'throw "boom"')).toMatch(/boom[^]*\n\[exit code: 1\]$/)
   }, 120_000)
 })

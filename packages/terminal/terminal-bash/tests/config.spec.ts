@@ -42,8 +42,8 @@ describe('terminal-bash maxReadBytes minimum', () => {
 })
 
 describe('terminal-bash documented minimums', () => {
-  it('matches the 98 bytes and 20 lines that the README and config docs state', () => {
-    expect(MIN_MAX_READ_BYTES).toBe(98)
+  it('matches the 81 bytes and 20 lines that the README and config docs state', () => {
+    expect(MIN_MAX_READ_BYTES).toBe(81)
     expect(STARTUP_READ_LINES).toBe(20)
     expect(MIN_SCROLLBACK_LINES).toBe(STARTUP_READ_LINES)
   })
