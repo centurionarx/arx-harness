@@ -8,12 +8,12 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AclWriteGrant } from '../src/index.ts'
+import { AclWriteGrant, Win32Error } from '../src/index.ts'
 
 const isWin32 = process.platform === 'win32'
 
@@ -58,6 +58,44 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
     grant.dispose()
     expect(icaclsText(dir)).not.toContain('S-1-4-9000-77')
     expect(icaclsText(standingDir)).toContain('S-1-4-9000-77')
+  })
+
+  it('a folder that only inherits Modify is refused, and the command in the error makes both grant lifecycles work', () => {
+    const parent = scratch()
+    const setup = spawnSync('icacls', [parent, '/inheritance:r', '/grant:r', `${process.env.USERDOMAIN}\\${userInfo().username}:(OI)(CI)M`], { encoding: 'utf8' })
+    expect(setup.status, `icacls: ${setup.stdout}\n${setup.stderr}`).toBe(0)
+    const workspace = join(parent, 'work space')
+    mkdirSync(workspace)
+    writeFileSync(join(workspace, 'existing.txt'), 'original')
+    const temp = join(parent, 'temp')
+    mkdirSync(temp)
+
+    const grant = AclWriteGrant.create('S-1-4-9000-80')
+    const refusal = (path: string, standing: boolean): Win32Error => {
+      try {
+        grant.add(path, standing)
+      } catch (error) {
+        return error as Win32Error
+      }
+      throw new Error(`the grant on ${path} was not refused: ${icaclsText(path)}`)
+    }
+    const run = (error: Win32Error): void => {
+      expect(error.win32Code).toBe(5)
+      const command = /icacls "[^"]+" \/grant "[^"]+"$/u.exec(error.message)?.[0]
+      expect(command, error.message).toBeDefined()
+      const fix = spawnSync(command ?? '', { encoding: 'utf8', shell: true })
+      expect(fix.status, `${command}: ${fix.stdout}\n${fix.stderr}`).toBe(0)
+    }
+
+    run(refusal(workspace, true))
+    grant.add(workspace, true)
+    expect(icaclsText(join(workspace, 'existing.txt'))).toContain('S-1-4-9000-80')
+
+    // A refused temp directory is removed, so its error names the parent.
+    run(refusal(temp, false))
+    grant.add(temp)
+    grant.dispose()
+    expect(icaclsText(temp)).not.toContain('S-1-4-9000-80')
   })
 
   it('two grants with different SIDs coexist and revoke independently', () => {

@@ -16,6 +16,7 @@
 
 import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { allocNullPtrSlot, allocOverlapped, allocPtrSlot, decodePtr, decodeUint8At, decodeUint16At, decodeUint32At, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32 } from './ffi.ts'
@@ -166,6 +167,27 @@ export function buildLowLabelSacl(): Buffer {
 }
 
 /**
+ * Explain an access-denied grant and give the command that fixes it. Setting
+ * the label needs WRITE_OWNER, which neither Modify access nor ownership
+ * includes. The command is valid at a Command Prompt, where a double-quoted
+ * path stays literal. The text is one line because the runner's callers keep
+ * only the matched stderr line, and ends with the command so it can be copied.
+ * @param folder - the directory whose rights the user must change.
+ * @returns the error detail, addressed to the reader of a failed command.
+ */
+function accessDeniedAdvice(folder: string): string {
+  const { username } = userInfo()
+  const domain = process.env.USERDOMAIN
+  const account = domain === undefined ? username : `${domain}\\${username}`
+  // A closing \" would escape the quote, so a drive root is spelled `D:\.`.
+  const quotable = folder.endsWith('\\') ? `${folder}.` : folder
+  return `Windows denied the change that lets sandboxed commands write there. The account ${account} needs Full control of "${folder}" `
+    + '(the rights WRITE_DAC and WRITE_OWNER); Modify access is not enough, even for the owner of the folder. '
+    + 'Either work in a folder where the account already has Full control, or have the user run this command once at a Command Prompt, '
+    + `opened as administrator if Windows denies it otherwise: icacls "${quotable}" /grant "${account}:(OI)(CI)F"`
+}
+
+/**
  * Shared tail of grantWrite and revokeWrite: merge `entry` into `oldAcl`
  * (null = no explicit DACL yet; SetEntriesInAclW builds one from scratch),
  * free the descriptor before applying the merged ACL, apply it (with the Low
@@ -179,6 +201,7 @@ export function buildLowLabelSacl(): Buffer {
  * @param descriptor - the descriptor allocation owning `oldAcl`.
  * @param labelSacl - the label to apply alongside the DACL, or null to leave the label untouched.
  * @param label - the caller's name for error details.
+ * @param adviceFolder - the directory an access-denied error tells the user to change, or null for no advice.
  */
 function mergeAndApply(
   api: Win32Bindings,
@@ -188,6 +211,7 @@ function mergeAndApply(
   descriptor: NativePtr | null,
   labelSacl: Buffer | null,
   label: string,
+  adviceFolder: string | null,
 ): void {
   const newAclSlot = allocPtrSlot()
   const mergeResult = api.setEntriesInAclW(1, entry, oldAcl, newAclSlot)
@@ -210,9 +234,10 @@ function mergeAndApply(
   )
   const freedNew = api.localFree(newAcl)
   if (applyResult !== abi.ERROR_SUCCESS) {
-    // Setting the label needs WRITE_OWNER, which ownership does not imply:
-    // name it so an access-denied grant points at the missing right.
-    throwWin32(api, 'SetNamedSecurityInfoW', applyResult, labelSacl === null ? `${label}(${path})` : `${label}(${path}) DACL and Low label (requires WRITE_DAC and WRITE_OWNER)`)
+    const target = `${label}(${path})${labelSacl === null ? '' : ' DACL and Low label'}`
+    throwWin32(api, 'SetNamedSecurityInfoW', applyResult, adviceFolder !== null && applyResult === abi.ERROR_ACCESS_DENIED
+      ? `${target}: ${accessDeniedAdvice(adviceFolder)}`
+      : target)
   }
   if (freedDescriptor !== null && !isNullPtr(freedDescriptor)) throwLastError(api, 'LocalFree', `${label}(${path}) descriptor`)
   if (!isNullPtr(freedNew)) throwLastError(api, 'LocalFree', `${label}(${path}) new ACL`)
@@ -298,8 +323,10 @@ function hasLowLabel(labelAcl: NativePtr): boolean {
  * @param api - the binding table.
  * @param path - the directory whose DACL gains the grant (the workspace or temp root).
  * @param sidPtr - the capability SID the ACE names.
+ * @param adviceFolder - the directory an access-denied error tells the user to change; a
+ *   private temp directory passes its parent, because the directory itself is removed after the failure.
  */
-export function grantWrite(api: Win32Bindings, path: string, sidPtr: NativePtr): void {
+export function grantWrite(api: Win32Bindings, path: string, sidPtr: NativePtr, adviceFolder: string = path): void {
   withPathLock(api, path, () => {
     const { oldAcl, labelAcl, descriptor } = readCurrentSecurity(api, path, true)
     if (oldAcl !== null && hasExactGrant(oldAcl, sidPtr) && labelAcl !== null && hasLowLabel(labelAcl)) {
@@ -310,7 +337,7 @@ export function grantWrite(api: Win32Bindings, path: string, sidPtr: NativePtr):
       }
       return
     }
-    mergeAndApply(api, path, buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.GRANT_MASK), oldAcl, descriptor, buildLowLabelSacl(), 'grantWrite')
+    mergeAndApply(api, path, buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.GRANT_MASK), oldAcl, descriptor, buildLowLabelSacl(), 'grantWrite', adviceFolder)
   })
 }
 
@@ -336,7 +363,7 @@ export function revokeWrite(api: Win32Bindings, path: string, sidPtr: NativePtr)
       }
       return false
     }
-    mergeAndApply(api, path, buildExplicitAccess(sidPtr, abi.REVOKE_ACCESS, 0), oldAcl, descriptor, null, 'revokeWrite')
+    mergeAndApply(api, path, buildExplicitAccess(sidPtr, abi.REVOKE_ACCESS, 0), oldAcl, descriptor, null, 'revokeWrite', null)
     return true
   })
 }

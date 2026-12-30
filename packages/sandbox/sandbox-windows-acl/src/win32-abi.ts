@@ -191,6 +191,8 @@ export const FORMAT_MESSAGE_IGNORE_INSERTS = 0x00000200
 
 /** ERROR_SUCCESS: the operation succeeded. */
 export const ERROR_SUCCESS = 0
+/** ERROR_ACCESS_DENIED: the caller lacks a requested right on the object. */
+export const ERROR_ACCESS_DENIED = 5
 /** ERROR_INSUFFICIENT_BUFFER: a size-probe call succeeded but needs a larger buffer. */
 export const ERROR_INSUFFICIENT_BUFFER = 122
 /** ERROR_BROKEN_PIPE: the pipe's other end has closed. */
