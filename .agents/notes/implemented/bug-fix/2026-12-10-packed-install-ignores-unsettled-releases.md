@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-**The consumer install passes `--before` set to one hour before the install starts.** npm then resolves each external range to the newest version published at least an hour earlier, which the registry has finished propagating. `consumerInstallArguments` in `scripts/release/verify-packed-install.ts` builds the npm arguments and `REGISTRY_SETTLE_MS` holds the window. The packed tarballs come from `file:` URLs, so the window does not apply to them. The check has no lockfile, so a broken external release that a consumer installing today would receive still fails it, at most one hour after publication.
+**The consumer install passes `--before` set to one hour before the install starts.** npm then resolves each external range to the newest version published at least an hour earlier, which the registry has finished propagating. `consumerInstallArguments` in `scripts/release/verify-packed-install.ts` builds the npm arguments and `REGISTRY_SETTLE_MS` holds the window. The registry that serves the packed tarballs dates them 1970, so the window does not apply to them. The check has no lockfile, so a broken external release that a consumer installing today would receive still fails it, at most one hour after publication.
 
 ## Alternatives considered
 

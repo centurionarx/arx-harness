@@ -1,8 +1,8 @@
 /** The consumer install's npm arguments and environment. */
 
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { consumerEnvironment, consumerInstallArguments } from './verify-packed-install.ts'
+import { consumerEnvironment, consumerInstallArguments, duplicatedArxPackages, npmInvocation } from './verify-packed-install.ts'
 
 describe('consumerInstallArguments', () => {
   it('excludes registry versions published within the hour before the install', () => {
@@ -29,5 +29,27 @@ describe('consumerEnvironment', () => {
       .toEqual([['npm_config_cache', resolve('/consumer', '.npm-cache')]])
     expect(environment).toMatchObject({ PATH: '/bin', ARX_HOME: resolve('/consumer', '.arx') })
     expect(environment).not.toHaveProperty('NODE_OPTIONS')
+  })
+})
+
+describe('npmInvocation', () => {
+  it('runs the npm beside node.exe on Windows and npm from the PATH elsewhere', () => {
+    expect(npmInvocation(['install'], 'win32', join('node', 'node.exe'))).toEqual({
+      command: join('node', 'node.exe'),
+      args: [join('node', 'node_modules', 'npm', 'bin', 'npm-cli.js'), 'install'],
+    })
+    expect(npmInvocation(['install'], 'linux')).toEqual({ command: 'npm', args: ['install'] })
+  })
+})
+
+describe('duplicatedArxPackages', () => {
+  it('names an arx package installed in two places and ignores other packages', () => {
+    expect(duplicatedArxPackages([
+      'node_modules/@arx-ai/arx-llm',
+      'node_modules/@arx-ai/arx-session',
+      'node_modules/@arx-ai/arx-session/node_modules/@arx-ai/arx-llm',
+      'node_modules/semver',
+      'node_modules/@arx-ai/arx-session/node_modules/semver',
+    ])).toEqual(['@arx-ai/arx-llm'])
   })
 })
