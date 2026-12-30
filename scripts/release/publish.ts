@@ -25,7 +25,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { releaseFamily } from './families.ts'
 import { attempt, attemptEchoed, isEntry } from './process.ts'
-import { packedIdentity, readPublishOrder } from './tarball.ts'
+import { packedManifest, readPublishOrder } from './tarball.ts'
 
 /**
  * Registry codes that answer a write which did not settle, rather than a
@@ -281,7 +281,7 @@ async function main(): Promise<void> {
   for (const [index, filename] of order.entries()) {
     const progress = `[${String(index + 1)}/${total}]`
     const tarball = join(directory, filename)
-    const { name, version } = packedIdentity(tarball)
+    const { name, version } = packedManifest(tarball)
     const settledSoFar = `${String(published)} published and ${String(skipped)} already present before it`
     const state = await registryState(name, version, deadline, settledSoFar)
     if (state.kind === 'present') {
