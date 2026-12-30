@@ -188,7 +188,12 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
     // interrupt RPC itself needs no live parent — covered host-side by
     // subagent-interrupt.e2e.ts).
     const pattern = '**/api/subagent.list'
+    let parentOffline = true
     await page.route(pattern, async (route) => {
+      if (!parentOffline) {
+        await route.continue()
+        return
+      }
       const response = await route.fetch()
       const body = await response.json() as {
         result: { ok: true; value: { parentAvailable: boolean } } | { ok: false }
@@ -247,7 +252,7 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
       await waitFor(() => existsSync(rearmedReadyFile), 'the re-armed child turn to open')
       expect(scaffold.ctx.agents.get(childId)?.status).toBe('running')
     } finally {
-      await page.unroute(pattern)
+      parentOffline = false
     }
   }, 60_000)
 

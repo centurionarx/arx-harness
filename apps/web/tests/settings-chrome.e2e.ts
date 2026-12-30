@@ -66,6 +66,7 @@ describe('web e2e: settings modal and General preferences', () => {
     const openDocument = dialog.getByRole('button', { name: 'Open configuration file' })
     await openDocument.waitFor({ timeout: 10_000 })
     let openRequests = 0
+    // Stubbed for the rest of the page's life: the Host would open the file in a desktop application.
     await page.route('**/api/settings.openDocument', async (route) => {
       const envelope = route.request().postDataJSON() as {
         rpcId: string
@@ -86,7 +87,6 @@ describe('web e2e: settings modal and General preferences', () => {
     await openDocument.click()
     await expect.poll(() => openRequests, { timeout: 5_000 }).toBe(1)
     await expect.poll(() => openDocument.isEnabled(), { timeout: 5_000 }).toBe(true)
-    await page.unroute('**/api/settings.openDocument')
     // Golden of the freshly opened dialog (General active).
     const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(DIALOG_EXPECTED, snapshot, MODE)
@@ -191,11 +191,7 @@ describe('web e2e: settings modal and General preferences', () => {
     await page.keyboard.press('Escape')
 
     // Hold real plugin bundles so the shell-owned loading page remains observable.
-    // The route stays registered and passes requests through once released.
-    // Playwright intercepts every request of a page that has a route, and
-    // removing the last route during the load can leave requests unanswered in
-    // Chromium 149, so the page never finishes loading. `unrouteAll` with
-    // `behavior: 'wait'` waits only for this handler, not for other requests.
+    // The route stays registered and passes requests through once released (see README.md).
     const pluginPattern = /\/plugins\/@arx-ai\/arx-client-ui-theme\/client\.js(?:\?.*)?$/
     let releaseBundles = (): void => {}
     const bundlesReleased = new Promise<void>((resolve) => { releaseBundles = resolve })
