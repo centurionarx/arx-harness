@@ -61,14 +61,20 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
   })
 
   it('a folder that only inherits Modify is refused, and the command in the error makes a confined command work there', async () => {
-    // mkdtemp gives the scratch directory explicit Administrators and SYSTEM
-    // entries; a plain child only inherits them, so /inheritance:r drops them.
     const parent = join(scratch(), 'parent')
     mkdirSync(parent)
-    const setup = spawnSync('icacls', [parent, '/inheritance:r', '/grant:r', `${process.env.USERDOMAIN}\\${userInfo().username}:(OI)(CI)M`], { encoding: 'utf8' })
-    expect(setup.status, `icacls: ${setup.stdout}\n${setup.stderr}`).toBe(0)
+    // The CI user is an administrator, so the Administrators entry would give it Full control.
+    // SIDs name both groups in every display language.
+    for (const args of [
+      ['/inheritance:r', '/grant:r', `${process.env.USERDOMAIN}\\${userInfo().username}:(OI)(CI)M`],
+      ['/remove:g', '*S-1-5-18', '*S-1-5-32-544'],
+    ]) {
+      const setup = spawnSync('icacls', [parent, ...args], { encoding: 'utf8' })
+      expect(setup.status, `icacls ${args.join(' ')}: ${setup.stdout}\n${setup.stderr}`).toBe(0)
+    }
     const workspace = join(parent, 'work space')
     mkdirSync(workspace)
+    expect(icaclsText(workspace), 'the folder must only inherit Modify').not.toContain('(F)')
     writeFileSync(join(workspace, 'existing.txt'), 'original')
     const temp = join(parent, 'temp')
     mkdirSync(temp)
@@ -80,7 +86,7 @@ describe.skipIf(!isWin32)('AclWriteGrant (server-side materialization)', () => {
       } catch (error) {
         return error as Win32Error
       }
-      throw new Error(`the grant on ${path} was not refused: ${icaclsText(path)}`)
+      throw new Error(`the grant on ${path} was not refused: ${icaclsText(path)}\n${spawnSync('whoami', ['/priv'], { encoding: 'utf8' }).stdout}`)
     }
     const run = (error: Win32Error): void => {
       expect(error.win32Code).toBe(5)
