@@ -52,8 +52,8 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(vitest@4.1.12)
       '@yarnpkg/cli-dist':
-        specifier: 4.17.1
-        version: 4.17.1
+        specifier: 4.19.0
+        version: 4.19.0
       eslint-plugin-sonarjs:
         specifier: ^4.2.3
         version: 4.2.3(eslint@10.5.0(jiti@2.7.0)(supports-color@9.4.0))
@@ -13862,8 +13862,8 @@ packages:
   '@vueuse/shared@12.8.2':
     resolution: {integrity: sha512-dznP38YzxZoNloI0qpEfpkms8knDtaoQ6Y/sfS0L7Yki4zh40LFHEhur0odJC6xTHG5dxWVPiUWBXn+wCG2s5w==}
 
-  '@yarnpkg/cli-dist@4.17.1':
-    resolution: {integrity: sha512-2tiSQuJNl/L3QwTdrq6lKWDpkcnp9MGvCT/rIldHcbu3SWfnLdmehvt3eulX1hT7FFt1Gjfq3CesF+kvhFip6g==}
+  '@yarnpkg/cli-dist@4.19.0':
+    resolution: {integrity: sha512-jjv4NIPlz974CUxGIdQDuK7mRb1f26BFIdkCkuFcM/64LT9tTRVj7/UqEv9bcB8DKFvtUw680CVo71bEBsHjuA==}
     engines: {node: '>=18.12.0'}
     hasBin: true
 
@@ -19228,7 +19228,7 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@yarnpkg/cli-dist@4.17.1': {}
+  '@yarnpkg/cli-dist@4.19.0': {}
 
   accepts@2.0.0:
     dependencies:
